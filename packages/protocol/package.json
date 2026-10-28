@@ -1,0 +1,13 @@
+{
+  "name": "@chat/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
+    "@signalapp/libsignal-client": "0.106.1"
+  }
+}

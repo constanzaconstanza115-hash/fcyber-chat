@@ -1,0 +1,12 @@
+{
+  "name": "@chat/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "@chat/protocol": "0.1.0",
+    "qrcode": "1.5.4",
+    "ws": "8.22.0"
+  }
+}

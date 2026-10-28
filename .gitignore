@@ -12,3 +12,6 @@ ALERTS.txt
 __pycache__/
 .venv/
 spike/pkg_inspect/
+spike/vectors/*.json
+.profiles/
+*.log

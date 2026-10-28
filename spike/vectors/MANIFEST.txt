@@ -1,0 +1,17 @@
+Official public test data, downloaded 2026-10-28 with the owner's approval (decision 2).
+Only into this folder. The *.json files are NOT committed (too big; re-fetch with `node scripts/fetch-vectors.mjs`).
+
+NIST ACVP-Server, repository https://github.com/usnistgov/ACVP-Server
+  commit (master at download time): 975de31eb83d87039ec88934fdc47d8c312b892d
+  path: gen-val/json-files/<name>/internalProjection.json  (stored here as <name>.internalProjection.json)
+IETF RFC texts from https://www.rfc-editor.org/rfc/rfcNNNN.txt (committed, small)
+
+SHA-256
+7a40eb3835b35fc947eb12a2ed614db079d43b26e50dbc537c31fba16397089c  rfc5869.txt
+279ca0ecc5e92e2962e27b846986aeb74729d9dd34bd4a04a362f80dcb596ad3  rfc7748.txt
+ca48ec466b401ce5d68d6d1628127a1800adcc16f2573646aaa3d7df284d3c17  rfc8452.txt
+e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf  ML-DSA-keyGen-FIPS204.internalProjection.json
+72dcaf5f69853ca267ccd16af9cb40949786aca0fcfbf05d1ebeba132b93af22  ML-DSA-sigGen-FIPS204.internalProjection.json
+47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437  ML-DSA-sigVer-FIPS204.internalProjection.json
+a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f  ML-KEM-encapDecap-FIPS203.internalProjection.json
+d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b  ML-KEM-keyGen-FIPS203.internalProjection.json

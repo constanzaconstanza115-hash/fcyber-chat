@@ -1,0 +1,22 @@
+{
+  "name": "chat-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node scripts/test-all.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "audit:check": "node scripts/advisory-check.mjs",
+    "scan": "node scripts/secret-scan.mjs --all"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/qrcode": "1.5.6",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2"
+  }
+}
