@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Secure Chat - test client</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header id="top">
+  <div id="banner">TEST CLIENT - NOT FOR REAL SECRETS</div>
+  <div id="bar">
+    <strong id="title" data-i18n="app_title">Chat</strong>
+    <span id="me"></span>
+    <button id="lang" type="button" aria-label="Language">ES</button>
+  </div>
+</header>
+<main>
+  <section id="tab-chats" class="tab">
+    <div id="filters" role="tablist">
+      <button type="button" class="filter active" data-filter="all" data-i18n="filter_all">All</button>
+      <button type="button" class="filter" data-filter="groups" data-i18n="filter_groups">Groups</button>
+      <button type="button" class="filter" data-filter="direct" data-i18n="filter_direct">Direct</button>
+    </div>
+    <div id="chat-list"></div>
+    <p id="phase2" class="muted" data-i18n="phase2" hidden>Coming in Phase 2</p>
+  </section>
+  <section id="tab-conv" class="tab" hidden>
+    <div id="conv-head"><button type="button" id="back" aria-label="Back">&lt;</button><strong id="conv-title"></strong></div>
+    <div id="notice" data-i18n="notice">Messages are deleted shortly after they are read.</div>
+    <div id="messages"></div>
+    <div id="quote-bar" hidden><span id="quote-text"></span> <button type="button" id="quote-clear" aria-label="Cancel reply">x</button></div>
+    <form id="composer" autocomplete="off">
+      <button type="button" id="qr-btn" aria-label="QR">QR</button>
+      <input id="input" type="text" maxlength="4000" data-i18n-ph="type_message" placeholder="Type a message" autocomplete="off">
+      <button type="submit" id="send" data-i18n="send">Send</button>
+    </form>
+  </section>
+  <section id="tab-members" class="tab" hidden>
+    <h2 data-i18n="tab_members">Members</h2>
+    <p class="muted" data-i18n="members_note">Phase 1 has direct contacts only. Company codes and admin approval come in Phase 2.</p>
+    <div id="members-list"></div>
+  </section>
+  <section id="tab-qr" class="tab" hidden>
+    <h2 data-i18n="qr_my">My QR</h2>
+    <img id="qr-img" alt="My QR" width="220" height="220">
+    <p class="muted" data-i18n="qr_hint">Show this to your contact in person, or copy the text below to them.</p>
+    <textarea id="qr-text" readonly rows="4"></textarea>
+    <button type="button" id="qr-copy" data-i18n="copy">Copy</button>
+    <h2 data-i18n="qr_scan">Add a contact</h2>
+    <textarea id="qr-paste" rows="4" data-i18n-ph="qr_paste" placeholder="Paste your contact QR text"></textarea>
+    <button type="button" id="qr-add" data-i18n="add">Add</button>
+    <p id="qr-msg" class="muted" role="status"></p>
+  </section>
+  <section id="tab-safety" class="tab" hidden>
+    <h2 data-i18n="tab_safety">Safety</h2>
+    <label for="safety-who" data-i18n="safety_with">Contact</label>
+    <select id="safety-who"></select>
+    <p class="muted" data-i18n="safety_hint">Compare these numbers with your contact in person. If they differ, do not trust the chat.</p>
+    <h3 data-i18n="safety_classical">Classical number</h3>
+    <pre id="safety-classical"></pre>
+    <h3 data-i18n="safety_hybrid">Post-quantum signature number</h3>
+    <pre id="safety-hybrid"></pre>
+    <h3 data-i18n="ttl_title">Delete delay after reading</h3>
+    <select id="ttl"><option value="30">30 s</option><option value="20">20 s</option></select>
+  </section>
+  <p id="toast" role="alert" hidden></p>
+</main>
+<nav id="tabs">
+  <button type="button" class="tabbtn active" data-tab="chats" data-i18n="tab_chats">Chats</button>
+  <button type="button" class="tabbtn" data-tab="members" data-i18n="tab_members">Members</button>
+  <button type="button" class="tabbtn" data-tab="qr" data-i18n="tab_qr">QR</button>
+  <button type="button" class="tabbtn" data-tab="safety" data-i18n="tab_safety">Safety</button>
+</nav>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

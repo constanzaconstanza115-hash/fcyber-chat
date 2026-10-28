@@ -36,6 +36,7 @@ export class Disappear {
     this.clock = clock;
     this.ttlMs = ttlSeconds * 1000;
   }
+  ttlSeconds(): number { return this.ttlMs / 1000; }
   setTtl(seconds: number): void {
     if (seconds !== 20 && seconds !== 30) throw new Error('bad_ttl');
     this.ttlMs = seconds * 1000;
