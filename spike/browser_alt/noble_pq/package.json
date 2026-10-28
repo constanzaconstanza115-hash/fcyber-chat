@@ -1,0 +1,1 @@
+{"name":"noble_pq","private":true,"type":"module","scripts":{"test":"node --test"},"dependencies":{"@noble/post-quantum":"0.7.1"}}

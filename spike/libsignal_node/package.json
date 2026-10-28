@@ -1,0 +1,14 @@
+{
+  "name": "libsignal_node",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@noble/post-quantum": "0.7.1",
+    "@signalapp/libsignal-client": "0.106.1"
+  }
+}

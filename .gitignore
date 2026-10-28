@@ -4,3 +4,11 @@ target/
 *.key
 *.pem
 dist/
+.profiles/
+.toolchain/
+spike/wasm_libsignal/libsignal-src/
+*.heapsnapshot
+ALERTS.txt
+__pycache__/
+.venv/
+spike/pkg_inspect/

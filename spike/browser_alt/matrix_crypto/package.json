@@ -1,0 +1,1 @@
+{"name":"matrix_crypto","private":true,"type":"module","scripts":{"test":"node --test"},"dependencies":{"@matrix-org/matrix-sdk-crypto-wasm":"18.9.0"}}
