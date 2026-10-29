@@ -73,3 +73,13 @@ test('forbidden marketing words appear nowhere in code, UI, docs (except the rul
   walk(ROOT);
   assert.deepEqual(hits, []);
 });
+
+test('app.js is syntactically valid ES module code (it has never been executed in a real browser by the tests)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['--check', path.join(UI, 'app.js')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  // every element id used by the script exists in index.html
+  const html = read('index.html');
+  const used = new Set([...read('app.js').matchAll(/\$\('([a-z0-9-]+)'\)/g)].map((m) => m[1]!));
+  for (const id of used) assert.match(html, new RegExp(`id="${id}"`), 'missing element #' + id);
+});

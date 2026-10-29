@@ -19,6 +19,7 @@ const MANIFEST = fs.readFileSync(path.join(dir, 'MANIFEST.txt'), 'utf8');
 type J = any;
 function load(n: string): J {
   const file = path.join(dir, n + '.internalProjection.json');
+  if (!fs.existsSync(file)) throw new Error('NIST vector file missing: ' + n + ' - run: node scripts/fetch-vectors.mjs');
   const raw = fs.readFileSync(file);
   const want = MANIFEST.match(new RegExp('([0-9a-f]{64})\\s+' + n.replace(/\./g, '\\.') + '\\.internalProjection\\.json'))?.[1];
   assert.equal(crypto.createHash('sha256').update(raw).digest('hex'), want, n + ' does not match MANIFEST.txt');

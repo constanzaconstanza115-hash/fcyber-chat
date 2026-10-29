@@ -148,11 +148,12 @@ export class ChatClient extends EventEmitter {
     const c = this.contacts.get(peerUuid);
     if (!c) throw new ChatError('unknown_contact');
     if (text.length === 0 || countChars(text) > MAX_TEXT_CHARS) throw new ChatError('bad_text_length');
-    if (!c.sessionStarted) {
+    if (!c.sessionStarted && !a.stores.session.has(addressOf(c.uuid))) {
+      // only when there is no session yet: if the contact wrote first we already have one and must reuse it
       try { await startSession(a, c.bundle, { pinned: { ik: c.ik, pqik: c.pqik, lastIat: c.lastIat }, now: this.clock.now() }); }
       catch (e) { throw e instanceof ChatError ? e : new ChatError('session_failed'); }
-      c.sessionStarted = true;
     }
+    c.sessionStarted = true;
     const mid = crypto.randomBytes(16);
     const qSrc = quoteMid ? this.disappear.textOf(quoteMid) : null;
     const quote = qSrc ? Buffer.from(qSrc) : null;

@@ -9,12 +9,12 @@ const dir = opt('dir') ?? DEFAULT_TRUST_DIR;
 
 if (cmd === 'init') {
   initTrust(dir, args.includes('--force'));
-  console.log('TEST trust root written to ' + dir + ' (gitignored). Phase 1 shortcut, not for real use.');
+  console.log('TEST trust root written to ' + dir + ' (gitignored). Phase 1 shortcut, not for real use.'); // log-ok: CLI message, no secret value
 } else if (cmd === 'issue') {
   const uuid = opt('uuid'), ik = opt('ik');
-  if (!uuid || !ik) { console.error('usage: issue --uuid <uuid> --ik <hex>'); process.exit(2); }
-  console.log(issueCert(loadTrust(dir), uuid, ik, Number(opt('hours') ?? 24) * 3600_000).toString('hex'));
+  if (!uuid || !ik) { console.error('usage: issue --uuid <uuid> --ik <hex>'); process.exit(2); } // log-ok: CLI message, no secret value
+  console.log(issueCert(loadTrust(dir), uuid, ik, Number(opt('hours') ?? 24) * 3600_000).toString('hex')); // log-ok: CLI message, no secret value
 } else {
-  console.error('usage: init | issue --uuid U --ik HEX');
+  console.error('usage: init | issue --uuid U --ik HEX'); // log-ok: CLI message, no secret value
   process.exit(2);
 }

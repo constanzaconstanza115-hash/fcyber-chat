@@ -25,3 +25,20 @@ Path: `node_modules/@signalapp/libsignal-client/prebuilds/win32-x64/@signalapp+l
 The hash was identical after a fresh `npm install` and after `npm ci` (reproducible install). Note: this proves the file did not change between installs; it does NOT prove the binary matches Signal's source (no reproducible-build check was done).
 
 Other runtime facts: Node v24.15.0, npm 11.12.1, OpenSSL 3.5.5 (inside Node; used as independent cross-check for ML-DSA/ML-KEM).
+
+## Phase 1 additions (2026-10-28), root workspace C:\Chat
+
+| Package | Version | License | Reason | Where |
+|---|---|---|---|---|
+| @signalapp/libsignal-client | 0.106.1 | AGPL-3.0-only | unchanged pin, now used by packages/protocol only | packages/protocol |
+| @noble/post-quantum | 0.7.1 | MIT | ML-DSA-65 hybrid signature layer; no independent security review (stated in its README) | packages/protocol |
+| @noble/hashes | 2.4.0 | MIT | already a dependency of @noble/post-quantum; used directly by the NIST KAT test (SHA-2/SHA-3 for HashML-DSA vectors) | packages/protocol |
+| ws | 8.22.0 | MIT | WebSocket server for the local UI socket (127.0.0.1) | packages/client |
+| qrcode | 1.5.4 | MIT | renders the QR as SVG locally (deps: pngjs, yargs, dijkstrajs) | packages/client |
+| typescript | 7.0.2 | Apache-2.0 | `tsc --noEmit` type check only (dev) | root |
+| @types/node | 24.19.2 | MIT | types only (dev) | root |
+| @types/ws | 8.18.2 | MIT | types only (dev) | root |
+| @types/qrcode | 1.5.6 | MIT | types only (dev) | root |
+| websockets (Python) | 15.0.1 | BSD-3-Clause | the relay (already installed globally on this PC; not installed by us) | relay/requirements.txt |
+
+The complete resolved dependency tree is frozen in docs/deps-snapshot.json and compared by scripts/check-pins.mjs. Node engine note: @signalapp/types 0.3.0 declares node >=24.18.1 and this PC runs v24.15.0; npm prints a warning (EBADENGINE) and everything works, but upgrading Node is advisable.

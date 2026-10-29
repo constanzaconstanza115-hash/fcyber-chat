@@ -1,0 +1,26 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "@signalapp/libsignal-client": {
+      "name": "@signalapp/libsignal-client",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 9999999,
+          "name": "@signalapp/libsignal-client",
+          "dependency": "@signalapp/libsignal-client",
+          "title": "SIMULATED advisory for the alert test (not real)",
+          "url": "https://github.com/advisories/GHSA-fake-0000-0000",
+          "severity": "critical",
+          "range": "<=0.106.1"
+        }
+      ],
+      "effects": [],
+      "range": "<=0.106.1",
+      "nodes": ["node_modules/@signalapp/libsignal-client"],
+      "fixAvailable": false
+    }
+  },
+  "metadata": { "vulnerabilities": { "critical": 1, "total": 1 } }
+}

@@ -20,10 +20,10 @@ const client = new ChatClient({
 });
 await client.start();
 if (args.includes('--headless')) {
-  console.log('READY ' + client.myQr());
+  console.log('READY ' + client.myQr()); // log-ok: the QR text is public by design
 } else {
   const ui = await startUiServer(client, { port });
-  console.log(`TEST CLIENT - NOT FOR REAL SECRETS\n${profile}: open ${ui.url}`);
+  console.log(`TEST CLIENT - NOT FOR REAL SECRETS\n${profile}: open ${ui.url}`); // log-ok: the launch URL (with the per-launch token) is meant for the local user
 }
 const quit = () => { client.stop(); process.exit(0); };
 process.on('SIGINT', quit);

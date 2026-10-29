@@ -1,0 +1,4 @@
+{
+  "comment": "Advisories the owner has explicitly accepted. Each entry needs id (GHSA), package, reason and date. An advisory not listed here makes scripts/advisory-check.mjs exit 2 and write ALERTS.txt.",
+  "accepted": []
+}

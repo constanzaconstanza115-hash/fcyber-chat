@@ -1,0 +1,3 @@
+#!/bin/sh
+# Repo-local hook (enabled with: git config core.hooksPath scripts/hooks). Blocks the commit if the staged files look like they contain secrets.
+exec node "$(git rev-parse --show-toplevel)/scripts/secret-scan.mjs"

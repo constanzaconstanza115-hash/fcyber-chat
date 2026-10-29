@@ -26,6 +26,18 @@ test('20 messages exchanged both ways through the relay; every one decrypts and 
   } finally { a.stop(); b.stop(); }
 });
 
+test('regression: replying after the contact wrote first reuses the existing session (a second session used to break the 5th round trip)', async () => {
+  for (let round = 0; round < 6; round++) {
+    const { a, b } = await pair(relay.url, trust);
+    try {
+      for (let i = 0; i < 12; i++) {
+        await a.sendText(b.uuid, text('a ' + i)); await waitUnread(b, a.uuid, 1); assert.equal(read(b, a.uuid), 'a ' + i);
+        await b.sendText(a.uuid, text('b ' + i)); await waitUnread(a, b.uuid, 1); assert.equal(read(a, b.uuid), 'b ' + i);
+      }
+    } finally { a.stop(); b.stop(); }
+  }
+});
+
 test('previews never contain text: unopened items expose status "new" and no text field', async () => {
   const { a, b } = await pair(relay.url, trust);
   try {

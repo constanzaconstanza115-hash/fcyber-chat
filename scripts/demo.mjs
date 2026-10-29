@@ -35,11 +35,27 @@ function stopAll() { for (const c of children) { try { c.kill(); } catch { /* ig
 process.on('SIGINT', () => { stopAll(); process.exit(0); });
 process.on('SIGTERM', () => { stopAll(); process.exit(0); });
 
-const relayPort = selftest ? await freePort() : Number(process.env.RELAY_PORT ?? 8800);
-const relay = spawn('python', ['-I', RELAY], { env: { ...process.env, PORT: String(relayPort), PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'ignore', 'ignore'] });
-children.push(relay);
+// start the relay; a port picked a moment ago can (rarely) be taken by someone else, so the self-test retries with a new port
+let relayPort, relay;
+async function startRelayOnce() {
+  relayPort = selftest ? await freePort() : Number(process.env.RELAY_PORT ?? 8800);
+  relay = spawn('python', ['-I', RELAY], { env: { ...process.env, PORT: String(relayPort), PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'ignore', 'ignore'] });
+  children.push(relay);
+  let exited = false;
+  relay.on('exit', () => { exited = true; });
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
+    if (exited) throw new Error('relay exited early');
+    const ok = await new Promise((res) => { const s = net.connect(relayPort, '127.0.0.1'); s.on('connect', () => { s.destroy(); res(true); }); s.on('error', () => res(false)); });
+    if (ok) return;
+    await sleep(100);
+  }
+  throw new Error('relay did not start');
+}
 try {
-  await waitPort(relayPort);
+  for (let attempt = 1; ; attempt++) {
+    try { await startRelayOnce(); break; } catch (e) { try { relay.kill(); } catch { /* ignore */ } if (!selftest || attempt >= 3) throw e; }
+  }
   const relayUrl = `ws://127.0.0.1:${relayPort}`;
 
   if (selftest) {

@@ -107,3 +107,10 @@ KAT status: official NIST ACVP vectors for ML-DSA were NOT RUN (download not app
 8. T6/T7 are proxies, not proofs. In-memory stores only; nothing here tests persistence.
 9. E2 (WASM) and E3c (OpenMLS) not done; there is still no browser build of libsignal.
 10. libsignal is AGPL-3.0-only; the lawyer has not answered, so the closed-source question (Plan B) is still open.
+
+## Addendum 2026-10-28 (Phase 1 builder): Phase 0 open issues that Phase 1 closed
+- Issue 1 (official KATs not run): ML-DSA-65 and ML-KEM-1024 NIST ACVP vectors now run against @noble/post-quantum, 255 vectors passed, 0 failed (docs/PHASE1_RESULTS.md, M1). ML-KEM inside libsignal is still not directly tested.
+- Issue 3 (no freshness): bundles now carry a signed issue time and expiry; see PHASE1_RESULTS.md.
+- Issue 5 (Fingerprint parameters): 5200 iterations verified against Signal's published test vector.
+- Issue 6 (npm audit): zod and uuid fixed with npm overrides, libsignal still 0.106.1.
+- Issue 7 (RFC fixtures from memory): compared with the real RFC text, no mismatch; all 24 RFC 8452 C.2 vectors are now used.
