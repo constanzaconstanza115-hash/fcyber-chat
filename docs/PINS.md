@@ -1,4 +1,4 @@
-# PINS (Phase 0, 2026-10-28)
+# FCyber Chat - PINS (Phase 0, 2026-10-28)
 
 Rule: exact versions only (`save-exact=true`, `ignore-scripts=true` in each spike `.npmrc`), lockfiles committed, install with `npm ci`.
 

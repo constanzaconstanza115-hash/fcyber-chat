@@ -85,12 +85,16 @@ export class MemSignedPreKeyStore extends SignedPreKeyStore {
     return SignedPreKeyRecord.deserialize(b);
   }
   has(id: number): boolean { return this.m.has(id); }
+  remove(id: number): void { const b = this.m.get(id); b?.fill(0); this.m.delete(id); }
   wipe(): void { for (const v of this.m.values()) v.fill(0); this.m.clear(); }
 }
 
 export class MemKyberPreKeyStore extends KyberPreKeyStore {
   readonly m = new Map<number, Buf>();
   readonly used: { id: number; signedPreKeyId: number; baseKey: string }[] = [];
+  /** Ids of LAST-RESORT keys: they are not deleted when used, but a (key id, signed prekey id, base key) triple can be used only once. */
+  readonly lastResort = new Set<number>();
+  private readonly usedTriples = new Set<string>();
   async saveKyberPreKey(id: number, r: KyberPreKeyRecord): Promise<void> { this.m.set(id, Buffer.from(r.serialize())); }
   async getKyberPreKey(id: number): Promise<KyberPreKeyRecord> {
     const b = this.m.get(id);
@@ -98,12 +102,25 @@ export class MemKyberPreKeyStore extends KyberPreKeyStore {
     return KyberPreKeyRecord.deserialize(b);
   }
   async markKyberPreKeyUsed(id: number, signedPreKeyId: number, baseKey: PublicKey): Promise<void> {
-    this.used.push({ id, signedPreKeyId, baseKey: Buffer.from(baseKey.serialize()).toString('hex') });
+    const base = Buffer.from(baseKey.serialize()).toString('hex');
+    if (this.lastResort.has(id)) {
+      const t = `${id}/${signedPreKeyId}/${base}`;
+      if (this.usedTriples.has(t)) throw new Error('kyber_last_resort_replay'); // same first message presented again
+      this.usedTriples.add(t);
+      this.used.push({ id, signedPreKeyId, baseKey: base });
+      return; // the key itself stays until it is rotated out
+    }
+    this.used.push({ id, signedPreKeyId, baseKey: base });
     const b = this.m.get(id); b?.fill(0);
     this.m.delete(id); // one-time Kyber key
   }
   has(id: number): boolean { return this.m.has(id); }
-  wipe(): void { for (const v of this.m.values()) v.fill(0); this.m.clear(); this.used.length = 0; }
+  /** Rotation: delete a key (one-time or last-resort) and forget its replay record. */
+  remove(id: number): void {
+    const b = this.m.get(id); b?.fill(0); this.m.delete(id);
+    if (this.lastResort.delete(id)) for (const t of [...this.usedTriples]) if (t.startsWith(id + '/')) this.usedTriples.delete(t);
+  }
+  wipe(): void { for (const v of this.m.values()) v.fill(0); this.m.clear(); this.used.length = 0; this.lastResort.clear(); this.usedTriples.clear(); }
 }
 
 export interface Stores {

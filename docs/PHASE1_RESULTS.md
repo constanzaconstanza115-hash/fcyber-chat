@@ -1,4 +1,4 @@
-# PHASE 1 RESULTS (2-person local test client), 2026-10-28
+# FCyber Chat - PHASE 1 RESULTS (2-person local test client), 2026-10-28
 
 Builder: Sonnet 5.5. Everything below was run on this PC (Windows 11, Node v24.15.0, npm 11.12.1, Python 3.14.4, websockets 15.0.1, OpenSSL 3.5.5 inside Node).
 Wording: hybrid post-quantum key exchange (ML-KEM-1024, from libsignal) and hybrid post-quantum signatures on identity bundles (ML-DSA-65, our own layer, pending independent audit). No independent security review of anything here exists. The client is a TEST CLIENT, NOT FOR REAL SECRETS.
@@ -77,7 +77,7 @@ Result: iterations = 5200 is correct. libsignal's package contains no documentat
 1. The UI has never been loaded in a real browser (see P1.16/P1.17). Run docs/PHASE1_MANUAL_TESTS.md before judging the screens. I did not use the owner's Chrome or any browser automation.
 2. The hybrid layer is our own composition around libsignal and uses @noble/post-quantum, which says it has no independent audit; paid review needed before any claim. JS timing/side-channel behaviour was not assessed. The ML-DSA signature is not bound into the libsignal handshake; the session itself authenticates classically.
 3. ML-KEM inside libsignal is still not tested by us directly (M1 limit above).
-4. Only one one-time prekey and one one-time ML-KEM prekey per bundle; a stranger can burn them (documented in LIMITS.md). Phase 2 needs a pool plus a last-resort key.
+4. Only one one-time prekey and one one-time ML-KEM prekey per bundle; a stranger can burn them (documented in LIMITS.md). Phase 2 needs a pool plus a last-resort key. [ADDRESSED in Phase 2, see docs/PHASE2_RESULTS.md.]
 5. Overrides run @signalapp/types against zod 4.6.7 / uuid 13.0.2 (exact versions it was not published with). All our tests pass, but this is a combination upstream does not test. Revisit when libsignal releases a version that fixes these dependencies itself, then delete the overrides.
 6. Node v24.15.0 is below the 24.18.1 declared by @signalapp/types (npm warning). The dependency snapshot contains a platform-specific TypeScript binary (win32-x64), so `check-pins` on another OS needs `--update-snapshot` after review; the libsignal native hash is checked only for platforms listed in docs/PINS.md (win32-x64, win32-arm64, linux-x64).
 7. NIST vector JSON files are not committed (size); `npm test` fails with a clear message if they are missing and `node scripts/fetch-vectors.mjs` restores them from the pinned ACVP-Server commit after a hash check. The RFC texts are committed.

@@ -69,7 +69,7 @@ export async function startSession(a: Account, bundle: HybridBundle, o: { pinned
   const v = verifyHybridBundle(bundle, { pinned: o.pinned ?? null, now: o.now });
   if (!v.ok) throw new ChatError('hybrid_verify_failed:' + v.reason);
   const ls = PreKeyBundle.new(
-    bundle.reg, bundle.dev, bundle.pkId, PublicKey.deserialize(bundle.pk), bundle.spkId, PublicKey.deserialize(bundle.spk), bundle.spkSig,
+    bundle.reg, bundle.dev, bundle.pk.length ? bundle.pkId : null, bundle.pk.length ? PublicKey.deserialize(bundle.pk) : null, bundle.spkId, PublicKey.deserialize(bundle.spk), bundle.spkSig,
     PublicKey.deserialize(bundle.ik), bundle.kpkId, KEMPublicKey.deserialize(bundle.kpk), bundle.kpkSig);
   await processPreKeyBundle(ls, addressOf(bundle.uuid), a.address, a.stores.session, a.stores.identity);
 }

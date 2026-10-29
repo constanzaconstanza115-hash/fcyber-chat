@@ -38,6 +38,7 @@ export function parseBundle(bytes: Uint8Array): HybridBundle | null {
     const sigC = fromB64u(o.sig_c), sigPQ = fromB64u(o.sig_pq, 3309);
     if (!ik || !pqik || !pk || !spk || !spkSig || !kpk || !kpkSig || !sigC || !sigPQ) return null;
     if (!isInt(o.reg) || !isInt(o.dev) || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
+    if ((pk.length === 0) !== (o.pk_id === 0)) return null; // no one-time EC prekey <=> id 0 (pool empty or last-resort bundle)
     if (!isInt(o.pk_id) || !isInt(o.spk_id) || !isInt(o.kpk_id) || !isInt(o.iat) || !isInt(o.exp)) return null;
     return {
       reg: o.reg, dev: o.dev, uuid: o.uuid, ik, pqik,

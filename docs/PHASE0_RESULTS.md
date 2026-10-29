@@ -1,4 +1,4 @@
-# PHASE 0 RESULTS (spike), 2026-10-28
+# FCyber Chat - PHASE 0 RESULTS (spike), 2026-10-28
 
 Builder: Sonnet 5.5. Everything here was run on this PC (Windows 11, Node v24.15.0, npm 11.12.1). Owner answers applied: G1 yes, G2 NO (no Rust, E2 not run), G3 ALERTS.txt, G4 NO (added ML-DSA-65 hybrid layer, E4), G5 NO.
 Wording rule kept: no independent security review exists for any of this, and nothing here claims more than the tests show.

@@ -1,4 +1,4 @@
-# Phase 1 manual tests (P1.17, M6 part 2: the browser)
+# FCyber Chat - Phase 1 manual tests (P1.17, M6 part 2: the browser)
 
 These steps are manual because no browser automation was approved (G5 = NO). They check what the Node tests cannot: that the page itself keeps nothing.
 Use a normal Chrome or Edge window. Mark each line PASS or FAIL and write the date. Results are NOT recorded yet: nobody has run this checklist.

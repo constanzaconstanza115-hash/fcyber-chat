@@ -1,4 +1,4 @@
-# Builder rules
+# FCyber Chat - Builder rules
 
 1. Never log, print, or put in an error message: keys, secrets, tokens, plaintext, aliases, inbox secrets, or session records. Errors carry codes, not data. (Checked by `scripts/static-checks.mjs`; a reviewed exception needs `// log-ok` on the line.)
 2. Never commit secrets, profiles, heap snapshots, toolchains, or node_modules. Commit by explicit path, never `git add -A` / `git add .`. The repo-local pre-commit hook (`git config core.hooksPath scripts/hooks`) runs `scripts/secret-scan.mjs`.

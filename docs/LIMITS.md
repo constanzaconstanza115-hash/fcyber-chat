@@ -1,4 +1,4 @@
-# Limits of Phase 1 (read this before trusting anything)
+# FCyber Chat - Limits of Phase 1 (read this before trusting anything)
 
 Phase 1 is a local test client for two people. It is labelled `TEST CLIENT - NOT FOR REAL SECRETS` in the UI and that label is meant literally. No independent security review of any part of this project exists.
 
@@ -14,9 +14,9 @@ Phase 1 is a local test client for two people. It is labelled `TEST CLIENT - NOT
 
 ## Identity and keys
 - Everything is memory only. Restarting a client creates a new identity; the QR exchange must be redone. Nothing is written to disk, including messages, sessions and keys.
-- One-time prekeys: each bundle holds one one-time EC prekey and one one-time ML-KEM-1024 prekey. A stranger who knows your inbox id could use them up by sending a first message (your client drops it as `unknown_sender`, but the prekeys are gone). Phase 2 needs many prekeys and a last-resort key. For two people on one PC this does not matter.
+- One-time prekeys (Phase 2): every user keeps a pool of 20 one-time EC and 20 one-time ML-KEM-1024 prekeys and a last-resort ML-KEM key. A contact gets its own set on the first message; the QR and the public relay bundle contain no one-time key. Limits: someone who holds the in-person QR secret can still take a few sets (stranger budget: 1 per identity per day, 5 per hour in total, never below a reserve of 5); the last-resort key is shared by everyone who used it, so those sessions have less forward-secrecy margin until the ratchet advances. See docs/PHASE2_RESULTS.md.
 - A bundle is valid for 24 hours; a client left running longer cannot add new contacts or start sessions with a stale contact bundle (it fails with `hybrid_verify_failed:expired`). The sender-certificate validity is also 24 hours.
-- The QR carries a hash of the signed bundle, so a QR is only valid for the bundle that was current when it was shown. This is intended (in-person exchange).
+- The QR carries a hash of the signed STATIC bundle (identity, signed prekey, last-resort key), so a QR is only valid for the static bundle that was current when it was shown (it is re-signed every 12 h and replaced at each rotation); show a fresh QR when scanning. This is intended (in-person exchange).
 
 ## Deletion
 - Plaintext is kept as byte arrays in the Node process and zero-filled on deletion or expiry. Tests prove this for our own arrays, for the relay state, for files in the temp folder and in `.profiles`, and for a V8 heap snapshot.

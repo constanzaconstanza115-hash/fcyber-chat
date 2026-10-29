@@ -1,4 +1,4 @@
-# Threat model, Phase 1 (short and honest)
+# FCyber Chat - Threat model, Phase 1 (short and honest)
 
 Scope: two people, each running the local client on a PC they control, one relay process on the same PC (or, later, on a LAN with the owner's approval). Not for real secrets.
 
@@ -42,3 +42,24 @@ Scope: two people, each running the local client on a PC they control, one relay
 - The two people verify the QR/safety numbers in person (or through another channel the attacker cannot alter).
 - The test trust root key file is kept private to this PC.
 - The Node and Python runtimes and the operating system are not compromised.
+
+## Phase 2 additions: key bundles and one-time prekeys
+Design in short: the QR and the bundle on the relay are the STATIC bundle (identity keys, signed prekey, last-resort ML-KEM key; no one-time key). A contact who scanned the QR asks the owner, over the relay, for its own bundle; the owner takes one one-time EC key and one one-time ML-KEM key out of its pool, signs a short-lived (1 h) hybrid bundle and sends it back. The request and the answer are encrypted with a key derived from a random 32-byte secret that is inside the QR (AES-256-GCM-SIV from libsignal; our own composition, not reviewed), so the relay sees opaque blobs. If the owner is offline, denies, or does not answer within 4 s, the sender uses the static bundle (last-resort key).
+
+| Threat | Protection | Evidence |
+|---|---|---|
+| A stranger who reads the relay bundle (or sees the QR text without the secret) burns the one-time prekeys | The public bundle contains no one-time key; a first message built on it uses the last-resort key and consumes nothing from the pool | Q2, K4 |
+| Two contacts receiving the same one-time keys | The pool hands out each key once (`issue()` removes it from the unissued list); a key is deleted from the store when the first message uses it | K2, K3, Q3 |
+| One contact, or many made-up identities holding the QR secret, draining the pool | Per contact: 3 bundles per 24 h and one per 2 s. Strangers: 1 per identity per 24 h, 5 per hour in total, and never below a reserve of 5 EC keys. Beyond the limits the asker gets the static bundle | K12-K15, Q4, Q5 |
+| Forged or replayed key requests, junk to the key channel | AEAD under the QR secret, requests signed by the asker's identity key and bound to the owner, 60 s freshness window, request ids remembered; failures are dropped without spending a key | K16, K17, Q6, Q7 |
+| Replay of a first message (consumed one-time keys, or the last-resort key) | Consumed keys no longer exist; for the last-resort key the store refuses a second use of the same (key, signed prekey, base key) | K5, K6, Q6 |
+| A signed prekey or last-resort key staying in use forever | Both are rotated (default every 7 days); the old ones are deleted after a 2 day grace period; the hybrid bundle is re-signed with a new iat/exp when half of its validity is gone and at each rotation | K9, K10, Q10 |
+| Stale or rolled-back bundles | Unchanged hybrid rules (expiry, 7 day maximum lifetime, rollback check against the newest static bundle seen) | K10 |
+
+Residual risks of the Phase 2 design (honest):
+- A person who holds the QR secret and is NOT a contact can still take up to 5 sets per hour and 1 per identity per day; the reserve keeps the last 5 for contacts, and everything after that falls back to the last-resort key. The secret is a bearer secret: anyone who photographs the QR has it. Show the QR only in person.
+- Sessions that start from the last-resort key (pool empty, owner offline, request denied or dropped by the relay) lack the one-time-key margin: the first messages depend on the signed prekey and the last-resort ML-KEM key until the ratchet moves on. The relay can force this fallback by dropping the request. It is not a loss of the ML-KEM part.
+- If the owner is offline the first send waits for the timeout (4 s) before it falls back.
+- The relay still sees who is asked, at the level of inbox ids and blob sizes (request about 0.3 KB, answer about 10 KB), but not identities.
+- The pool, the policy and the key-request channel are our own code and composition; no independent review exists. Memory only: a restart loses the pool and the identity (as in Phase 1).
+- A stranger who sends a first message built on the public static bundle still makes the receiver create a libsignal session record before the message is dropped as `unknown_sender`; the last-resort replay records also grow with such sessions. Only the relay rate limit bounds this; no cap is implemented.

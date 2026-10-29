@@ -1,4 +1,4 @@
-# Plan: Phase 0 (spike) and Phase 1 (2-person test client)
+# FCyber Chat - Plan: Phase 0 (spike) and Phase 1 (2-person test client)
 
 Author: planner (Opus), 2026-10-27. Reader: the builder model. Source of truth for decisions:
 the owner's design notes (summarised in section 0). Closed decisions are NOT reopened here.

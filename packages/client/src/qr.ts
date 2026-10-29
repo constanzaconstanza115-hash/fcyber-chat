@@ -7,7 +7,10 @@ import { b64u, fromB64u, bundleHash, type HybridBundle } from '@chat/protocol';
 
 export const QR_PREFIX = 'CHAT1:';
 export const MAX_ALIAS = 32;
-export interface QrPayload { v: 1; alias: string; inbox: string; ik: string; ph: string; bh: string }
+// Phase 2: `bh` is the hash of the STATIC bundle (identity + signed prekey + last-resort key, no one-time keys). The optional `cs`
+// is a random 32-byte secret that lets the scanner ask for a bundle with its own one-time keys (see packages/protocol/src/keyx.ts).
+// The QR never contains, and showing it never burns, a one-time key.
+export interface QrPayload { v: 1; alias: string; inbox: string; ik: string; ph: string; bh: string; cs?: string }
 
 const BAD_ALIAS_CHARS = /[\p{C}\u2028\u2029]/u;
 export function validAlias(a: unknown): a is string {
@@ -16,9 +19,10 @@ export function validAlias(a: unknown): a is string {
 
 export function pqHash(pqik: Uint8Array): Buffer { return crypto.createHash('sha256').update(pqik).digest(); }
 
-export function buildQr(alias: string, inboxId: Uint8Array, bundle: HybridBundle): string {
+export function buildQr(alias: string, inboxId: Uint8Array, bundle: HybridBundle, secret?: Uint8Array): string {
   if (!validAlias(alias)) throw new Error('bad_alias');
   const p: QrPayload = { v: 1, alias, inbox: b64u(inboxId), ik: b64u(bundle.ik), ph: b64u(pqHash(bundle.pqik)), bh: b64u(bundleHash(bundle)) };
+  if (secret) p.cs = b64u(secret);
   return QR_PREFIX + b64u(Buffer.from(JSON.stringify(p), 'utf8'));
 }
 
@@ -31,9 +35,12 @@ export function parseQr(text: string): QrPayload | null {
     if (!raw) return null;
     const o = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
     if (o === null || typeof o !== 'object' || o.v !== 1 || !validAlias(o.alias)) return null;
-    if (Object.keys(o).length !== 6) return null;
+    if (Object.keys(o).length !== (o.cs === undefined ? 6 : 7)) return null;
+    if (o.cs !== undefined && !fromB64u(o.cs, 32)) return null;
     if (!fromB64u(o.inbox, 32) || !fromB64u(o.ik, 33) || !fromB64u(o.ph, 32) || !fromB64u(o.bh, 32)) return null;
-    return { v: 1, alias: o.alias, inbox: o.inbox as string, ik: o.ik as string, ph: o.ph as string, bh: o.bh as string };
+    const r: QrPayload = { v: 1, alias: o.alias, inbox: o.inbox as string, ik: o.ik as string, ph: o.ph as string, bh: o.bh as string };
+    if (o.cs !== undefined) r.cs = o.cs as string;
+    return r;
   } catch { return null; }
 }
 

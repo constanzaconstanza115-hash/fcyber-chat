@@ -5,3 +5,5 @@ export * from './session.ts';
 export * from './sealed.ts';
 export * from './types.ts';
 export * from './reexport.ts';
+export * from './prekeys.ts';
+export * from './keyx.ts';
