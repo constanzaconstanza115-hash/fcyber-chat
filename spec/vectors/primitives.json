@@ -1,0 +1,223 @@
+{
+ "description": "W1 primitives. b64u_valid: bytes <-> canonical text. b64u_invalid: must be rejected. u32/u64 big-endian. lp = u32(len) || bytes. str = lp(utf8).",
+ "b64u_valid": [
+  {
+   "bytes_hex": "",
+   "text": ""
+  },
+  {
+   "bytes_hex": "00",
+   "text": "AA"
+  },
+  {
+   "bytes_hex": "ff",
+   "text": "_w"
+  },
+  {
+   "bytes_hex": "0001",
+   "text": "AAE"
+  },
+  {
+   "bytes_hex": "000102",
+   "text": "AAEC"
+  },
+  {
+   "bytes_hex": "fafbfcfd",
+   "text": "-vv8_Q"
+  },
+  {
+   "bytes_hex": "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0",
+   "text": "AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng"
+  }
+ ],
+ "b64u_invalid": [
+  {
+   "text": "AA==",
+   "why": "padding"
+  },
+  {
+   "text": "AA=",
+   "why": "padding"
+  },
+  {
+   "text": "AB",
+   "why": "non-canonical trailing bits (decodes to 00 but the canonical text is AA)"
+  },
+  {
+   "text": "A",
+   "why": "impossible length"
+  },
+  {
+   "text": "+/+/",
+   "why": "standard alphabet"
+  },
+  {
+   "text": "AA AA",
+   "why": "whitespace"
+  },
+  {
+   "text": "AAAA\n",
+   "why": "trailing newline"
+  },
+  {
+   "text": "AAA/",
+   "why": "standard alphabet char"
+  },
+  {
+   "text": "éAAA",
+   "why": "non-ascii"
+  }
+ ],
+ "b64u_length_checks": [
+  {
+   "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "len": 32,
+   "ok": true
+  },
+  {
+   "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "len": 33,
+   "ok": false
+  },
+  {
+   "text": "",
+   "len": 0,
+   "ok": true
+  },
+  {
+   "text": "",
+   "len": 1,
+   "ok": false
+  }
+ ],
+ "u32": [
+  {
+   "value": 0,
+   "hex": "00000000"
+  },
+  {
+   "value": 1,
+   "hex": "00000001"
+  },
+  {
+   "value": 255,
+   "hex": "000000ff"
+  },
+  {
+   "value": 256,
+   "hex": "00000100"
+  },
+  {
+   "value": 65535,
+   "hex": "0000ffff"
+  },
+  {
+   "value": 65536,
+   "hex": "00010000"
+  },
+  {
+   "value": 2147483647,
+   "hex": "7fffffff"
+  },
+  {
+   "value": 2147483648,
+   "hex": "80000000"
+  },
+  {
+   "value": 4294967295,
+   "hex": "ffffffff"
+  }
+ ],
+ "u32_out_of_range": [
+  -1,
+  4294967296,
+  1.5,
+  9007199254740992
+ ],
+ "u64": [
+  {
+   "value": "0",
+   "hex": "0000000000000000"
+  },
+  {
+   "value": "1",
+   "hex": "0000000000000001"
+  },
+  {
+   "value": "4294967295",
+   "hex": "00000000ffffffff"
+  },
+  {
+   "value": "4294967296",
+   "hex": "0000000100000000"
+  },
+  {
+   "value": "1800000000000",
+   "hex": "000001a3185c5000"
+  },
+  {
+   "value": "9007199254740991",
+   "hex": "001fffffffffffff"
+  }
+ ],
+ "lp": [
+  {
+   "bytes_hex": "",
+   "hex": "00000000"
+  },
+  {
+   "bytes_hex": "01",
+   "hex": "0000000101"
+  },
+  {
+   "bytes_hex": "010203",
+   "hex": "00000003010203"
+  }
+ ],
+ "str": [
+  {
+   "text": "",
+   "hex": "00000000"
+  },
+  {
+   "text": "CHAT-HYBRID-BUNDLE-v2",
+   "hex": "00000015434841542d4859425249442d42554e444c452d7632"
+  },
+  {
+   "text": "café 😀",
+   "hex": "0000000a636166c3a920f09f9880"
+  }
+ ],
+ "uuid_valid": [
+  "8de18ee0-7e05-ad8e-fe37-56192aaabcc6",
+  "00000000-0000-0000-0000-000000000000",
+  "ffffffff-ffff-ffff-ffff-ffffffffffff"
+ ],
+ "uuid_invalid": [
+  "",
+  "8DE18EE0-7E05-AD8E-FE37-56192AAABCC6",
+  "8de18ee07e05ad8efe3756192aaabcc6",
+  "8de18ee0-7e05-ad8e-fe37-56192aaabcc60",
+  " 8de18ee0-7e05-ad8e-fe37-56192aaabcc6",
+  "gde18ee0-7e05-ad8e-fe37-56192aaabcc6",
+  "8de18ee0-7e05-ad8e-fe37-56192aaabccG"
+ ],
+ "alias_valid": [
+  "a",
+  "bob",
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "José 😀",
+  "two words"
+ ],
+ "alias_invalid": [
+  "",
+  " a",
+  "a ",
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "a\u0000b",
+  "a\nb",
+  "a‎b",
+  "a b"
+ ],
+ "alias_note": "Length counts UTF-16 code units (JavaScript .length). Control and format characters (Unicode category C*) plus U+2028/U+2029 are rejected; leading/trailing whitespace is rejected (trim() must not change the string)."
+}

@@ -1,0 +1,92 @@
+{
+ "description": "W12 (protocol v1, as implemented by relay/relay.py). Example frames and the limits; the Python relay tests exercise the behaviour. inbox_id = SHA-256(secret). Frames are JSON text; binary values base64url without padding (placeholders in angle brackets stand for those values).",
+ "secret_hex": "3a492b8141d833ba98786d6c722c4859242aeabe00c75de46193b65e19477364",
+ "inbox_id_hex": "26aa3245513c3ea6261ceea72ef68b236aaf53342c5281f048cf97da6cfd4ac2",
+ "mid_hex": "1eed3ba147b1da95230c29a6da6c86c9",
+ "frames": {
+  "listen": {
+   "t": "listen",
+   "secret": "<b64u(secret_hex)>"
+  },
+  "put_bundle": {
+   "t": "put_bundle",
+   "secret": "<b64u(secret_hex)>",
+   "bundle": "<b64u(bundle bytes)>"
+  },
+  "get_bundle": {
+   "t": "get_bundle",
+   "inbox": "<b64u(inbox_id_hex)>"
+  },
+  "send": {
+   "t": "send",
+   "to": "<b64u(inbox_id_hex)>",
+   "mid": "<b64u(mid_hex)>",
+   "body": "<b64u(blob)>"
+  },
+  "ack": {
+   "t": "ack",
+   "mid": "<b64u(mid_hex)>"
+  }
+ },
+ "server_frames": {
+  "ok": [
+   {
+    "t": "ok",
+    "for": "listen"
+   },
+   {
+    "t": "ok",
+    "for": "put_bundle"
+   },
+   {
+    "t": "ok",
+    "for": "send"
+   },
+   {
+    "t": "ok",
+    "for": "ack"
+   }
+  ],
+  "bundle": {
+   "t": "bundle",
+   "inbox": "<b64u(inbox_id_hex)>",
+   "bundle": "<b64u(bundle bytes)>"
+  },
+  "deliver": {
+   "t": "deliver",
+   "mid": "<b64u(mid_hex)>",
+   "body": "<b64u(blob)>",
+   "age_min": 0
+  },
+  "error_reasons": [
+   "bad_message",
+   "too_big",
+   "rate_limited",
+   "busy",
+   "no_bundle",
+   "queue_full"
+  ]
+ },
+ "limits": {
+  "max_frame_chars": 65536,
+  "max_body_bytes": 49152,
+  "max_bundle_bytes": 32768,
+  "max_queue_per_inbox": 500,
+  "max_inboxes": 1000,
+  "rate_per_sec": 20,
+  "rate_burst": 40,
+  "bad_get_bundle_per_minute": 3,
+  "ttl_seconds": 10800,
+  "sweep_seconds": 60
+ },
+ "invalid_frames": [
+  "",
+  "not json",
+  "[]",
+  "{}",
+  "{\"t\":5}",
+  "{\"t\":\"unknown\"}",
+  "{\"t\":\"listen\",\"secret\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+  "{\"t\":\"send\",\"to\":\"JqoyRVE8PqYmHO6nLvaLI2qvUzQsUoHwSM-X2mz9SsI\",\"mid\":\"Hu07oUex2pUjDCmm2myGyQ\",\"body\":\"\"}"
+ ]
+}

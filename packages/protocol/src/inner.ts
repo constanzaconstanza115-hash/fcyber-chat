@@ -1,0 +1,46 @@
+// Wire format of the inner plaintext (spec section W10): [u32 metaLen][meta JSON][text bytes][quote bytes], padded by pad().
+// The meta JSON never contains user text; text and quote are raw UTF-8 bytes behind it. Parsing is strict (exact key set).
+import type { Buf } from './types.ts';
+import { fromB64u } from './bundle.ts';
+
+export const MAX_TEXT_CHARS = 4000;
+export const MAX_INNER_META = 1024;
+/** Wire v2 knows exactly these two languages (`lang` is informational for the receiver's UI). A new language needs a version bump. */
+export type Lang = 'en' | 'es';
+/**
+ * `qmid` is NOT the message id of the quoted message. It is a fresh random id that only says "this message carries a quote":
+ * the quote is self-contained, so the receiver learns nothing about which earlier message was quoted (spec issue 1).
+ */
+export interface Meta { v: 1; mid: string; kind: 'text' | 'wipe'; lang: Lang; sent: number; qmid: string | null; tl: number; ql: number }
+
+const META_KEYS = ['v', 'mid', 'kind', 'lang', 'sent', 'qmid', 'tl', 'ql'];
+
+export function encodeInner(meta: Meta, text: Uint8Array, quote: Uint8Array | null): Buf {
+  // key order is fixed so that two implementations produce identical bytes
+  const m = Buffer.from(JSON.stringify({ v: meta.v, mid: meta.mid, kind: meta.kind, lang: meta.lang, sent: meta.sent, qmid: meta.qmid, tl: meta.tl, ql: meta.ql }), 'utf8');
+  const head = Buffer.alloc(4); head.writeUInt32BE(m.length);
+  return Buffer.concat([head, m, text, quote ?? new Uint8Array(0)]);
+}
+
+export function decodeInner(buf: Uint8Array): { meta: Meta; text: Buf; quote: Buf | null } | null {
+  try {
+    if (buf.length < 5) return null;
+    const b = Buffer.from(buf.buffer, buf.byteOffset, buf.length);
+    const ml = b.readUInt32BE(0);
+    if (ml < 2 || ml > MAX_INNER_META || 4 + ml > b.length) return null;
+    const o = JSON.parse(b.subarray(4, 4 + ml).toString('utf8')) as Record<string, unknown>;
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return null;
+    const keys = Object.keys(o);
+    if (keys.length !== META_KEYS.length || !META_KEYS.every((k) => keys.includes(k))) return null; // exact key set (spec issue 2)
+    const ints = (...ks: string[]) => ks.every((k) => typeof o[k] === 'number' && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0);
+    if (o.v !== 1 || (o.kind !== 'text' && o.kind !== 'wipe') || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
+    if (!fromB64u(o.mid, 16) || (o.qmid !== null && !fromB64u(o.qmid, 16))) return null;
+    const tl = o.tl as number, ql = o.ql as number;
+    if (4 + ml + tl + ql !== b.length || tl > 4 * MAX_TEXT_CHARS || ql > 4 * MAX_TEXT_CHARS) return null;
+    if ((ql > 0) !== (o.qmid !== null)) return null;
+    if (o.kind === 'wipe' && (tl !== 0 || ql !== 0 || o.qmid !== null)) return null; // a control message carries no user data
+    const text = Buffer.from(b.subarray(4 + ml, 4 + ml + tl));
+    const quote = ql > 0 ? Buffer.from(b.subarray(4 + ml + tl)) : null;
+    return { meta: o as unknown as Meta, text, quote };
+  } catch { return null; }
+}

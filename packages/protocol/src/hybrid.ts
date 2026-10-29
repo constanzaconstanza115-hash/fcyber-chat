@@ -20,19 +20,30 @@ export const BUNDLE_MAX_LIFETIME_MS = 7 * 24 * 3600_000; // longest exp - iat we
 export const CLOCK_SKEW_MS = 5 * 60_000; // iat may be at most this far in the future
 export const ROTATION_MAX_AGE_MS = 30 * 24 * 3600_000;
 
-export interface PqIdentity { secretKey: Buf; publicKey: Buf }
+/**
+ * The 32-byte `seed` (FIPS 204 xi) is the ONLY value that has to be persisted: secretKey and publicKey are re-derived from it
+ * (spec issue 3). `secretKey` is the 4032-byte expanded key, kept in memory for signing.
+ */
+export interface PqIdentity { seed: Buf; secretKey: Buf; publicKey: Buf }
 export interface HybridIdentity { classical: IdentityKeyPair; pq: PqIdentity }
 
-export function newPqIdentity(): PqIdentity {
-  const seed = crypto.randomBytes(PQ.lengths.seed!);
-  const { secretKey, publicKey } = PQ.keygen(seed);
-  seed.fill(0);
-  return { secretKey: Buffer.from(secretKey), publicKey: Buffer.from(publicKey) };
+export function pqIdentityFromSeed(seed: Uint8Array): PqIdentity {
+  if (seed.length !== PQ.lengths.seed) throw new Error('bad_pq_seed');
+  const s = Buffer.from(seed);
+  const { secretKey, publicKey } = PQ.keygen(s);
+  return { seed: s, secretKey: Buffer.from(secretKey), publicKey: Buffer.from(publicKey) };
 }
+/** `seed` is for tests / restoring from storage; production code calls this without arguments. */
+export function newPqIdentity(seed?: Uint8Array): PqIdentity {
+  return pqIdentityFromSeed(seed ?? crypto.randomBytes(PQ.lengths.seed!));
+}
+/** Zeroises the secret material held by an identity (best effort in a garbage-collected runtime). */
+export function wipePqIdentity(p: PqIdentity): void { p.seed.fill(0); p.secretKey.fill(0); }
 
 // ---- canonical encoding (length-prefixed, domain separated) ----
-const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
-const u64 = (n: number) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(Math.trunc(n))); return b; };
+// u32 / u64 are strict: a value that does not fit throws instead of wrapping around (spec issue 7).
+const u32 = (n: number) => { if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw new RangeError('u32'); const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const u64 = (n: number) => { if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('u64'); const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; };
 const lp = (b: Uint8Array) => Buffer.concat([u32(b.length), Buffer.from(b)]);
 const str = (s: string) => lp(Buffer.from(String(s), 'utf8'));
 
@@ -91,6 +102,7 @@ export function signHybridBundle(id: HybridIdentity, parts: PrekeyParts, o: Sign
 }
 
 const isBuf = (b: unknown, n?: number): b is Buf => Buffer.isBuffer(b) && (n === undefined || b.length === n);
+const isU32 = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff;
 const isInt = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
 export interface Pinned { ik: Buf; pqik: Buf; lastIat?: number }
@@ -112,6 +124,7 @@ export function verifyHybridBundle(w: HybridBundle | null | undefined, o: Verify
     if (!isBuf(w.pqik, PQ.lengths.publicKey)) return { ok: false, reason: 'bad_pq_key' };
     if (!isBuf(w.ik, 33)) return { ok: false, reason: 'bad_classical_key' };
     if (!isInt(w.iat) || !isInt(w.exp)) return { ok: false, reason: 'bad_validity_window' };
+    if (![w.reg, w.dev, w.pkId, w.spkId, w.kpkId].every(isU32)) return { ok: false, reason: 'malformed' };
     if (o.pinned && (!w.ik.equals(o.pinned.ik) || !w.pqik.equals(o.pinned.pqik))) return { ok: false, reason: 'identity_mismatch' };
     if (w.exp <= w.iat || w.exp - w.iat > maxLife) return { ok: false, reason: 'bad_validity_window' };
     if (w.iat > now + skew) return { ok: false, reason: 'not_yet_valid' };

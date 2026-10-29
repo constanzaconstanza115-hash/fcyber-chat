@@ -3,17 +3,17 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
-  ChatError, IssuePolicy, KIND_REQ, KIND_RSP, PrekeyManager, PublicKey, REQ_MAX_AGE_MS, REQ_MAX_FUTURE_MS, SenderCertificate, addressOf, b64u,
+  ChatError, IssuePolicy, MAX_TEXT_CHARS, decodeInner, encodeInner, KIND_REQ, KIND_RSP, PrekeyManager, PublicKey, REQ_MAX_AGE_MS, REQ_MAX_FUTURE_MS, SenderCertificate, addressOf, b64u,
   buildKeyAnswer, buildKeyRequest, createAccount, ctrlOpen, ctrlSeal, fromB64u, hybridSafetyNumber, isControl, pad, parseBundle, parseKeyAnswer,
-  parseKeyRequest, seal, serializeBundle, startSession, unpad, unseal, verifyHybridBundle, wipeStores,
-  type Account, type Buf, type HybridBundle, type PolicyConfig, type PoolConfig,
+  parseKeyRequest, seal, serializeBundle, startSession, unpad, unseal, verifyHybridBundle, wipePqIdentity, wipeStores,
+  type Account, type Buf, type HybridBundle, type Meta, type PolicyConfig, type PoolConfig,
 } from '@chat/protocol';
 import { realClock, type Clock } from './clock.ts';
 import { Disappear, type Preview, type ViewItem } from './disappear.ts';
 import { RelayConn, RelayError, type Delivery } from './net.ts';
 import { buildQr, checkBundleAgainstQr, parseQr, validAlias } from './qr.ts';
 
-export const MAX_TEXT_CHARS = 4000;
+export { MAX_TEXT_CHARS };
 export interface ClientOptions {
   alias: string;
   relayUrl: string;
@@ -41,32 +41,6 @@ export interface Contact {
 }
 export interface ContactView { uuid: string; alias: string; preview: Preview; unread: number }
 
-// ---- inner plaintext: [u32 metaLen][meta JSON (no user text)][text bytes][quote bytes], then padded ----
-interface Meta { v: 1; mid: string; kind: 'text' | 'wipe'; lang: 'en' | 'es'; sent: number; qmid: string | null; tl: number; ql: number }
-function encodeInner(meta: Meta, text: Uint8Array, quote: Uint8Array | null): Buf {
-  const m = Buffer.from(JSON.stringify(meta), 'utf8');
-  const head = Buffer.alloc(4); head.writeUInt32BE(m.length);
-  return Buffer.concat([head, m, text, quote ?? new Uint8Array(0)]);
-}
-function decodeInner(buf: Uint8Array): { meta: Meta; text: Buf; quote: Buf | null } | null {
-  try {
-    if (buf.length < 5) return null;
-    const b = Buffer.from(buf.buffer, buf.byteOffset, buf.length);
-    const ml = b.readUInt32BE(0);
-    if (ml < 2 || ml > 1024 || 4 + ml > b.length) return null;
-    const o = JSON.parse(b.subarray(4, 4 + ml).toString('utf8')) as Record<string, unknown>;
-    const ints = (...ks: string[]) => ks.every((k) => typeof o[k] === 'number' && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0);
-    if (o.v !== 1 || (o.kind !== 'text' && o.kind !== 'wipe') || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
-    if (!fromB64u(o.mid, 16) || (o.qmid !== null && !fromB64u(o.qmid, 16))) return null;
-    const tl = o.tl as number, ql = o.ql as number;
-    if (4 + ml + tl + ql !== b.length || tl > 4 * MAX_TEXT_CHARS || ql > 4 * MAX_TEXT_CHARS) return null;
-    if ((ql > 0) !== (o.qmid !== null)) return null;
-    if (o.kind === 'wipe' && (tl !== 0 || ql !== 0 || o.qmid !== null)) return null; // a control message carries no user data
-    const text = Buffer.from(b.subarray(4 + ml, 4 + ml + tl));
-    const quote = ql > 0 ? Buffer.from(b.subarray(4 + ml + tl)) : null;
-    return { meta: o as unknown as Meta, text, quote };
-  } catch { return null; }
-}
 /** UTF-8 code points without creating a string. */
 export function countChars(b: Uint8Array): number { let n = 0; for (const x of b) if ((x & 0xc0) !== 0x80) n++; return n; }
 
@@ -363,7 +337,7 @@ export class ChatClient extends EventEmitter {
     this.cs?.fill(0);
     this.conn.close();
     this.disappear.wipe();
-    if (this.account) wipeStores(this.account.stores);
+    if (this.account) { wipeStores(this.account.stores); wipePqIdentity(this.account.identity.pq); }
     this.secret?.fill(0);
     this.contacts.clear();
   }

@@ -13,19 +13,21 @@ import type { Account } from './session.ts';
 export const CTRL_MAGIC = 0xcc;
 export const KIND_REQ = 1;
 export const KIND_RSP = 2;
+export const CTRL_MAX_BYTES = 40 * 1024;
 export const REQ_MAX_AGE_MS = 60_000;     // an older request is ignored: the asker has stopped waiting
 export const REQ_MAX_FUTURE_MS = 5 * 60_000;
-const MAX_CTRL = 40 * 1024;
+const MAX_CTRL = CTRL_MAX_BYTES;
 
 export const isControl = (blob: Uint8Array): boolean => blob.length > 2 && blob[0] === CTRL_MAGIC;
 
 const ctrlKey = (cs: Uint8Array): Buf => crypto.createHash('sha256').update('CHAT-KEYX-KEY-v1').update(cs).digest();
 
-export function ctrlSeal(cs: Uint8Array, kind: number, body: Uint8Array): Buf {
-  const nonce = crypto.randomBytes(12);
+/** `nonce` exists only so that conformance vectors can be reproduced; production callers never pass it (AES-GCM-SIV is nonce-misuse resistant, but still). */
+export function ctrlSeal(cs: Uint8Array, kind: number, body: Uint8Array, nonce: Uint8Array = crypto.randomBytes(12)): Buf {
+  if (nonce.length !== 12) throw new Error('bad_nonce');
   const head = Buffer.from([CTRL_MAGIC, kind]);
-  const ct = Aes256GcmSiv.new(ctrlKey(cs)).encrypt(Buffer.from(body), nonce, head);
-  return Buffer.concat([head, nonce, Buffer.from(ct)]);
+  const ct = Aes256GcmSiv.new(ctrlKey(cs)).encrypt(Buffer.from(body), Buffer.from(nonce), head);
+  return Buffer.concat([head, Buffer.from(nonce), Buffer.from(ct)]);
 }
 /** Returns null for anything that does not authenticate under `cs`. */
 export function ctrlOpen(cs: Uint8Array, blob: Uint8Array): { kind: number; body: Buf } | null {
@@ -43,26 +45,26 @@ export function ctrlOpen(cs: Uint8Array, blob: Uint8Array): { kind: number; body
 export interface KeyRequest { rid: Buf; ts: number; uuid: string; ik: Buf; reply: Buf }
 const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
 const lp = (b: Uint8Array) => Buffer.concat([u32(b.length), Buffer.from(b)]);
-function reqSignedBytes(ownerIk: Uint8Array, r: KeyRequest): Buf {
-  const ts = Buffer.alloc(8); ts.writeBigUInt64BE(BigInt(r.ts));
+export function keyRequestSignedBytes(ownerIk: Uint8Array, r: KeyRequest): Buf {
+  const ts = Buffer.alloc(8); ts.writeBigUInt64BE(BigInt(r.ts)); // r.ts is a non-negative safe integer (checked by the parser / builder)
   return Buffer.concat([lp(Buffer.from('CHAT-KEYREQ-v1')), lp(ownerIk), lp(r.rid), ts, lp(Buffer.from(r.uuid)), lp(r.ik), lp(r.reply)]);
 }
 /** The asker proves it controls the identity key it names, so one contact cannot burn another contact's allowance. */
 export function buildKeyRequest(a: Account, ownerIk: Uint8Array, replyInbox: Uint8Array, now: number): { rid: Buf; body: Buf } {
   const r: KeyRequest = { rid: crypto.randomBytes(16), ts: now, uuid: a.uuid, ik: Buffer.from(a.identity.classical.publicKey.serialize()), reply: Buffer.from(replyInbox) };
-  const sig = a.identity.classical.privateKey.sign(reqSignedBytes(ownerIk, r));
+  const sig = a.identity.classical.privateKey.sign(keyRequestSignedBytes(ownerIk, r));
   return { rid: r.rid, body: Buffer.from(JSON.stringify({ v: 1, rid: b64u(r.rid), ts: r.ts, uuid: r.uuid, ik: b64u(r.ik), reply: b64u(r.reply), sig: b64u(sig) })) };
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function parseKeyRequest(body: Uint8Array, ownerIk: Uint8Array): KeyRequest | null {
   try {
     const o = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown>;
-    if (o === null || typeof o !== 'object' || o.v !== 1 || Object.keys(o).length !== 7) return null;
+    if (o === null || typeof o !== 'object' || Array.isArray(o) || o.v !== 1 || Object.keys(o).length !== 7) return null;
     const rid = fromB64u(o.rid, 16), ik = fromB64u(o.ik, 33), reply = fromB64u(o.reply, 32), sig = fromB64u(o.sig);
     if (!rid || !ik || !reply || !sig || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
     if (typeof o.ts !== 'number' || !Number.isSafeInteger(o.ts) || o.ts < 0) return null;
     const r: KeyRequest = { rid, ts: o.ts, uuid: o.uuid, ik, reply };
-    if (!PublicKey.deserialize(ik).verify(reqSignedBytes(ownerIk, r), sig)) return null;
+    if (!PublicKey.deserialize(ik).verify(keyRequestSignedBytes(ownerIk, r), sig)) return null;
     return r;
   } catch { return null; }
 }
@@ -77,7 +79,7 @@ export function buildKeyAnswer(rid: Uint8Array, r: { bundle: HybridBundle } | { 
 export function parseKeyAnswer(body: Uint8Array): KeyAnswer | null {
   try {
     const o = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown>;
-    if (o === null || typeof o !== 'object' || o.v !== 1) return null;
+    if (o === null || typeof o !== 'object' || Array.isArray(o) || o.v !== 1 || Object.keys(o).length !== 4) return null; // exact key set (spec issue 2)
     const rid = fromB64u(o.rid, 16);
     if (!rid) return null;
     if (o.ok === true) { const b = fromB64u(o.bundle); const bundle = b ? parseBundle(b) : null; return bundle ? { rid, ok: true, bundle } : null; }
