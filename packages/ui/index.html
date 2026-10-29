@@ -27,7 +27,13 @@
     <p id="phase2" class="muted" data-i18n="phase2" hidden>Coming in Phase 2</p>
   </section>
   <section id="tab-conv" class="tab" hidden>
-    <div id="conv-head"><button type="button" id="back" aria-label="Back">&lt;</button><strong id="conv-title"></strong></div>
+    <div id="conv-head"><button type="button" id="back" aria-label="Back">&lt;</button><strong id="conv-title"></strong><button type="button" id="wipe" data-i18n="wipe_btn">Delete chat</button></div>
+    <div id="wipe-bar" role="alert" hidden>
+      <strong data-i18n="wipe_confirm">Delete everything now?</strong>
+      <button type="button" id="wipe-yes" data-i18n="wipe_yes">Yes</button>
+      <button type="button" id="wipe-cancel" data-i18n="wipe_cancel">Cancel</button>
+      <p class="muted" data-i18n="wipe_note">Erased at once on this device.</p>
+    </div>
     <div id="notice" data-i18n="notice">Messages are deleted shortly after they are read.</div>
     <div id="messages"></div>
     <div id="quote-bar" hidden><span id="quote-text"></span> <button type="button" id="quote-clear" aria-label="Cancel reply">x</button></div>

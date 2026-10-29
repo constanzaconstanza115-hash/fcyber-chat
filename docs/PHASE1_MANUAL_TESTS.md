@@ -31,11 +31,23 @@ Use a normal Chrome or Edge window. Mark each line PASS or FAIL and write the da
    Shortcut for a developer: this rule is covered by the automated test with a fake clock; this manual step only confirms the wording.
 
 ## Test D: language
-1. Press `ES`: every label changes to Spanish, the red bar stays in English, the notice reads `Los mensajes se borran poco despues de leerse.` Press `EN` to return. (PASS/FAIL)
+1. Press `ES`: every label changes to Spanish, the red bar stays in English, the notice reads `Los mensajes se borran poco después de leerse.` Press `EN` to return. (PASS/FAIL)
 
 ## Test E: refusals
 1. Open `http://127.0.0.1:7101/` WITHOUT the `#t=` part: the page loads but shows nothing and the socket is closed (no data). (PASS/FAIL)
 2. Paste a damaged QR text: a clear message appears, no contact is added. (PASS/FAIL)
+
+## Test F: Delete chat (added after the first run; NOT run yet)
+1. Alice sends two messages to Bob; Bob opens one (do not wait 30 s) and leaves the other unopened. Bob also sends one message to Alice. Both windows are on the conversation.
+2. In Alice's window press `Delete chat` (top right of the conversation). A small bar appears: `Delete everything now?` with `Yes` and `Cancel`, plus a sentence saying this is a request. No browser pop-up dialog may appear. (PASS/FAIL)
+3. Press `Cancel`: the bar closes and nothing is deleted. Press `Delete chat` again, then `Yes`. (PASS/FAIL)
+4. Alice's window: the conversation is empty at once (no bubbles, no `disappeared` line, no quote bar), the chat list row says `No messages yet`, and a message `Chat deleted on this device. The request was sent to the other person.` shows for a few seconds. Contact still listed; Safety numbers still shown. (PASS/FAIL)
+5. Bob's window (a second or so later): his bubbles are gone too, the conversation shows only the line `The other person deleted this chat`, and the list row says `Chat deleted`. (PASS/FAIL)
+6. Both windows, F12, Elements, Ctrl+F for the text of the messages: 0 results. No timer fires later and adds a `disappeared` line (wait 40 s). (PASS/FAIL)
+7. Alice presses `Reply` on a received message to fill the quote bar, then presses `Delete chat` + `Yes`: the quote bar is closed and empty. (PASS/FAIL)
+8. Send a new message from each side: it works (the encrypted session was not touched). (PASS/FAIL)
+9. Press `ES`: the button reads `Borrar chat`, the bar `¿Borrar todo ahora?` with `Sí` / `Cancelar`, and Bob's line reads `La otra persona borró este chat`. All Spanish texts now carry accents. (PASS/FAIL)
+10. Stop Bob's client (close the demo window of Bob), then Alice deletes a chat: Alice's side is wiped and the toast says the other person could not be notified or the request was queued. Known limit: while Bob is offline the request waits in the relay (up to 3 h) and is applied when Bob's client comes back. (PASS/FAIL, note what you see)
 
 ## Known limits of these tests
 Text that was displayed lived in JavaScript strings and in the page DOM. We remove the node and drop references, but a memory dump of the browser, a screenshot, or a screen recorder could still capture it. Windows may also keep pixels in the video memory for a while. This is why Phase 1 is a test client.

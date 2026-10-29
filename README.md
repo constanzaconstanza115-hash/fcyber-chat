@@ -1,6 +1,6 @@
 # Secure company chat (working name: not decided yet)
 
-End-to-end encrypted chat for companies. Aliases only (no phone numbers), a company code with an admin who approves members, messages that disappear after being read.
+End-to-end encrypted chat for companies. Aliases only (no phone numbers), a company code with an admin who approves members, messages that disappear after being read, and a "Delete chat" button that erases a whole conversation at once on this device and asks the other person's app to do the same (a request, not a guarantee).
 
 Status: Phase 1 (local two-person test client) built and tested; see docs/PHASE1_RESULTS.md. It is a TEST CLIENT, NOT FOR REAL SECRETS. Design: hybrid post-quantum key exchange (ML-KEM-1024) and hybrid post-quantum signatures on identity bundles (ML-DSA-65, own layer, pending independent audit), on top of libsignal.
 

@@ -14,6 +14,8 @@ Scope: two people, each running the local client on a PC they control, one relay
 | A later quantum computer forging identity bundles | Second signature, ML-DSA-65, must also verify | H2b, H4 (our own layer, not independently reviewed) |
 | Other websites or other local users talking to the UI | 127.0.0.1 only, random per-launch token (URL fragment), exact Host and Origin check, CSP, no CDN | ui-server tests |
 | Messages left behind after reading | 30 s (or 20 s) deletion, 3 h expiry, zero-fill | M6 tests (Node, relay, files, V8 heap) and the manual browser checklist |
+| Ending a conversation before the 30 s timer runs out | "Delete chat" button: at once wipes (zero-fill, timers cancelled, views emptied) every message of that conversation in the Node process and the page, keeps the contact and the session, and sends the other side a `wipe` request inside the normal sealed-sender channel | wipe tests (local, remote, 3 h state, heap) |
+| A replayed or forged wipe request | It is an ordinary session message: sealed-sender certificate, libsignal MAC and message counters. A replay or forgery fails `unseal` (dropped as `unseal_failed`); a wipe from a non-contact is dropped | replay/forgery wipe tests |
 | Secrets committed by mistake | pre-commit scan, `.gitignore`, pin check | E4 test |
 | A known vulnerability in a pinned dependency | `npm audit` on every `npm test`, alert file | M9 test |
 
@@ -28,6 +30,13 @@ Scope: two people, each running the local client on a PC they control, one relay
 - A malicious or compromised dependency: mitigated only by exact pins, lockfile, `npm ci`, a frozen dependency snapshot and hash of the native binary. Not eliminated.
 - Flaws in our own composition (hybrid layer, QR scheme, inner message format, deletion logic): no independent review yet. A paid audit is required before any security claim.
 - Real-user concerns that need a product, not a test client: account recovery, multiple devices, abuse handling, a certificate service, legal questions (AGPL-3.0 and the lawyer's answer are still open).
+
+## Limits of "Delete chat" (honest)
+- The remote part is a REQUEST. A modified client, or one that is switched off, ignores it; the other person's app may also be offline (the request then waits in the relay queue, up to 3 h, and is applied on arrival, in order after any message that was queued before it).
+- It cannot erase screenshots, photos of the screen, recordings, or anything copied out of the app.
+- The page (browser) cannot be zero-filled: JavaScript strings that were shown are only dropped for the garbage collector.
+- The other person's app learns that you deleted the chat and when (one small control message); the relay sees one more opaque blob of the usual size class.
+- The sender cannot pull back its own messages that are still queued at the relay: the relay protocol has no such operation, and adding one was judged unsafe for this phase (see PHASE1_RESULTS addendum).
 
 ## Assumptions
 - The two people verify the QR/safety numbers in person (or through another channel the attacker cannot alter).

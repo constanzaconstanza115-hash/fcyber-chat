@@ -28,7 +28,7 @@ export interface Contact {
 export interface ContactView { uuid: string; alias: string; preview: Preview; unread: number }
 
 // ---- inner plaintext: [u32 metaLen][meta JSON (no user text)][text bytes][quote bytes], then padded ----
-interface Meta { v: 1; mid: string; kind: 'text'; lang: 'en' | 'es'; sent: number; qmid: string | null; tl: number; ql: number }
+interface Meta { v: 1; mid: string; kind: 'text' | 'wipe'; lang: 'en' | 'es'; sent: number; qmid: string | null; tl: number; ql: number }
 function encodeInner(meta: Meta, text: Uint8Array, quote: Uint8Array | null): Buf {
   const m = Buffer.from(JSON.stringify(meta), 'utf8');
   const head = Buffer.alloc(4); head.writeUInt32BE(m.length);
@@ -42,11 +42,12 @@ function decodeInner(buf: Uint8Array): { meta: Meta; text: Buf; quote: Buf | nul
     if (ml < 2 || ml > 1024 || 4 + ml > b.length) return null;
     const o = JSON.parse(b.subarray(4, 4 + ml).toString('utf8')) as Record<string, unknown>;
     const ints = (...ks: string[]) => ks.every((k) => typeof o[k] === 'number' && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0);
-    if (o.v !== 1 || o.kind !== 'text' || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
+    if (o.v !== 1 || (o.kind !== 'text' && o.kind !== 'wipe') || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
     if (!fromB64u(o.mid, 16) || (o.qmid !== null && !fromB64u(o.qmid, 16))) return null;
     const tl = o.tl as number, ql = o.ql as number;
     if (4 + ml + tl + ql !== b.length || tl > 4 * MAX_TEXT_CHARS || ql > 4 * MAX_TEXT_CHARS) return null;
     if ((ql > 0) !== (o.qmid !== null)) return null;
+    if (o.kind === 'wipe' && (tl !== 0 || ql !== 0 || o.qmid !== null)) return null; // a control message carries no user data
     const text = Buffer.from(b.subarray(4 + ml, 4 + ml + tl));
     const quote = ql > 0 ? Buffer.from(b.subarray(4 + ml + tl)) : null;
     return { meta: o as unknown as Meta, text, quote };
@@ -68,6 +69,7 @@ export class ChatClient extends EventEmitter {
   private readonly contacts = new Map<string, Contact>();
   private chain: Promise<void> = Promise.resolve();
   private stopped = false;
+  private readonly epoch = new Map<string, number>(); // per contact: bumped by every wipe, so a send that was in flight cannot re-add a message afterwards
   lang: 'en' | 'es';
 
   constructor(opts: ClientOptions) {
@@ -154,6 +156,7 @@ export class ChatClient extends EventEmitter {
       catch (e) { throw e instanceof ChatError ? e : new ChatError('session_failed'); }
     }
     c.sessionStarted = true;
+    const ep = this.epoch.get(c.uuid) ?? 0;
     const mid = crypto.randomBytes(16);
     const qSrc = quoteMid ? this.disappear.textOf(quoteMid) : null;
     const quote = qSrc ? Buffer.from(qSrc) : null;
@@ -164,7 +167,7 @@ export class ChatClient extends EventEmitter {
     let blob: Uint8Array;
     try { blob = await seal(a, c.uuid, this.cert!, padded); } finally { padded.fill(0); }
     try { await this.conn.send(c.inbox, crypto.randomBytes(16), blob); } catch (e) { throw new ChatError(e instanceof RelayError ? 'relay_' + e.code : 'relay_error'); }
-    this.disappear.addOutgoing(c.uuid, b64u(mid), Buffer.from(text), quote ? Buffer.from(quote) : null);
+    if ((this.epoch.get(c.uuid) ?? 0) === ep) this.disappear.addOutgoing(c.uuid, b64u(mid), Buffer.from(text), quote ? Buffer.from(quote) : null);
     quote?.fill(0);
     return b64u(mid);
   }
@@ -182,10 +185,37 @@ export class ChatClient extends EventEmitter {
       const m = decodeInner(inner);
       inner.fill(0);
       if (!m) { this.drop('bad_inner'); return; }
+      if (m.meta.kind === 'wipe') { this.disappear.wipePeer(c.uuid, true); return; }
       this.disappear.addIncoming(c.uuid, m.meta.mid, m.text, m.quote, d.ageMin);
     } finally {
       try { await this.conn.ack(d.mid); } catch { /* relay gone: nothing to do */ }
     }
+  }
+
+  private bump(uuid: string): void { this.epoch.set(uuid, (this.epoch.get(uuid) ?? 0) + 1); }
+
+  // ---- delete chat -------------------------------------------------------------------------
+  /**
+   * Erases every message of one conversation on this device at once (sent, opened, unopened, timers), then asks the other
+   * side to do the same. The local wipe happens first and cannot fail; the request is best effort and is only a REQUEST.
+   * The contact and the cryptographic session stay. Returns whether the request was handed to the relay.
+   */
+  async wipeChat(peerUuid: string): Promise<{ requested: boolean }> {
+    const a = this.acct();
+    const c = this.contacts.get(peerUuid);
+    if (!c) throw new ChatError('unknown_contact');
+    this.disappear.wipePeer(c.uuid, false);
+    this.bump(c.uuid);
+    if (!c.sessionStarted && !a.stores.session.has(addressOf(c.uuid))) return { requested: false }; // nothing was ever exchanged
+    const meta: Meta = { v: 1, mid: b64u(crypto.randomBytes(16)), kind: 'wipe', lang: this.lang, sent: this.clock.now(), qmid: null, tl: 0, ql: 0 };
+    const inner = encodeInner(meta, new Uint8Array(0), null);
+    const padded = pad(inner);
+    inner.fill(0);
+    try {
+      const blob = await seal(a, c.uuid, this.cert!, padded);
+      await this.conn.send(c.inbox, crypto.randomBytes(16), blob);
+      return { requested: true };
+    } catch { return { requested: false }; } finally { padded.fill(0); }
   }
 
   /** Waits until every delivery received so far has been processed (tests). */

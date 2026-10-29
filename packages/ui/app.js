@@ -71,6 +71,9 @@ function renderChat() {
   box.replaceChildren();
   const items = state.chats.get(state.current) ?? [];
   for (const it of items) {
+    if (it.kind === 'peerwiped') {
+      const p = document.createElement('div'); p.className = 'placeholder'; p.textContent = t('peer_wiped'); box.append(p); continue;
+    }
     if (it.kind === 'gone' || it.kind === 'expired') {
       const p = document.createElement('div'); p.className = 'placeholder';
       p.textContent = it.count === 1 ? t(it.kind + '_one') : t(it.kind + '_many', { n: it.count });
@@ -102,8 +105,9 @@ function renderAll() {
   $('qr-text').value = state.qr;
 }
 
+function clearReply() { state.replyTo = null; $('quote-text').textContent = ''; $('quote-bar').hidden = true; }
 function openChat(uuid) {
-  state.current = uuid; state.replyTo = null; $('quote-bar').hidden = true;
+  state.current = uuid; clearReply(); $('wipe-bar').hidden = true;
   ws.send(JSON.stringify({ t: 'select', uuid }));
   showTab('conv'); renderAll();
 }
@@ -119,7 +123,18 @@ ws.addEventListener('message', (ev) => {
       $('me').textContent = m.alias; $('qr-img').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(m.qr_svg);
       $('ttl').value = String(m.ttl); renderAll(); break;
     case 'contacts': state.contacts = m.contacts; renderList(); renderMembers(); renderSafetySelect(); break;
-    case 'chat': state.chats.set(m.uuid, m.items); if (m.uuid === state.current) renderChat(); break;
+    case 'chat':
+      state.chats.set(m.uuid, m.items);
+      if (m.uuid === state.current) {
+        if (state.replyTo && !m.items.some((x) => x.mid === state.replyTo && x.text != null)) clearReply(); // the quoted message is gone
+        renderChat();
+      }
+      break;
+    case 'wiped':
+      state.chats.set(m.uuid, []);
+      if (m.uuid === state.current) { clearReply(); $('input').value = ''; $('wipe-bar').hidden = true; renderChat(); }
+      toast(t(m.requested ? 'wipe_done' : 'wipe_done_local'));
+      break;
     case 'safety': if (m.uuid === $('safety-who').value) { $('safety-classical').textContent = m.classical.replace(/(\d{5})(?=\d)/g, '$1 '); $('safety-hybrid').textContent = m.hybrid; } break;
     case 'added': $('qr-msg').textContent = t('added'); $('qr-paste').value = ''; break;
     case 'notice': toast(t(m.code === 'unknown_sender' ? 'notice_unknown_sender' : 'notice_generic')); break;
@@ -134,12 +149,15 @@ for (const b of document.querySelectorAll('.filter')) b.addEventListener('click'
   for (const x of document.querySelectorAll('.filter')) x.classList.toggle('active', x === b);
   renderList();
 });
-$('back').addEventListener('click', () => { state.current = null; showTab('chats'); });
+$('back').addEventListener('click', () => { state.current = null; $('wipe-bar').hidden = true; showTab('chats'); });
+$('wipe').addEventListener('click', () => { $('wipe-bar').hidden = false; });
+$('wipe-cancel').addEventListener('click', () => { $('wipe-bar').hidden = true; });
+$('wipe-yes').addEventListener('click', () => { if (state.current) ws.send(JSON.stringify({ t: 'wipe_chat', uuid: state.current })); $('wipe-bar').hidden = true; });
 $('lang').addEventListener('click', () => loadLang(state.lang === 'en' ? 'es' : 'en'));
 $('qr-btn').addEventListener('click', () => showTab('qr'));
 $('qr-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(state.qr); } catch { $('qr-text').select(); } });
 $('qr-add').addEventListener('click', () => ws.send(JSON.stringify({ t: 'add_contact', qr: $('qr-paste').value })));
-$('quote-clear').addEventListener('click', () => { state.replyTo = null; $('quote-bar').hidden = true; });
+$('quote-clear').addEventListener('click', clearReply);
 $('ttl').addEventListener('change', () => ws.send(JSON.stringify({ t: 'set_ttl', seconds: Number($('ttl').value) })));
 $('safety-who').addEventListener('change', requestSafety);
 function requestSafety() { const u = $('safety-who').value; if (u) ws.send(JSON.stringify({ t: 'select', uuid: u })); }
@@ -148,7 +166,7 @@ $('composer').addEventListener('submit', (e) => {
   const text = $('input').value;
   if (!text || !state.current) return;
   ws.send(JSON.stringify({ t: 'send', to: state.current, text, quote: state.replyTo }));
-  $('input').value = ''; state.replyTo = null; $('quote-bar').hidden = true;
+  $('input').value = ''; clearReply();
 });
 
 await loadLang('en');

@@ -137,6 +137,12 @@ export async function startUiServer(client: ChatClient, opts: { port?: number; t
         if (o) send(ws, { t: 'opened', mid: str(m.mid), text: dec(o.text), quote: dec(o.quote) });
         break;
       }
+      case 'wipe_chat': {
+        const uuid = str(m.uuid);
+        const r = await client.wipeChat(uuid);
+        send(ws, { t: 'wiped', uuid, requested: r.requested });
+        break;
+      }
       case 'set_ttl': { const sec = Number(m.seconds); if (sec !== 20 && sec !== 30) throw new ChatError('bad_ttl'); client.setTtl(sec); } send(ws, { t: 'ttl', seconds: Number(m.seconds) }); break;
       default: send(ws, { t: 'error', code: 'bad_command' });
     }

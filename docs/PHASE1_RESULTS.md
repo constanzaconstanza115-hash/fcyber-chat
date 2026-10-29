@@ -86,3 +86,16 @@ Result: iterations = 5200 is correct. libsignal's package contains no documentat
 10. libsignal is AGPL-3.0-only; the lawyer has not answered; Plan B (closed source) would replace this stack.
 11. Time-dependent behaviour (24 h bundle and sender-certificate validity, 3 h expiry) depends on the PC clock.
 12. Old copy of `C:\Chat\ALERTS.txt` kept (gitignored) with a resolution note appended.
+
+## Addendum: "Delete chat" button (2026-10-29)
+What it does: a button in every conversation header (EN `Delete chat`, ES `Borrar chat`), one inline confirmation (`Delete everything now?` Yes / Cancel; no browser dialog), then at once: all messages of that conversation (sent, opened, unopened) are zero-filled and forgotten in the Node client, their timers cancelled, the history placeholders removed, the quote bar and draft in the page cleared. The chat row shows `No messages yet`. The contact and the libsignal session stay. Then a `wipe` control message is sent to the other side.
+
+Wire format: the same binary inner frame as text messages (`[u32 meta length][meta JSON][text][quote]`, padded to 160), with `kind: "wipe"` and zero text/quote lengths (a `wipe` carrying any text or quote is rejected as `bad_inner`). It travels inside the sealed-sender channel, so it is authenticated like any message from a contact. The receiver wipes the conversation and shows `The other person deleted this chat` (ES `La otra persona borró este chat`); list preview `Chat deleted`.
+
+Replay and forgery: no new mechanism; a replayed wipe blob is rejected by libsignal (duplicate message) and dropped as `unseal_failed`, so it cannot wipe newer messages; a forged blob or a wipe from a non-contact is dropped. Tested.
+
+Relay (item 4): NOT implemented, deliberately. The relay protocol only lets the recipient `ack` its own inbox; the relay does not know who sent what, by design. Letting a sender delete queued items would need a new operation keyed on the message id as a bearer secret, and dropping individual queued ciphertexts breaks libsignal's counters (a skipped first/pre-key message can stall the other side's session). Instead, order does the work: a message queued before the wipe request is delivered before it and is wiped by it when the other app comes online. Nothing in the relay changed; its tests and the no-logs rule are untouched.
+
+Other changes: all Spanish strings in `es.json` now carry accents (`Aún`, `pestaña`, `después`, `desapareció`, ...). A reply quote is now cleared by the page when the quoted message is gone (also after the normal 30 s deletion).
+
+Tests added (11): Disappear.wipePeer unit tests (2), local + remote wipe with running timers and session survival, wipe in the 3 h state, wipe without session / unknown contact, replayed and forged wipe, wipe from a non-contact, heap + relay check after wipe (marker absent from the V8 heap on both sides, relay queue empty, relay silent), UI socket wipe (page receives empty chat, neutral preview, no old text; other page gets the neutral line), CSP unchanged, UI i18n/ids/accents/no dialogs. `npm test`: 152 tests, all green (was 141). NOT verified: the page itself in a real browser (see Test F in docs/PHASE1_MANUAL_TESTS.md).

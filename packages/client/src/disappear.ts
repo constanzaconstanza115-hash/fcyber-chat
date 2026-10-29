@@ -16,14 +16,14 @@ interface Entry {
   opened: boolean; // text already handed to the UI by open()
   timer: unknown;
 }
-export type LogItem = { kind: 'msg'; mid: string } | { kind: 'gone'; count: number } | { kind: 'expired'; count: number };
+export type LogItem = { kind: 'msg'; mid: string } | { kind: 'gone'; count: number } | { kind: 'expired'; count: number } | { kind: 'peerwiped' };
 export interface ViewItem {
-  kind: 'msg' | 'gone' | 'expired';
+  kind: 'msg' | 'gone' | 'expired' | 'peerwiped';
   mid?: string; dir?: Dir; status?: 'new' | 'opened' | 'sent';
   count?: number;
   text?: Uint8Array; quote?: Uint8Array | null; // present only while an opened/sent message is alive; NEVER for unopened ones
 }
-export type Preview = 'none' | 'new' | 'opened' | 'expired';
+export type Preview = 'none' | 'new' | 'opened' | 'expired' | 'wiped';
 
 export class Disappear {
   private readonly clock: Clock;
@@ -99,6 +99,7 @@ export class Disappear {
 
   view(peer: string): ViewItem[] {
     return this.log(peer).map((x): ViewItem => {
+      if (x.kind === 'peerwiped') return { kind: 'peerwiped' };
       if (x.kind !== 'msg') return { kind: x.kind, count: x.count };
       const e = this.entries.get(x.mid)!;
       if (e.state === 'unopened') return { kind: 'msg', mid: e.mid, dir: 'in', status: 'new' };
@@ -110,13 +111,33 @@ export class Disappear {
     if (l.length === 0) return 'none';
     if (l.some((x) => x.kind === 'msg' && this.entries.get(x.mid)?.state === 'unopened')) return 'new';
     const last = l[l.length - 1]!;
-    return last.kind === 'expired' ? 'expired' : 'opened';
+    return last.kind === 'expired' ? 'expired' : last.kind === 'peerwiped' ? 'wiped' : 'opened';
   }
   unreadCount(peer: string): number {
     return this.log(peer).filter((x) => x.kind === 'msg' && this.entries.get(x.mid)?.state === 'unopened').length;
   }
   has(mid: string): boolean { return this.entries.has(mid); }
   size(): number { return this.entries.size; }
+
+  /**
+   * "Delete chat": zero-fills and forgets every message of one conversation (sent, opened, unopened), cancels their timers and
+   * drops the history of placeholders. With `byPeer` the only thing left is one neutral line saying the other person deleted it.
+   * Returns how many messages were erased.
+   */
+  wipePeer(peer: string, byPeer: boolean): number {
+    let n = 0;
+    for (const e of [...this.entries.values()]) {
+      if (e.peer !== peer) continue;
+      this.clock.clearTimeout(e.timer);
+      e.timer = null;
+      e.text.fill(0); e.quote?.fill(0);
+      this.entries.delete(e.mid);
+      n++;
+    }
+    if (byPeer) this.logs.set(peer, [{ kind: 'peerwiped' }]); else this.logs.delete(peer);
+    this.onChange(peer);
+    return n;
+  }
 
   /** Shutdown: zero everything. */
   wipe(): void {

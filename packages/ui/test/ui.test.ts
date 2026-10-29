@@ -83,3 +83,17 @@ test('app.js is syntactically valid ES module code (it has never been executed i
   const used = new Set([...read('app.js').matchAll(/\$\('([a-z0-9-]+)'\)/g)].map((m) => m[1]!));
   for (const id of used) assert.match(html, new RegExp(`id="${id}"`), 'missing element #' + id);
 });
+
+test('Delete chat: every new key exists in both languages, the button/bar ids exist, no browser dialogs, Spanish carries accents', () => {
+  const en = JSON.parse(read('i18n/en.json')) as Record<string, string>;
+  const es = JSON.parse(read('i18n/es.json')) as Record<string, string>;
+  const keys = ['wipe_btn', 'wipe_confirm', 'wipe_yes', 'wipe_cancel', 'wipe_note', 'wipe_done', 'wipe_done_local', 'peer_wiped', 'preview_wiped'];
+  for (const k of keys) assert.ok(k in en && k in es, k);
+  assert.equal(en.wipe_btn, 'Delete chat'); assert.equal(es.wipe_btn, 'Borrar chat');
+  assert.equal(es.peer_wiped, 'La otra persona borró este chat'); assert.equal(en.peer_wiped, 'The other person deleted this chat');
+  assert.match(en.wipe_note!, /request/i); assert.match(es.wipe_note!, /petición/);
+  for (const id of ['wipe', 'wipe-bar', 'wipe-yes', 'wipe-cancel']) assert.match(read('index.html'), new RegExp(`id="${id}"`));
+  assert.doesNotMatch(read('app.js'), /\b(confirm|alert|prompt)\(/, 'no browser dialogs');
+  const bad = /\b(Aun|pestana|despues|desaparecio|vencio|todavia|numero|Numero|clasico|poscuantica|Muestraselo|enviaselo|codigos|aprobacion|confies|vacio|salio|descarto|esta conectado)\b/;
+  for (const [k, v] of Object.entries(es)) assert.doesNotMatch(v, bad, 'missing accent in ' + k);
+});
