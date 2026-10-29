@@ -39,3 +39,12 @@ Use a normal Chrome or Edge window. Mark each line PASS or FAIL and write the da
 
 ## Known limits of these tests
 Text that was displayed lived in JavaScript strings and in the page DOM. We remove the node and drop references, but a memory dump of the browser, a screenshot, or a screen recorder could still capture it. Windows may also keep pixels in the video memory for a while. This is why Phase 1 is a test client.
+
+## Results, run 2026-10-28 (Chrome, driven by Claude through the page DOM; screens not judged visually beyond one screenshot)
+- Setup 1-5: PASS (red bar visible; QR exchange both ways; classical and hybrid safety numbers identical in both windows).
+- Test A: PASS for 2-7 as far as checked: marker absent from Bob's page until opened; bubble showed the "tap to open / expires in 3 h" texts; marker visible only after the tap; disappeared 30 s after opening (polled every 2 s: present until 28 s, gone at 30 s); no timer/progress element in the DOM. Alice's own copy was gone when checked (exact 30 s not timed). The 3-message merge line was NOT tested.
+- Test B: PASS for 1, 2, 4 (nothing in the DOM; localStorage, sessionStorage, IndexedDB, Cache storage, service workers and cookies all empty). B3 (WebSocket frame inspection in DevTools) NOT done.
+- Test C (3 h expiry): NOT run.
+- Test D: PASS after fix. BUG FOUND: the page showed raw keys (tap_open, preview_new, no_contacts...) and the ES/EN button did nothing, because the Content-Security-Policy had `connect-src ws://...` only, which blocked fetch() of /i18n/*.json. Fixed by adding 'self' to connect-src (packages/client/src/ui-server.ts and its test). The automated tests could not see it (no browser).
+- Test E: PASS (no token: no alias and no contacts shown; damaged QR text: "That QR text is not valid." and no contact added).
+- Observations: Spanish strings have no accents (by design so far); reloading with the same #t= URL needs a real reload (hash-only change does not reload the page).

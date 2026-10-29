@@ -47,7 +47,7 @@ test('static files are served with the strict security headers; unknown paths, t
   assert.match(r.body, /TEST CLIENT - NOT FOR REAL SECRETS/);
   const csp = String(r.headers['content-security-policy']);
   assert.match(csp, /default-src 'self'/);
-  assert.ok(csp.includes(`connect-src ws://127.0.0.1:${ui.port}`));
+  assert.ok(csp.includes(`connect-src 'self' ws://127.0.0.1:${ui.port}`));
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*/);
   assert.equal(r.headers['x-frame-options'], 'DENY');
   assert.equal(r.headers['referrer-policy'], 'no-referrer');

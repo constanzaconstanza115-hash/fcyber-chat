@@ -25,7 +25,7 @@ export interface UiServer { url: string; port: number; token: string; close(): P
 
 export function securityHeaders(port: number): Record<string, string> {
   return {
-    'Content-Security-Policy': `default-src 'self'; connect-src ws://127.0.0.1:${port}; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'self'; connect-src 'self' ws://127.0.0.1:${port}; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',
