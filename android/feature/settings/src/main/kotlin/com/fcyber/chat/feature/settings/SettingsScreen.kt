@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.fcyber.chat.core.wire.Primitives
 
 /** Representative swatch colors for the 5 accents `:core:store`'s `VALID_ACCENTS` allows -- `:app` maps the chosen id to its real theme seed. */
 private val ACCENT_SWATCHES: List<Pair<String, Color>> = listOf(
@@ -32,6 +34,8 @@ private val ACCENT_SWATCHES: List<Pair<String, Color>> = listOf(
 fun SettingsScreen(
     lang: String,
     onLangChange: (String) -> Unit,
+    alias: String,
+    onAliasChange: (String) -> Unit,
     ttlSeconds: Int,
     onTtlChange: (Int) -> Unit,
     themeMode: String,
@@ -40,8 +44,18 @@ fun SettingsScreen(
     onAccentChange: (String) -> Unit,
 ) {
     fun t(key: SettingsKey) = SettingsStrings.t(lang, key)
+    val aliasValid = Primitives.isValidAlias(alias)
     Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(t(SettingsKey.TITLE))
+
+        Text(t(SettingsKey.ALIAS_LABEL))
+        OutlinedTextField(
+            value = alias,
+            onValueChange = onAliasChange,
+            isError = alias.isNotEmpty() && !aliasValid,
+            supportingText = { Text(t(SettingsKey.ALIAS_HINT)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Text(t(SettingsKey.LANG_LABEL))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -87,7 +87,10 @@ class StoresContractTest {
         assertEquals("dark", s.get()!!.themeMode)
         s.setAccent("purple")
         assertEquals("purple", s.get()!!.accent)
+        s.setAlias("Fernando")
+        assertEquals("Fernando", s.get()!!.ownAlias)
 
+        assertThrows(IllegalArgumentException::class.java) { s.setAlias("") }
         assertThrows(IllegalArgumentException::class.java) { s.save("x", "fr", 30) }
         assertThrows(IllegalArgumentException::class.java) { s.save("x", "en", 25) }
         assertThrows(IllegalArgumentException::class.java) { s.save("x", "en", 30, "bright") }

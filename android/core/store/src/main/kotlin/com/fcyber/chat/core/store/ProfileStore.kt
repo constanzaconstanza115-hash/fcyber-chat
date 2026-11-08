@@ -1,5 +1,6 @@
 package com.fcyber.chat.core.store
 
+import com.fcyber.chat.core.wire.Primitives.isValidAlias
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 val VALID_THEME_MODES = setOf("dark", "light", "auto")
@@ -24,6 +25,12 @@ class ProfileStore(private val db: SQLiteDatabase) {
         db.rawQuery("SELECT own_alias, lang, ttl_seconds, theme_mode, accent FROM profile WHERE id = 1", null).use { c ->
             if (!c.moveToFirst()) null else Profile(c.getString(0), c.getString(1), c.getInt(2), c.getString(3), c.getString(4))
         }
+
+    /** Lets the owner change their own display name later -- it's what a new contact sees when they scan this device's QR. */
+    fun setAlias(ownAlias: String) {
+        require(isValidAlias(ownAlias)) { "bad_alias" }
+        db.execSQL("UPDATE profile SET own_alias = ? WHERE id = 1", arrayOf(ownAlias))
+    }
 
     fun setLang(lang: String) {
         require(lang == "en" || lang == "es") { "bad_lang" }

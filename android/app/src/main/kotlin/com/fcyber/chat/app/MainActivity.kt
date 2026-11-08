@@ -28,12 +28,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.fcyber.chat.core.net.RelayState
+import com.fcyber.chat.core.store.ConsentStore
+import com.fcyber.chat.core.store.ProfileStore
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.feature.chat.ChatListItem
 import com.fcyber.chat.feature.chat.ChatListScreen
 import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
+import com.fcyber.chat.feature.onboarding.OnboardingScreen
 import com.fcyber.chat.feature.onboarding.OnboardingStrings
 import com.fcyber.chat.feature.qr.MyQrScreen
 import com.fcyber.chat.feature.qr.ScanQrScreen
@@ -64,7 +67,7 @@ class MainActivity : ComponentActivity() {
             var accentStr by remember { mutableStateOf("teal") }
             var ttlSeconds by remember { mutableStateOf(30) }
             var screen by remember { mutableStateOf("home") }
-            var alias by remember { mutableStateOf("Fer") }
+            var alias by remember { mutableStateOf("") }
 
             var session by remember { mutableStateOf<ChatSession?>(null) }
             var relayState by remember { mutableStateOf<RelayState>(RelayState.Disconnected) }
@@ -74,8 +77,12 @@ class MainActivity : ComponentActivity() {
             var scanError by remember { mutableStateOf<String?>(null) }
             var scanAttempt by remember { mutableStateOf(0) }
             var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+            var profileLoaded by remember { mutableStateOf(false) }
+            var needsOnboarding by remember { mutableStateOf(false) }
+            var consentAccepted by remember { mutableStateOf(false) }
 
             val context = LocalContext.current
+            val coroutineScope = rememberCoroutineScope()
 
             fun reloadContacts(s: ChatSession) {
                 contacts = s.stores.contacts.all()
@@ -88,6 +95,18 @@ class MainActivity : ComponentActivity() {
                     val s = withContext(Dispatchers.IO) { ChatSession(context) }
                     s.relay.onStateChange = { relayState = it }
                     session = s
+                    val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
+                    if (profile != null) {
+                        alias = profile.ownAlias
+                        lang = profile.lang
+                        ttlSeconds = profile.ttlSeconds
+                        themeModeStr = profile.themeMode
+                        accentStr = profile.accent
+                        needsOnboarding = false
+                    } else {
+                        needsOnboarding = true
+                    }
+                    profileLoaded = true
                     withContext(Dispatchers.IO) { reloadContacts(s) }
                     s.relay.connect()
                 } catch (e: Exception) {
@@ -100,9 +119,9 @@ class MainActivity : ComponentActivity() {
                 if (info != null && info.versionCode > BuildConfig.VERSION_CODE) updateInfo = info
             }
 
-            LaunchedEffect(relayState, session) {
+            LaunchedEffect(relayState, session, alias) {
                 val s = session ?: return@LaunchedEffect
-                if (relayState == RelayState.Ready && qrText == null) {
+                if (relayState == RelayState.Ready && !needsOnboarding) {
                     try {
                         val bundle = withContext(Dispatchers.IO) { s.buildOwnBundle() }
                         s.relay.putBundle(BundleWire.serializeBundle(bundle))
@@ -134,6 +153,35 @@ class MainActivity : ComponentActivity() {
 
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                    if (!profileLoaded) {
+                        Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                            Text("Cargando...")
+                        }
+                    } else if (needsOnboarding) {
+                        OnboardingScreen(
+                            lang = lang,
+                            onLangChange = { lang = it },
+                            alias = alias,
+                            onAliasChange = { alias = it },
+                            consentAccepted = consentAccepted,
+                            onConsentAcceptedChange = { consentAccepted = it },
+                            onContinue = { finalAlias, finalLang, consentVersion, consentText ->
+                                val s = session
+                                if (s != null) {
+                                    val now = System.currentTimeMillis()
+                                    coroutineScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            ProfileStore(s.stores.db).save(finalAlias, finalLang, ttlSeconds, themeModeStr, accentStr)
+                                            ConsentStore(s.stores.db).record(consentVersion, consentText, now)
+                                        }
+                                    }
+                                    alias = finalAlias
+                                    lang = finalLang
+                                    needsOnboarding = false
+                                }
+                            },
+                        )
+                    } else {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Surface(color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -187,13 +235,33 @@ class MainActivity : ComponentActivity() {
                         when (screen) {
                             "settings" -> SettingsScreen(
                                 lang = lang,
-                                onLangChange = { lang = it },
+                                onLangChange = { newLang ->
+                                    lang = newLang
+                                    session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setLang(newLang) } } }
+                                },
+                                alias = alias,
+                                onAliasChange = { newAlias ->
+                                    alias = newAlias
+                                    val s = session
+                                    if (s != null && com.fcyber.chat.core.wire.Primitives.isValidAlias(newAlias)) {
+                                        coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setAlias(newAlias) } }
+                                    }
+                                },
                                 ttlSeconds = ttlSeconds,
-                                onTtlChange = { ttlSeconds = it },
+                                onTtlChange = { newTtl ->
+                                    ttlSeconds = newTtl
+                                    session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setTtl(newTtl) } } }
+                                },
                                 themeMode = themeModeStr,
-                                onThemeModeChange = { themeModeStr = it },
+                                onThemeModeChange = { newMode ->
+                                    themeModeStr = newMode
+                                    session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setThemeMode(newMode) } } }
+                                },
                                 accent = accentStr,
-                                onAccentChange = { accentStr = it },
+                                onAccentChange = { newAccent ->
+                                    accentStr = newAccent
+                                    session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setAccent(newAccent) } } }
+                                },
                             )
                             "qr" -> {
                                 val text = qrText
@@ -204,7 +272,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             "scan" -> {
-                                val coroutineScope = rememberCoroutineScope()
                                 key(scanAttempt) {
                                     ScanQrScreen(
                                         lang = lang,
@@ -246,6 +313,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
