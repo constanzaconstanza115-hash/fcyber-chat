@@ -1,5 +1,7 @@
 package com.fcyber.chat.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,6 +73,7 @@ class MainActivity : ComponentActivity() {
             var contacts by remember { mutableStateOf(listOf<ChatListItem>()) }
             var scanError by remember { mutableStateOf<String?>(null) }
             var scanAttempt by remember { mutableStateOf(0) }
+            var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
 
             val context = LocalContext.current
 
@@ -89,6 +93,11 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     startupError = e.message ?: e.toString()
                 }
+            }
+
+            LaunchedEffect(Unit) {
+                val info = withContext(Dispatchers.IO) { UpdateCheck.fetch() }
+                if (info != null && info.versionCode > BuildConfig.VERSION_CODE) updateInfo = info
             }
 
             LaunchedEffect(relayState, session) {
@@ -128,12 +137,31 @@ class MainActivity : ComponentActivity() {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Surface(color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                OnboardingStrings.t(lang, OnboardingKey.TEST_BUILD_BANNER),
+                                OnboardingStrings.t(lang, OnboardingKey.TEST_BUILD_BANNER) + " -- v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                                 color = MaterialTheme.colorScheme.onError,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 style = MaterialTheme.typography.labelSmall,
                             )
+                        }
+
+                        updateInfo?.let { info ->
+                            Surface(color = androidx.compose.ui.graphics.Color(0xFFB8860B), modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "Hay una versión nueva (${info.versionName}) -- la tuya está vieja",
+                                        color = androidx.compose.ui.graphics.Color.White,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    Button(onClick = {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url)))
+                                    }) { Text("Descargar") }
+                                }
+                            }
                         }
 
                         Row(
