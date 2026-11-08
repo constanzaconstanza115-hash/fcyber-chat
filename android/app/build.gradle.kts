@@ -13,8 +13,17 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-dev"
+        versionCode = 4
+        versionName = "0.4.0-dev"
+        // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
+        // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
+        // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
+        // android:testOnly="true", which real devices (and even `adb install` without `-t`)
+        // refuse to install outside that IDE flow. This filter has the same size effect with none
+        // of that side effect.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
