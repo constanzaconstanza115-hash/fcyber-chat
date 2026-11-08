@@ -14,26 +14,42 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.fcyber.chat.core.net.RelayState
+import com.fcyber.chat.core.wire.BundleWire
+import com.fcyber.chat.core.wire.QrWire
+import com.fcyber.chat.feature.chat.ChatListItem
+import com.fcyber.chat.feature.chat.ChatListScreen
+import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
 import com.fcyber.chat.feature.onboarding.OnboardingStrings
+import com.fcyber.chat.feature.qr.MyQrScreen
+import com.fcyber.chat.feature.qr.ScanQrScreen
 import com.fcyber.chat.feature.settings.SettingsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Single activity (PRODUCTION_PLAN.md B.1). FLAG_SECURE is set here, before any screen content, so
  * it covers every screen this app ever shows -- blocks screenshots and casting/non-secure display
  * mirroring (PRODUCTION_PLAN.md C7, B.8).
  *
- * Theme/language/TTL state here is in-memory only (`remember`, not `ProfileStore`) until the real
- * identity + storage wiring lands (PRODUCTION_PLAN.md A10 -- deliberately not started without the
- * owner's go-ahead, see docs/PINS.md). This is enough to see and try the real appearance (A9's
- * design pass, 2026-11-08: dark/light + 5 accent colors, requested after the owner said some
- * people dislike a black background) running in the actual app, not just in a mockup.
+ * Theme/language/TTL state here is in-memory only (`remember`, not `ProfileStore`) -- that part of
+ * A10 (persisting the owner's own choices) is still pending; see docs/PINS.md. What IS real as of
+ * A10 (2026-11-08): on launch, this opens the real Keystore-backed `ChatStorage` (A6), builds the
+ * real hybrid identity and a bootstrap prekey bundle, connects `RelayClient` to the real deployed
+ * staging server (docs/PHASE_A_RESULTS.md), and publishes that bundle -- `ChatSession.kt` has the
+ * full wiring and the reasoning for not routing it through `:core:crypto`'s `Account` type.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +60,68 @@ class MainActivity : ComponentActivity() {
             var themeModeStr by remember { mutableStateOf("auto") }
             var accentStr by remember { mutableStateOf("teal") }
             var ttlSeconds by remember { mutableStateOf(30) }
-            var showSettings by remember { mutableStateOf(false) }
+            var screen by remember { mutableStateOf("home") }
+            var alias by remember { mutableStateOf("Fer") }
+
+            var session by remember { mutableStateOf<ChatSession?>(null) }
+            var relayState by remember { mutableStateOf<RelayState>(RelayState.Disconnected) }
+            var qrText by remember { mutableStateOf<String?>(null) }
+            var startupError by remember { mutableStateOf<String?>(null) }
+            var contacts by remember { mutableStateOf(listOf<ChatListItem>()) }
+            var scanError by remember { mutableStateOf<String?>(null) }
+            var scanAttempt by remember { mutableStateOf(0) }
+
+            val context = LocalContext.current
+
+            fun reloadContacts(s: ChatSession) {
+                contacts = s.stores.contacts.all()
+                    .filter { it.isContact }
+                    .map { ChatListItem(it.uuid, it.alias ?: it.uuid, Preview.NONE) }
+            }
+
+            LaunchedEffect(Unit) {
+                try {
+                    val s = withContext(Dispatchers.IO) { ChatSession(context) }
+                    s.relay.onStateChange = { relayState = it }
+                    session = s
+                    withContext(Dispatchers.IO) { reloadContacts(s) }
+                    s.relay.connect()
+                } catch (e: Exception) {
+                    startupError = e.message ?: e.toString()
+                }
+            }
+
+            LaunchedEffect(relayState, session) {
+                val s = session ?: return@LaunchedEffect
+                if (relayState == RelayState.Ready && qrText == null) {
+                    try {
+                        val bundle = withContext(Dispatchers.IO) { s.buildOwnBundle() }
+                        s.relay.putBundle(BundleWire.serializeBundle(bundle))
+                        qrText = QrWire.buildQr(alias, s.inboxId, bundle)
+                    } catch (e: Exception) {
+                        startupError = e.message ?: e.toString()
+                    }
+                }
+            }
+
+            fun relayStatusLabel(): String = when (val st = relayState) {
+                RelayState.Disconnected -> "Desconectado"
+                RelayState.Connecting -> "Conectando..."
+                RelayState.Authenticating -> "Autenticando..."
+                RelayState.Ready -> "Conectado al servidor real"
+                is RelayState.Failed -> "Error: ${st.reason}"
+            }
+
+            fun scanErrorLabel(reason: String): String = when (reason) {
+                "bad_qr" -> "Ese código no es de FCyber Chat"
+                "qr_ik_mismatch", "qr_pq_mismatch", "qr_hash_mismatch" -> "El código no coincide con los datos reales de esa persona"
+                "not_found" -> "No se encontró a esa persona en el servidor (puede que no haya abierto la app todavía)"
+                "bad_bundle" -> "Los datos recibidos del servidor están dañados"
+                "identity_mismatch" -> "¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron -- podría ser un ataque"
+                "rollback", "expired", "not_yet_valid", "bad_signature" -> "No se pudo verificar la identidad de esa persona de forma segura"
+                "not_connected" -> "Todavía no estás conectado al servidor, espera un momento"
+                else -> "No se pudo agregar el contacto ($reason)"
+            }
 
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -64,13 +141,23 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text("FCyber Chat", style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { showSettings = !showSettings }) {
-                                Text(if (showSettings) "Atrás" else "Ajustes")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (screen != "home") {
+                                    TextButton(onClick = { screen = "home" }) { Text("Atrás") }
+                                } else {
+                                    TextButton(onClick = {
+                                        scanError = null
+                                        scanAttempt += 1
+                                        screen = "scan"
+                                    }) { Text("Agregar") }
+                                    TextButton(onClick = { screen = "qr" }) { Text("Mi QR") }
+                                    TextButton(onClick = { screen = "settings" }) { Text("Ajustes") }
+                                }
                             }
                         }
 
-                        if (showSettings) {
-                            SettingsScreen(
+                        when (screen) {
+                            "settings" -> SettingsScreen(
                                 lang = lang,
                                 onLangChange = { lang = it },
                                 ttlSeconds = ttlSeconds,
@@ -80,11 +167,56 @@ class MainActivity : ComponentActivity() {
                                 accent = accentStr,
                                 onAccentChange = { accentStr = it },
                             )
-                        } else {
-                            Text(
-                                "FCyber Chat -- skeleton, not built yet (task A9)",
-                                modifier = Modifier.padding(24.dp),
-                            )
+                            "qr" -> {
+                                val text = qrText
+                                if (text != null) {
+                                    MyQrScreen(qrText = text, lang = lang)
+                                } else {
+                                    Text("Generando tu QR...", modifier = Modifier.padding(24.dp))
+                                }
+                            }
+                            "scan" -> {
+                                val coroutineScope = rememberCoroutineScope()
+                                key(scanAttempt) {
+                                    ScanQrScreen(
+                                        lang = lang,
+                                        errorText = scanError,
+                                        onResult = { text ->
+                                            val s = session
+                                            if (s == null) {
+                                                scanError = scanErrorLabel("not_connected")
+                                            } else {
+                                                coroutineScope.launch {
+                                                    val result = withContext(Dispatchers.IO) { s.addContactFromQr(text) }
+                                                    when (result) {
+                                                        is AddContactResult.Ok -> {
+                                                            withContext(Dispatchers.IO) { reloadContacts(s) }
+                                                            screen = "home"
+                                                        }
+                                                        is AddContactResult.Error -> {
+                                                            scanError = scanErrorLabel(result.reason)
+                                                            scanAttempt += 1 // remounts ScanQrScreen so the same code can be retried
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            else -> Column(modifier = Modifier.fillMaxSize()) {
+                                if (contacts.isEmpty()) {
+                                    Column(modifier = Modifier.padding(24.dp)) {
+                                        Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
+                                    }
+                                } else {
+                                    ChatListScreen(items = contacts, lang = lang, onOpenPeer = {})
+                                }
+                                Column(modifier = Modifier.padding(24.dp)) {
+                                    Text("Estado de conexión: ${relayStatusLabel()}")
+                                    startupError?.let { Text("Error al iniciar: $it") }
+                                }
+                            }
                         }
                     }
                 }

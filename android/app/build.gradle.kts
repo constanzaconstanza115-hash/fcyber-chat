@@ -60,8 +60,15 @@ dependencies {
     implementation(project(":feature:settings"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
+    // Transitive-visibility fix, same pattern as :core:store/:core:net (A6/A8): :core:crypto
+    // declares libsignal as `implementation`, invisible to :app's own ChatSession.kt. Same for
+    // sqlcipher-android (:core:store needs SqlStores.db's own SQLiteDatabase type visible here).
+    implementation(libs.libsignal.android)
+    implementation(libs.sqlcipher.android)
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

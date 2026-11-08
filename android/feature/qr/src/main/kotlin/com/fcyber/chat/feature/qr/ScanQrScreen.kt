@@ -39,7 +39,7 @@ import java.util.concurrent.Executors
  * per distinct decoded/pasted string; the caller (`:app`) validates it with `QrWire.parseQr`.
  */
 @Composable
-fun ScanQrScreen(lang: String, onResult: (String) -> Unit) {
+fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> Unit) {
     fun t(key: QrKey) = QrStrings.t(lang, key)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -62,6 +62,7 @@ fun ScanQrScreen(lang: String, onResult: (String) -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(t(QrKey.SCAN_QR_TITLE))
         Text(t(QrKey.SCAN_HINT))
+        if (errorText != null) Text(errorText, color = androidx.compose.ui.graphics.Color.Red)
 
         if (!hasCameraPermission) {
             Text(t(QrKey.CAMERA_PERMISSION_NEEDED))
