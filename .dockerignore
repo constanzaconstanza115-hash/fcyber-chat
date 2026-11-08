@@ -1,0 +1,19 @@
+# Only packages/, package.json, package-lock.json and tsconfig.json are needed to run the
+# chat-server (PRODUCTION_PLAN.md A10). android/ alone is ~3GB of Gradle caches/build output --
+# everything else here is irrelevant to this one Node service, so keep the Docker build context
+# small and the Railway build fast.
+android/
+distrib/
+relay/
+spike/
+docs/
+.git/
+.github/
+.profiles/
+.toolchain/
+node_modules/
+**/node_modules/
+*.apk
+*.aab
+ALERTS.txt
+README.md

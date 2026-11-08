@@ -1,0 +1,92 @@
+package com.fcyber.chat.app
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+/** Mirrors `profile.theme_mode` (`:core:store`'s `VALID_THEME_MODES`). */
+enum class ThemeMode { DARK, LIGHT, AUTO }
+
+/** Mirrors `profile.accent` (`:core:store`'s `VALID_ACCENTS`). Each has its own dark/light seed so contrast holds in both modes. */
+enum class AccentColor(val id: String, val dark: Color, val light: Color) {
+    TEAL("teal", Color(0xFF4FD1C5), Color(0xFF0D9488)),
+    BLUE("blue", Color(0xFF6C8EFF), Color(0xFF3D5FD1)),
+    PURPLE("purple", Color(0xFFB18CFF), Color(0xFF7B4FD1)),
+    GREEN("green", Color(0xFF7ED99A), Color(0xFF1E8A56)),
+    ORANGE("orange", Color(0xFFFF9F6B), Color(0xFFD1703A)),
+    ;
+
+    companion object {
+        fun fromId(id: String): AccentColor = entries.find { it.id == id } ?: TEAL
+    }
+}
+
+fun themeModeFromString(s: String): ThemeMode = when (s) {
+    "dark" -> ThemeMode.DARK
+    "light" -> ThemeMode.LIGHT
+    else -> ThemeMode.AUTO
+}
+
+private val BgDark = Color(0xFF10131A)
+private val SurfaceDark = Color(0xFF1A1F29)
+private val SurfaceVariantDark = Color(0xFF1D2230)
+private val OutlineDark = Color(0xFF2A3140)
+private val OnSurfaceDark = Color(0xFFF2F4F7)
+private val OnSurfaceVariantDark = Color(0xFF98A2B3)
+private val OnAccentDark = Color(0xFF0B1613)
+
+private val BgLight = Color(0xFFF7F8FA)
+private val SurfaceLight = Color(0xFFFFFFFF)
+private val SurfaceVariantLight = Color(0xFFEEF1F4)
+private val OutlineLight = Color(0xFFE4E7EC)
+private val OnSurfaceLight = Color(0xFF1A1F29)
+private val OnSurfaceVariantLight = Color(0xFF6B7280)
+private val OnAccentLight = Color(0xFFFFFFFF)
+
+private fun darkScheme(accent: AccentColor) = darkColorScheme(
+    primary = accent.dark,
+    onPrimary = OnAccentDark,
+    background = BgDark,
+    onBackground = OnSurfaceDark,
+    surface = SurfaceDark,
+    onSurface = OnSurfaceDark,
+    surfaceVariant = SurfaceVariantDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    outline = OutlineDark,
+    error = Color(0xFFF97066),
+)
+
+private fun lightScheme(accent: AccentColor) = lightColorScheme(
+    primary = accent.light,
+    onPrimary = OnAccentLight,
+    background = BgLight,
+    onBackground = OnSurfaceLight,
+    surface = SurfaceLight,
+    onSurface = OnSurfaceLight,
+    surfaceVariant = SurfaceVariantLight,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    outline = OutlineLight,
+    error = Color(0xFFD1453A),
+)
+
+/**
+ * The owner asked for a light option after seeing the first (dark-only) mockup -- "hay persona
+ * no le gusta el negro de fondo" -- plus a choice of accent colors, not just a binary toggle.
+ * `AUTO` follows the system theme; `DARK`/`LIGHT` override it. A single [MaterialTheme] call at
+ * the app root (`MainActivity`) is enough: every screen's default `Text`/`Button`/etc. colors
+ * come from the ambient `colorScheme`, so none of the `feature:*` composables need to know this
+ * type exists -- they stay plain Material3 components with no hardcoded colors.
+ */
+@Composable
+fun FCyberChatTheme(themeMode: ThemeMode, accent: AccentColor, content: @Composable () -> Unit) {
+    val useDark = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.AUTO -> isSystemInDarkTheme()
+    }
+    val scheme = if (useDark) darkScheme(accent) else lightScheme(accent)
+    MaterialTheme(colorScheme = scheme, content = content)
+}

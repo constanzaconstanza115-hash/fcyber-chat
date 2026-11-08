@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Executable entry point (PRODUCTION_PLAN.md A7). Ported from relay/relay.py's main(): binds
+// 127.0.0.1 only, ALWAYS, prints nothing ever, and the test-only state dump is refused unless
+// CHAT_TEST_MODE=1 (silently -- this process never writes to stdout/stderr, test mode included).
+// A static scan (no-logs.test.ts) enforces the 127.0.0.1-only part at the source level -- this
+// file must never gain a way to listen anywhere else. A real deployment's public listener is a
+// separate process, bridge.ts, started alongside this one by start.mjs (PRODUCTION_PLAN.md A10):
+// it is the only thing allowed to bind the port Railway actually exposes, and it only ever pipes
+// bytes to this process over loopback, never inspecting or logging a connection.
+//
+// A10 (2026-11-08): DATABASE_URL, if set, switches the store from `MemStore` to `PgStore` so a
+// server restart keeps queued ciphertext (A10 scenario 3). Every local/test run omits it and
+// behaves exactly as A7 left it: in-memory, nothing persisted.
+import { Relay, createWsServer, startSweeper } from './server.ts';
+import { MemStore } from './store.ts';
+import { PgStore } from './pgStore.ts';
+import type { Store } from './store.ts';
+
+function parseDumpArg(argv: string[]): string | null {
+  const i = argv.indexOf('--dump-state-on-exit');
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1]! : null;
+}
+
+async function main(): Promise<void> {
+  const dump = parseDumpArg(process.argv.slice(2));
+  const testMode = process.env.CHAT_TEST_MODE === '1';
+  if (dump !== null && !testMode) process.exit(2); // flag refused unless CHAT_TEST_MODE=1; prints nothing
+
+  const port = Number(process.env.PORT ?? '8800');
+  const dbUrl = process.env.DATABASE_URL;
+  const store: Store = dbUrl ? await PgStore.connect(dbUrl) : new MemStore();
+  const relay = new Relay({ store });
+  const wss = createWsServer(relay, '127.0.0.1', port);
+  const sweeper = startSweeper(relay);
+
+  const shutdown = async () => {
+    clearInterval(sweeper);
+    if (dump !== null && store instanceof MemStore) {
+      const fs = await import('node:fs/promises');
+      await fs.writeFile(dump, JSON.stringify(store.dumpState()), 'utf8');
+    }
+    if (store instanceof PgStore) await store.close();
+    wss.close();
+    process.exit(0);
+  };
+
+  if (testMode) {
+    // The test harness closes our stdin to request a clean exit (same convention as relay.py).
+    process.stdin.on('end', () => { void shutdown(); });
+    process.stdin.resume();
+  }
+  process.on('SIGTERM', () => { void shutdown(); });
+  process.on('SIGINT', () => { void shutdown(); });
+}
+
+void main();

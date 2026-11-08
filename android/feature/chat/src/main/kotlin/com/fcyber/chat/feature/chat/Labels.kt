@@ -1,0 +1,34 @@
+package com.fcyber.chat.feature.chat
+
+import com.fcyber.chat.feature.messaging.Preview
+import com.fcyber.chat.feature.messaging.ViewItem
+import com.fcyber.chat.feature.messaging.ViewStatus
+
+/**
+ * Pure label functions, deliberately kept out of the Composables (PRODUCTION_PLAN.md A9 test:
+ * "previews never contain message text"). [previewLabel] takes only the [Preview] enum, never a
+ * message's bytes, so it is structurally impossible for it to leak content -- not just tested to
+ * not do so. Same for [placeholderLabel]: it only ever sees a [ViewItem] that is already a
+ * placeholder ([ViewItem.Gone]/[ViewItem.Expired]/[ViewItem.PeerWiped]), never [ViewItem.Msg].
+ */
+fun previewLabel(preview: Preview, lang: String): String = when (preview) {
+    Preview.NONE -> ChatStrings.t(lang, ChatKey.PREVIEW_NONE)
+    Preview.NEW -> ChatStrings.t(lang, ChatKey.PREVIEW_NEW)
+    Preview.OPENED -> ChatStrings.t(lang, ChatKey.PREVIEW_OPENED)
+    Preview.EXPIRED -> ChatStrings.t(lang, ChatKey.PREVIEW_EXPIRED)
+    Preview.WIPED -> ChatStrings.t(lang, ChatKey.PREVIEW_WIPED)
+}
+
+/** Null for [ViewItem.Msg] -- callers render that case separately, revealing text only once opened. */
+fun placeholderLabel(item: ViewItem, lang: String): String? = when (item) {
+    is ViewItem.Gone -> if (item.count == 1) ChatStrings.t(lang, ChatKey.GONE_ONE) else ChatStrings.t(lang, ChatKey.GONE_MANY).format(item.count)
+    is ViewItem.Expired -> if (item.count == 1) ChatStrings.t(lang, ChatKey.EXPIRED_ONE) else ChatStrings.t(lang, ChatKey.EXPIRED_MANY).format(item.count)
+    is ViewItem.PeerWiped -> ChatStrings.t(lang, ChatKey.PEER_WIPED)
+    is ViewItem.Msg -> null
+}
+
+/** For an unopened incoming message only -- the fixed "tap to open" label, never the message's own bytes. */
+fun tapToOpenLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_TO_OPEN)
+
+/** True only for an incoming message the user has not opened yet (the one case with no text to show). */
+fun isUnopenedIncoming(item: ViewItem.Msg): Boolean = item.status == ViewStatus.NEW

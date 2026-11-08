@@ -1,0 +1,80 @@
+package com.fcyber.chat.feature.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+/** Representative swatch colors for the 5 accents `:core:store`'s `VALID_ACCENTS` allows -- `:app` maps the chosen id to its real theme seed. */
+private val ACCENT_SWATCHES: List<Pair<String, Color>> = listOf(
+    "teal" to Color(0xFF4FD1C5),
+    "blue" to Color(0xFF6C8EFF),
+    "purple" to Color(0xFFB18CFF),
+    "green" to Color(0xFF7ED99A),
+    "orange" to Color(0xFFFF9F6B),
+)
+
+/** State-in/callbacks-out, same as every other A9 screen -- `:app` persists via `ProfileStore` and applies the real theme. */
+@Composable
+fun SettingsScreen(
+    lang: String,
+    onLangChange: (String) -> Unit,
+    ttlSeconds: Int,
+    onTtlChange: (Int) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    accent: String,
+    onAccentChange: (String) -> Unit,
+) {
+    fun t(key: SettingsKey) = SettingsStrings.t(lang, key)
+    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(t(SettingsKey.TITLE))
+
+        Text(t(SettingsKey.LANG_LABEL))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = lang == "en", onClick = { onLangChange("en") }, label = { Text(t(SettingsKey.LANG_EN)) })
+            FilterChip(selected = lang == "es", onClick = { onLangChange("es") }, label = { Text(t(SettingsKey.LANG_ES)) })
+        }
+
+        Text(t(SettingsKey.APPEARANCE_LABEL))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = themeMode == "dark", onClick = { onThemeModeChange("dark") }, label = { Text(t(SettingsKey.THEME_DARK)) })
+            FilterChip(selected = themeMode == "light", onClick = { onThemeModeChange("light") }, label = { Text(t(SettingsKey.THEME_LIGHT)) })
+            FilterChip(selected = themeMode == "auto", onClick = { onThemeModeChange("auto") }, label = { Text(t(SettingsKey.THEME_AUTO)) })
+        }
+
+        Text(t(SettingsKey.ACCENT_LABEL))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for ((id, color) in ACCENT_SWATCHES) {
+                val selected = accent == id
+                Column(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .border(width = if (selected) 2.dp else 0.dp, color = Color.White, shape = CircleShape)
+                        .clickable { onAccentChange(id) },
+                ) {}
+            }
+        }
+
+        Text(t(SettingsKey.TTL_LABEL))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = ttlSeconds == 20, onClick = { onTtlChange(20) }, label = { Text(t(SettingsKey.TTL_20)) })
+            FilterChip(selected = ttlSeconds == 30, onClick = { onTtlChange(30) }, label = { Text(t(SettingsKey.TTL_30)) })
+        }
+    }
+}

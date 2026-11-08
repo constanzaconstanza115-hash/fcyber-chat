@@ -1,0 +1,47 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    // Lets Gradle auto-download a JDK 21 toolchain for compilation (libsignal is built for Java
+    // 21 - PRODUCTION_PLAN.md A7); this machine's JAVA_HOME is JDK 17, used to run Gradle itself.
+    id("org.gradle.toolchains.foojay-resolver-convention") version "0.9.0"
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        // Signal publishes libsignal-android/libsignal-client ONLY here, not on Maven Central
+        // (PRODUCTION_PLAN.md A1/A2: Maven Central is stale at 0.86.5). Content filter so this
+        // repo is used for nothing else -- a compromised or spoofed package under a different
+        // group could otherwise be pulled from here by mistake.
+        maven {
+            url = uri("https://build-artifacts.signal.org/libraries/maven/")
+            content { includeGroup("org.signal") }
+        }
+    }
+}
+
+rootProject.name = "fcyber-chat"
+
+include(
+    ":app",
+    ":core:wire",
+    ":core:crypto",
+    ":core:store",
+    ":core:net",
+    ":feature:messaging",
+    ":feature:onboarding",
+    ":feature:qr",
+    ":feature:company",
+    ":feature:chat",
+    ":feature:safety",
+    ":feature:settings",
+    ":conformance",
+)

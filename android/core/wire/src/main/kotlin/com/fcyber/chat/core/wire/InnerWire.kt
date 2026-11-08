@@ -1,0 +1,130 @@
+package com.fcyber.chat.core.wire
+
+import com.fcyber.chat.core.wire.Primitives.fromB64u
+
+/**
+ * Wire v2 inner plaintext and padding (docs/WIRE_SPEC.md W10). Ported from
+ * packages/protocol/src/inner.ts (encodeInner/decodeInner) and session.ts (pad/unpad).
+ */
+object InnerWire {
+    const val MAX_TEXT_CHARS = 4000
+    const val MAX_INNER_META = 1024
+    const val PAD_BLOCK = 160
+
+    /** Wire v2 knows exactly these two languages; a new language needs a wire version bump. */
+    enum class Lang(val code: String) { EN("en"), ES("es") }
+
+    /**
+     * `qmid` is NOT the id of the quoted message -- it is a fresh random id that only marks "this
+     * message carries a quote" (the quote text is copied in, self-contained, so the receiver
+     * learns nothing linking the reply to an earlier message id; spec issue 1).
+     */
+    data class Meta(
+        val mid: ByteArray, // 16 bytes
+        val kind: Kind,
+        val lang: Lang,
+        val sent: Long,
+        val qmid: ByteArray?, // 16 bytes, null iff ql == 0
+        val tl: Int,
+        val ql: Int,
+    ) {
+        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe") }
+    }
+
+    data class Decoded(val meta: Meta, val text: ByteArray, val quote: ByteArray?)
+
+    /** Key order is fixed so two implementations produce identical bytes. */
+    fun encodeInner(meta: Meta, text: ByteArray, quote: ByteArray?): ByteArray {
+        val sb = StringBuilder(128)
+        sb.append("{\"v\":1")
+        sb.append(",\"mid\":").append(FlatJson.writeString(Primitives.b64u(meta.mid)))
+        sb.append(",\"kind\":").append(FlatJson.writeString(meta.kind.wire))
+        sb.append(",\"lang\":").append(FlatJson.writeString(meta.lang.code))
+        sb.append(",\"sent\":").append(meta.sent)
+        sb.append(",\"qmid\":").append(if (meta.qmid != null) FlatJson.writeString(Primitives.b64u(meta.qmid)) else "null")
+        sb.append(",\"tl\":").append(meta.tl)
+        sb.append(",\"ql\":").append(meta.ql)
+        sb.append('}')
+        val m = sb.toString().toByteArray(Charsets.UTF_8)
+        val head = Primitives.u32(m.size.toLong())
+        return head + m + text + (quote ?: ByteArray(0))
+    }
+
+    private val META_KEYS = listOf("v", "mid", "kind", "lang", "sent", "qmid", "tl", "ql")
+
+    fun decodeInner(buf: ByteArray): Decoded? {
+        if (buf.size < 5) return null
+        val ml = readU32(buf, 0)
+        if (ml < 2 || ml > MAX_INNER_META || 4L + ml > buf.size) return null
+        val mlInt = ml.toInt()
+        val text4 = try {
+            buf.copyOfRange(4, 4 + mlInt).toString(Charsets.UTF_8)
+        } catch (_: Exception) {
+            return null
+        }
+        val o = FlatJson.parseObject(text4) ?: return null
+        if (o.size != META_KEYS.size || !META_KEYS.all { o.containsKey(it) }) return null
+
+        fun num(key: String): Long? = (o[key] as? FlatJson.Value.Num)?.value
+        fun strField(key: String): String? = (o[key] as? FlatJson.Value.Str)?.value
+
+        if (num("v") != 1L) return null
+        val kindStr = strField("kind") ?: return null
+        val kind = when (kindStr) {
+            "text" -> Meta.Kind.TEXT
+            "wipe" -> Meta.Kind.WIPE
+            else -> return null
+        }
+        val langStr = strField("lang") ?: return null
+        val lang = when (langStr) {
+            "en" -> Lang.EN
+            "es" -> Lang.ES
+            else -> return null
+        }
+        val sent = num("sent") ?: return null
+        val tl = num("tl") ?: return null
+        val ql = num("ql") ?: return null
+        if (sent < 0 || tl < 0 || ql < 0) return null
+        val mid = fromB64u(strField("mid"), 16) ?: return null
+        val qmidValue = o["qmid"]
+        val qmid: ByteArray? = when (qmidValue) {
+            is FlatJson.Value.Null -> null
+            is FlatJson.Value.Str -> fromB64u(qmidValue.value, 16) ?: return null
+            else -> return null
+        }
+        if (4L + ml + tl + ql != buf.size.toLong()) return null
+        if (tl > 4 * MAX_TEXT_CHARS || ql > 4 * MAX_TEXT_CHARS) return null
+        if ((ql > 0) != (qmid != null)) return null
+        if (kind == Meta.Kind.WIPE && (tl != 0L || ql != 0L || qmid != null)) return null
+
+        val tlInt = tl.toInt(); val qlInt = ql.toInt()
+        val text = buf.copyOfRange(4 + mlInt, 4 + mlInt + tlInt)
+        val quote = if (qlInt > 0) buf.copyOfRange(4 + mlInt + tlInt, buf.size) else null
+        val meta = Meta(mid = mid, kind = kind, lang = lang, sent = sent, qmid = qmid, tl = tlInt, ql = qlInt)
+        return Decoded(meta, text, quote)
+    }
+
+    private fun readU32(b: ByteArray, off: Int): Long =
+        ((b[off].toLong() and 0xFF) shl 24) or ((b[off + 1].toLong() and 0xFF) shl 16) or
+            ((b[off + 2].toLong() and 0xFF) shl 8) or (b[off + 3].toLong() and 0xFF)
+
+    // ---- padding: 0x80 then 0x00 up to the next multiple of 160 bytes ----
+
+    fun pad(plain: ByteArray): ByteArray {
+        val total = ((plain.size + 1 + PAD_BLOCK - 1) / PAD_BLOCK) * PAD_BLOCK
+        val out = ByteArray(total)
+        System.arraycopy(plain, 0, out, 0, plain.size)
+        out[plain.size] = 0x80.toByte()
+        return out
+    }
+
+    class BadPaddingException : Exception("bad_padding")
+
+    /** Strips trailing zeros then exactly one 0x80. Throws BadPaddingException if the marker is missing. */
+    fun unpad(padded: ByteArray): ByteArray {
+        var i = padded.size - 1
+        while (i >= 0 && padded[i] == 0.toByte()) i--
+        if (i < 0 || padded[i] != 0x80.toByte() || padded.size % PAD_BLOCK != 0) throw BadPaddingException()
+        return padded.copyOfRange(0, i)
+    }
+}

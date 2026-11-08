@@ -1,0 +1,118 @@
+// Protocol v2 relay wire frames (PRODUCTION_PLAN.md A7/B.3). JSON text frames, binary values
+// base64url without padding -- same style as the Phase 1 relay (relay/relay.py), extended with a
+// challenge/signature inbox-auth handshake that replaces the old bearer-secret model (B.3 point 1)
+// and a sender-certificate issuance frame (A7). The Python relay stays the reference for the v1
+// (secret-based) behaviour this ports; this file is the v2 shape only.
+import { b64u, fromB64u } from '@chat/protocol';
+import type { Buf } from '@chat/protocol';
+
+export const MAX_FRAME = 64 * 1024; // logical limit on a text frame (characters)
+export const WS_HARD_LIMIT = 128 * 1024; // transport limit
+export const MAX_BODY = 48 * 1024;
+export const MAX_BUNDLE = 32 * 1024;
+export const MAX_QUEUE = 500;
+export const MAX_INBOXES = 1000;
+export const RATE_PER_SEC = 20;
+export const RATE_BURST = 40;
+export const MAX_BAD_GETS_PER_MIN = 3;
+export const TTL_MS = 3 * 3600_000; // all clocks in this package are epoch milliseconds (Date.now()), not seconds
+export const SWEEP_INTERVAL_MS = 60_000;
+export const AUTH_CHALLENGE_BYTES = 32;
+
+export const AUTH_CTX = 'CHAT-INBOX-AUTH-v2';
+
+// ---- client -> server frames ----
+export type ClientFrame =
+  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf }
+  | { t: 'listen' }
+  | { t: 'put_bundle'; bundle: Buf }
+  | { t: 'get_bundle'; inbox: Buf }
+  | { t: 'send'; to: Buf; mid: Buf; body: Buf }
+  | { t: 'ack'; mid: Buf }
+  | { t: 'cert' };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Returns null for anything that is not exactly the expected shape (never throws). Does NOT
+ * check the overall frame length against `MAX_FRAME` -- that is a distinct error (`too_big`, not
+ * `bad_message`) and must be checked by the caller BEFORE calling this, same as relay/relay.py.
+ */
+export function parseClientFrame(raw: unknown): ClientFrame | null {
+  if (typeof raw !== 'string') return null;
+  let msg: unknown;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const o = msg as Record<string, unknown>;
+  if (typeof o.t !== 'string') return null;
+  switch (o.t) {
+    case 'auth': {
+      if (Object.keys(o).length !== 4) return null;
+      const ik = fromB64u(o.ik, 33);
+      const sig = fromB64u(o.sig, 64);
+      if (!ik || !sig || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
+      return { t: 'auth', ik, uuid: o.uuid, sig };
+    }
+    case 'listen':
+    case 'cert':
+      return Object.keys(o).length === 1 ? ({ t: o.t } as ClientFrame) : null;
+    case 'put_bundle': {
+      if (Object.keys(o).length !== 2) return null;
+      const bundle = fromB64u(o.bundle);
+      if (!bundle || bundle.length === 0) return null;
+      return { t: 'put_bundle', bundle };
+    }
+    case 'get_bundle': {
+      if (Object.keys(o).length !== 2) return null;
+      const inbox = fromB64u(o.inbox, 32);
+      if (!inbox) return null;
+      return { t: 'get_bundle', inbox };
+    }
+    case 'send': {
+      if (Object.keys(o).length !== 4) return null;
+      const to = fromB64u(o.to, 32);
+      const mid = fromB64u(o.mid, 16);
+      const body = fromB64u(o.body);
+      if (!to || !mid || !body || body.length === 0) return null;
+      return { t: 'send', to, mid, body };
+    }
+    case 'ack': {
+      if (Object.keys(o).length !== 2) return null;
+      const mid = fromB64u(o.mid, 16);
+      if (!mid) return null;
+      return { t: 'ack', mid };
+    }
+    default:
+      return null;
+  }
+}
+
+// ---- server -> client frames ----
+export type ServerFrame =
+  | { t: 'challenge'; nonce: Buf }
+  | { t: 'ok'; for: string }
+  | { t: 'error'; reason: string }
+  | { t: 'bundle'; inbox: Buf; bundle: Buf }
+  | { t: 'deliver'; mid: Buf; body: Buf; age_min: number }
+  | { t: 'cert'; cert: Buf };
+
+export function encodeServerFrame(f: ServerFrame): string {
+  switch (f.t) {
+    case 'challenge':
+      return JSON.stringify({ t: 'challenge', nonce: b64u(f.nonce) });
+    case 'ok':
+      return JSON.stringify({ t: 'ok', for: f.for });
+    case 'error':
+      return JSON.stringify({ t: 'error', reason: f.reason });
+    case 'bundle':
+      return JSON.stringify({ t: 'bundle', inbox: b64u(f.inbox), bundle: b64u(f.bundle) });
+    case 'deliver':
+      return JSON.stringify({ t: 'deliver', mid: b64u(f.mid), body: b64u(f.body), age_min: f.age_min });
+    case 'cert':
+      return JSON.stringify({ t: 'cert', cert: b64u(f.cert) });
+  }
+}

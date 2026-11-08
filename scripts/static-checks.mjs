@@ -24,7 +24,7 @@ function listFiles(dir, exts) {
 export function scan(root = ROOT) {
   const findings = [];
   const rel = (f) => path.relative(root, f).replace(/\\/g, '/');
-  const srcDirs = [path.join(root, 'packages', 'protocol', 'src'), path.join(root, 'packages', 'client', 'src'), path.join(root, 'packages', 'tools', 'src')];
+  const srcDirs = [path.join(root, 'packages', 'protocol', 'src'), path.join(root, 'packages', 'client', 'src'), path.join(root, 'packages', 'tools', 'src'), path.join(root, 'packages', 'server', 'src')];
   for (const f of srcDirs.flatMap((d) => listFiles(d, ['.ts']))) {
     const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
     lines.forEach((l, i) => {

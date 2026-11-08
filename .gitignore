@@ -15,3 +15,17 @@ spike/pkg_inspect/
 spike/vectors/*.json
 .profiles/
 *.log
+
+# Android (android/)
+android/**/build/
+android/.gradle/
+android/local.properties
+android/**/.cxx/
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# distrib/ hosts a built debug APK for WhatsApp/browser sharing (A8) -- a build artifact, not
+# source, and 169MB besides (GitHub's hard per-file limit is 100MB).
+distrib/public/*.apk

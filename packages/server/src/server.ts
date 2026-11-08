@@ -1,0 +1,207 @@
+// Protocol v2 relay (PRODUCTION_PLAN.md A7). Ported in spirit from relay/relay.py (the Phase 1
+// reference implementation stays authoritative for the v1 behaviour until this passes the same
+// test suite, ported here). Design rules, unchanged from v1 and still checked by this package's
+// own no-logs test: no logs, no peer address ever read, nothing written to disk except through
+// `Store` (ciphertext/bundles only, never an address), binds 127.0.0.1 only in `main()`.
+import type { WebSocket, WebSocketServer } from 'ws';
+import { WebSocketServer as WSS } from 'ws';
+import {
+  createTrust, issueSenderCert, PublicKey, type Trust,
+} from '@chat/protocol';
+import type { Buf } from '@chat/protocol';
+import { newChallenge, verifyAuth, inboxIdOf } from './auth.ts';
+import {
+  parseClientFrame, encodeServerFrame, MAX_INBOXES, MAX_FRAME, RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN,
+  SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
+} from './wire.ts';
+import { MemStore, type Store } from './store.ts';
+
+class Bucket {
+  private tokens = RATE_BURST;
+  private last: number;
+  private readonly clock: () => number;
+  constructor(clock: () => number) {
+    this.clock = clock;
+    this.last = clock();
+  }
+  take(): boolean {
+    const now = this.clock();
+    this.tokens = Math.min(RATE_BURST, this.tokens + (now - this.last) / 1000 * RATE_PER_SEC);
+    this.last = now;
+    if (this.tokens >= 1) { this.tokens -= 1; return true; }
+    return false;
+  }
+}
+
+class Conn {
+  readonly ws: WebSocket;
+  readonly challenge: Buf;
+  authedInboxId: Buf | null = null;
+  authedUuid: string | null = null;
+  authedIk: Buf | null = null;
+  readonly bucket: Bucket;
+  badGets: number[] = [];
+  constructor(ws: WebSocket, clock: () => number) {
+    this.ws = ws;
+    this.challenge = newChallenge();
+    this.bucket = new Bucket(clock);
+  }
+}
+
+export interface RelayOptions {
+  clock?: () => number;
+  store?: Store;
+  serverName?: string;
+  trust?: Trust;
+  certTtlMs?: number;
+}
+
+export class Relay {
+  readonly clock: () => number;
+  readonly store: Store;
+  readonly serverName: string;
+  private readonly trust: Trust;
+  private readonly certTtlMs: number;
+  private readonly listeners = new Map<string, Conn>();
+
+  constructor(opts: RelayOptions = {}) {
+    this.clock = opts.clock ?? Date.now;
+    this.store = opts.store ?? new MemStore();
+    this.serverName = opts.serverName ?? 'fcyber-chat-relay-v2';
+    this.trust = opts.trust ?? createTrust();
+    this.certTtlMs = opts.certTtlMs ?? 24 * 3600_000;
+  }
+
+  private key(b: Uint8Array): string {
+    return Buffer.from(b).toString('hex');
+  }
+
+  private send(conn: Conn, f: ServerFrame): void {
+    try {
+      conn.ws.send(encodeServerFrame(f));
+    } catch {
+      // the socket may already be closing; nothing to do
+    }
+  }
+
+  private deliverObj(mid: Buf, body: Buf, queuedAt: number): ServerFrame {
+    const ageMin = Math.floor(Math.max(0, this.clock() - queuedAt) / 60_000);
+    return { t: 'deliver', mid, body, age_min: ageMin };
+  }
+
+  async sweep(): Promise<number> {
+    return this.store.sweep(this.clock());
+  }
+
+  async handle(conn: Conn, raw: unknown): Promise<void> {
+    if (!conn.bucket.take()) return this.send(conn, { t: 'error', reason: 'rate_limited' });
+    if (typeof raw === 'string' && raw.length > MAX_FRAME) return this.send(conn, { t: 'error', reason: 'too_big' });
+    const f = parseClientFrame(raw);
+    if (!f) return this.send(conn, { t: 'error', reason: 'bad_message' });
+    switch (f.t) {
+      case 'auth': return this.onAuth(conn, f);
+      case 'listen': return this.onListen(conn);
+      case 'put_bundle': return this.onPutBundle(conn, f);
+      case 'get_bundle': return this.onGetBundle(conn, f);
+      case 'send': return this.onSend(conn, f);
+      case 'ack': return this.onAck(conn, f);
+      case 'cert': return this.onCert(conn);
+    }
+  }
+
+  private async onAuth(conn: Conn, f: ClientFrame & { t: 'auth' }): Promise<void> {
+    if (!verifyAuth(this.serverName, f.uuid, f.ik, conn.challenge, f.sig)) {
+      return this.send(conn, { t: 'error', reason: 'auth_failed' });
+    }
+    conn.authedInboxId = inboxIdOf(f.ik);
+    conn.authedUuid = f.uuid;
+    conn.authedIk = f.ik;
+    this.send(conn, { t: 'ok', for: 'auth' });
+  }
+
+  private async onListen(conn: Conn): Promise<void> {
+    if (!conn.authedInboxId) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    const inboxId = conn.authedInboxId;
+    if (!(await this.store.isKnownInbox(inboxId)) && (await this.store.knownInboxCount()) >= MAX_INBOXES) {
+      return this.send(conn, { t: 'error', reason: 'busy' });
+    }
+    const k = this.key(inboxId);
+    const old = this.listeners.get(k);
+    if (old && old !== conn) {
+      old.authedInboxId = null; // the replaced listener loses its rights, same as v1
+      try { old.ws.close(4000); } catch { /* already closing */ }
+    }
+    this.listeners.set(k, conn);
+    this.send(conn, { t: 'ok', for: 'listen' });
+    for (const item of await this.store.listQueued(inboxId)) {
+      this.send(conn, this.deliverObj(item.mid, item.body, item.queuedAt));
+    }
+  }
+
+  private async onPutBundle(conn: Conn, f: ClientFrame & { t: 'put_bundle' }): Promise<void> {
+    if (!conn.authedInboxId) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    if (f.bundle.length > 32 * 1024) return this.send(conn, { t: 'error', reason: 'too_big' });
+    const r = await this.store.putBundle(conn.authedInboxId, f.bundle);
+    this.send(conn, r === 'busy' ? { t: 'error', reason: 'busy' } : { t: 'ok', for: 'put_bundle' });
+  }
+
+  private async onGetBundle(conn: Conn, f: ClientFrame & { t: 'get_bundle' }): Promise<void> {
+    const now = this.clock();
+    conn.badGets = conn.badGets.filter((t) => now - t < 60_000);
+    if (conn.badGets.length >= MAX_BAD_GETS_PER_MIN) return this.send(conn, { t: 'error', reason: 'rate_limited' });
+    const bundle = await this.store.getBundle(f.inbox);
+    if (!bundle) {
+      conn.badGets.push(now);
+      return this.send(conn, { t: 'error', reason: 'no_bundle' });
+    }
+    this.send(conn, { t: 'bundle', inbox: f.inbox, bundle });
+  }
+
+  private async onSend(conn: Conn, f: ClientFrame & { t: 'send' }): Promise<void> {
+    if (f.body.length > 48 * 1024) return this.send(conn, { t: 'error', reason: 'too_big' });
+    const r = await this.store.enqueue(f.to, f.mid, f.body, this.clock());
+    if (r === 'busy') return this.send(conn, { t: 'error', reason: 'busy' });
+    if (r === 'full') return this.send(conn, { t: 'error', reason: 'queue_full' });
+    this.send(conn, { t: 'ok', for: 'send' }); // 'ok' for both 'ok' and 'duplicate' -- idempotent, same as v1
+    const target = this.listeners.get(this.key(f.to));
+    if (target) {
+      const items = await this.store.listQueued(f.to);
+      const item = items.find((i) => i.mid.equals(f.mid));
+      if (item) this.send(target, this.deliverObj(item.mid, item.body, item.queuedAt));
+    }
+  }
+
+  private async onAck(conn: Conn, f: ClientFrame & { t: 'ack' }): Promise<void> {
+    if (!conn.authedInboxId) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    const existed = await this.store.ack(conn.authedInboxId, f.mid);
+    this.send(conn, existed ? { t: 'ok', for: 'ack' } : { t: 'error', reason: 'bad_message' });
+  }
+
+  private async onCert(conn: Conn): Promise<void> {
+    if (!conn.authedInboxId || !conn.authedUuid || !conn.authedIk) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    const cert = issueSenderCert(this.trust, conn.authedUuid, PublicKey.deserialize(conn.authedIk), this.clock() + this.certTtlMs);
+    this.send(conn, { t: 'cert', cert: Buffer.from(cert.serialize()) });
+  }
+
+  async connection(ws: WebSocket): Promise<void> {
+    const conn = new Conn(ws, this.clock);
+    this.send(conn, { t: 'challenge', nonce: conn.challenge });
+    ws.on('message', (data, isBinary) => {
+      void this.handle(conn, isBinary ? null : data.toString('utf8'));
+    });
+    ws.on('close', () => {
+      const k = conn.authedInboxId ? this.key(conn.authedInboxId) : null;
+      if (k && this.listeners.get(k) === conn) this.listeners.delete(k);
+    });
+  }
+}
+
+export function startSweeper(relay: Relay): NodeJS.Timeout {
+  return setInterval(() => { void relay.sweep(); }, SWEEP_INTERVAL_MS);
+}
+
+export function createWsServer(relay: Relay, host: string, port: number): WebSocketServer {
+  const wss = new WSS({ host, port, maxPayload: 128 * 1024 });
+  wss.on('connection', (ws) => { void relay.connection(ws); });
+  return wss;
+}
