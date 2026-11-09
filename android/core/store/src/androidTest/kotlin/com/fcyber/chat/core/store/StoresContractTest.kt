@@ -109,6 +109,29 @@ class StoresContractTest {
     }
 
     @Test
+    fun `contact nickname is local and survives a re-add that refreshes other fields`() {
+        val c = freshStores("contract_contact_nickname.db").contacts
+        assertNull(c.get("peer-1"))
+
+        c.upsert(Contact(uuid = "peer-1", alias = "Fer", nickname = null, pinnedIk = null, pinnedPqik = null, lastIat = 1L, isContact = true))
+        assertNull(c.get("peer-1")!!.nickname)
+        assertEquals("Fer", c.get("peer-1")!!.displayName)
+
+        c.setNickname("peer-1", "Fer del trabajo")
+        assertEquals("Fer del trabajo", c.get("peer-1")!!.nickname)
+        assertEquals("Fer del trabajo", c.get("peer-1")!!.displayName)
+
+        // Re-adding (e.g. their bundle rotated) must not wipe the local nickname, even though it doesn't pass one.
+        c.upsert(Contact(uuid = "peer-1", alias = "Fer", nickname = null, pinnedIk = null, pinnedPqik = null, lastIat = 2L, isContact = true))
+        val after = c.get("peer-1")!!
+        assertEquals("Fer del trabajo", after.nickname)
+        assertEquals(2L, after.lastIat)
+
+        c.setNickname("peer-1", null)
+        assertNull(c.get("peer-1")!!.nickname)
+    }
+
+    @Test
     fun `pre-key store save get has removePreKey really deletes missing id throws`() {
         val s = freshStores("contract_pre.db").pre
         val k = ECKeyPair.generate()

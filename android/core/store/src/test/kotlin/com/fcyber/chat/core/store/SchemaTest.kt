@@ -35,21 +35,23 @@ class SchemaTest {
     @Test
     fun `free-form TEXT columns are only aliases, version labels, and ids -- never message content`() {
         // The TEXT-ish free-form fields allowed in this phase are the contact's own alias
-        // (PRODUCTION_PLAN.md A6: "contacts/pins" are explicitly in scope), the terms-version
-        // label on the consent record (2026-11-08 liability-protection decision), and the owner's
-        // own alias + UI language + appearance choice on the profile record (A9 onboarding/
-        // settings) -- confirm nothing else carries a free-form TEXT column.
+        // (PRODUCTION_PLAN.md A6: "contacts/pins" are explicitly in scope), a purely local
+        // nickname override for a contact (2026-11-09, never sent anywhere, address-book-style
+        // rename), the terms-version label on the consent record (2026-11-08 liability-protection
+        // decision), and the owner's own alias + UI language + appearance choice on the profile
+        // record (A9 onboarding/settings) -- confirm nothing else carries a free-form TEXT column.
         val freeTextColumns = Schema.CREATE_STATEMENTS.flatMap { sql ->
             Regex("(?m)^\\s*(\\w+)\\s+TEXT\\b").findAll(sql).map { it.groupValues[1].lowercase() }
         }
         assertEquals(
             listOf(
-                "address", "address", "base_key_hex", "uuid", "uuid", "alias", "terms_version",
+                "address", "address", "base_key_hex", "uuid", "uuid", "alias", "nickname", "terms_version",
                 "own_alias", "lang", "theme_mode", "accent",
             ).sorted(),
             freeTextColumns.sorted(),
         )
         assertEquals(1, freeTextColumns.count { it == "alias" })
+        assertEquals(1, freeTextColumns.count { it == "nickname" })
         assertEquals(1, freeTextColumns.count { it == "terms_version" })
         assertEquals(1, freeTextColumns.count { it == "own_alias" })
         assertEquals(1, freeTextColumns.count { it == "lang" })

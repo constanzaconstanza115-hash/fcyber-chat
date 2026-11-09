@@ -2,28 +2,44 @@ package com.fcyber.chat.core.store
 
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 
-/** A scanned-in-person contact's pinned identity (classical + PQ) and the last bundle `iat` seen from them (rollback check). */
-class Contact(val uuid: String, val alias: String?, val pinnedIk: ByteArray?, val pinnedPqik: ByteArray?, val lastIat: Long?, val isContact: Boolean)
+/**
+ * A scanned-in-person contact's pinned identity (classical + PQ) and the last bundle `iat` seen
+ * from them (rollback check). [alias] is what THEY called themselves when added (captured once,
+ * from their QR or their first message's bundle -- never updated afterward, even if they later
+ * rename themselves); [nickname], if set, is a purely local override the owner of THIS phone
+ * chose, same idea as renaming a contact in an address book. Display code should prefer
+ * `nickname ?: alias ?: uuid`.
+ */
+class Contact(val uuid: String, val alias: String?, val nickname: String? = null, val pinnedIk: ByteArray?, val pinnedPqik: ByteArray?, val lastIat: Long?, val isContact: Boolean) {
+    val displayName: String get() = nickname ?: alias ?: uuid
+}
 
 class ContactStore(private val db: SQLiteDatabase) {
     // NOTE: uses `query(sql, args)`, not `rawQuery(sql, args)` -- see the warning in SqlStores.kt.
     fun get(uuid: String): Contact? =
-        db.query("SELECT uuid, alias, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts WHERE uuid = ?", arrayOf<Any?>(uuid)).use { c ->
+        db.query("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts WHERE uuid = ?", arrayOf<Any?>(uuid)).use { c ->
             if (!c.moveToFirst()) null else rowToContact(c)
         }
 
     fun all(): List<Contact> =
-        db.rawQuery("SELECT uuid, alias, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts", null).use { c ->
+        db.rawQuery("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts", null).use { c ->
             val out = mutableListOf<Contact>()
             while (c.moveToNext()) out += rowToContact(c)
             out
         }
 
+    /** Preserves whatever [Contact.nickname] already exists for this uuid -- only [setNickname] changes it, never a re-add/re-verify upsert. */
     fun upsert(contact: Contact) {
+        val existingNickname = get(contact.uuid)?.nickname
         db.execSQL(
-            "INSERT OR REPLACE INTO contacts (uuid, alias, pinned_ik, pinned_pqik, last_iat, is_contact) VALUES (?, ?, ?, ?, ?, ?)",
-            arrayOf(contact.uuid, contact.alias, contact.pinnedIk, contact.pinnedPqik, contact.lastIat, if (contact.isContact) 1 else 0),
+            "INSERT OR REPLACE INTO contacts (uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf(contact.uuid, contact.alias, existingNickname, contact.pinnedIk, contact.pinnedPqik, contact.lastIat, if (contact.isContact) 1 else 0),
         )
+    }
+
+    /** A purely local rename -- never sent anywhere, never affects what this contact calls themselves on their own phone. */
+    fun setNickname(uuid: String, nickname: String?) {
+        db.execSQL("UPDATE contacts SET nickname = ? WHERE uuid = ?", arrayOf<Any?>(nickname, uuid))
     }
 
     /** Advances the rollback watermark; never moves it backwards. */
@@ -36,9 +52,10 @@ class ContactStore(private val db: SQLiteDatabase) {
     private fun rowToContact(c: android.database.Cursor): Contact = Contact(
         uuid = c.getString(0),
         alias = if (c.isNull(1)) null else c.getString(1),
-        pinnedIk = if (c.isNull(2)) null else c.getBlob(2),
-        pinnedPqik = if (c.isNull(3)) null else c.getBlob(3),
-        lastIat = if (c.isNull(4)) null else c.getLong(4),
-        isContact = c.getInt(5) != 0,
+        nickname = if (c.isNull(2)) null else c.getString(2),
+        pinnedIk = if (c.isNull(3)) null else c.getBlob(3),
+        pinnedPqik = if (c.isNull(4)) null else c.getBlob(4),
+        lastIat = if (c.isNull(5)) null else c.getLong(5),
+        isContact = c.getInt(6) != 0,
     )
 }

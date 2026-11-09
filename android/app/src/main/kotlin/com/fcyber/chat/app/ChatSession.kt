@@ -93,8 +93,8 @@ class ChatSession(context: Context) {
 
     private var cert: SenderCertificate? = null
 
-    /** Fires after [autoAddContactFrom] saves a new contact, so the UI can refresh its contact list without polling. */
-    var onContactsChanged: () -> Unit = {}
+    /** Fires after [autoAddContactFrom] saves a new contact (with its uuid), so the UI can refresh its contact list and check for a display-name collision without polling. */
+    var onContactAdded: (uuid: String) -> Unit = {}
 
     init {
         relay.onDeliver = { mid, body, ageMin ->
@@ -270,7 +270,7 @@ class ChatSession(context: Context) {
             lastIat = bundle.fields.iat, isContact = true,
         )
         stores.contacts.upsert(contact)
-        onContactsChanged()
+        onContactAdded(senderUuid)
         return contact
     }
 }

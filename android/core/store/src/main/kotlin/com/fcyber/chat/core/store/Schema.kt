@@ -71,6 +71,7 @@ object Schema {
         CREATE TABLE contacts (
             uuid TEXT PRIMARY KEY,
             alias TEXT,
+            nickname TEXT,
             pinned_ik BLOB,
             pinned_pqik BLOB,
             last_iat INTEGER,

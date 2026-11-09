@@ -35,7 +35,7 @@ class PersistenceTest {
         assertFalse(opened1.wasReset)
         val pk = ECKeyPair.generate()
         opened1.stores.pre.storePreKey(42, PreKeyRecord(42, pk))
-        opened1.stores.contacts.upsert(Contact("c-uuid", "Marked Alias", null, null, null, true))
+        opened1.stores.contacts.upsert(Contact("c-uuid", "Marked Alias", null, null, null, null, true))
         opened1.stores.db.close()
 
         // A fresh ChatStorage instance, as a new process would create: same files, same Keystore alias.
@@ -75,7 +75,7 @@ class PersistenceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = "PLAINTEXT-MARKER-1279"
         val opened = ChatStorage(context, dbName).open()
-        opened.stores.contacts.upsert(Contact("marker-uuid", marker, null, null, null, true))
+        opened.stores.contacts.upsert(Contact("marker-uuid", marker, null, null, null, null, true))
         opened.stores.db.close()
 
         val dbBytes = context.getDatabasePath(dbName).readBytes()

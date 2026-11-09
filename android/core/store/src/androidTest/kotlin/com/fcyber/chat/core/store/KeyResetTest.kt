@@ -42,7 +42,7 @@ class KeyResetTest {
     fun missingKeystoreEntryWithAnExistingWrappedFileResetsCleanly() {
         val opened1 = ChatStorage(context(), dbName).open()
         assertFalse(opened1.wasReset)
-        opened1.stores.contacts.upsert(Contact("before-wipe", "alias", null, null, null, true))
+        opened1.stores.contacts.upsert(Contact("before-wipe", "alias", null, null, null, null, true))
         opened1.stores.db.close()
         assertTrue(wrappedKeyFile().exists())
 

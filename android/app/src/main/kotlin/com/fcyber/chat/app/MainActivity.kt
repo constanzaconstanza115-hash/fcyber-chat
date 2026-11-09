@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
             var quotingMid by remember { mutableStateOf<String?>(null) }
             var disappearTick by remember { mutableStateOf(0) }
             var sendError by remember { mutableStateOf<String?>(null) }
+            var renamingPeer by remember { mutableStateOf<String?>(null) }
+            var renameDraft by remember { mutableStateOf("") }
 
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
@@ -93,7 +95,18 @@ class MainActivity : ComponentActivity() {
             fun reloadContacts(s: ChatSession) {
                 contacts = s.stores.contacts.all()
                     .filter { it.isContact }
-                    .map { ChatListItem(it.uuid, it.alias ?: it.uuid, s.disappear.preview(it.uuid)) }
+                    .map { ChatListItem(it.uuid, it.displayName, s.disappear.preview(it.uuid)) }
+            }
+
+            /** If [newUuid]'s display name matches an already-known contact, prompts to rename the new one so the two can be told apart. */
+            fun checkNameCollision(s: ChatSession, newUuid: String) {
+                val added = s.stores.contacts.get(newUuid) ?: return
+                val collides = s.stores.contacts.all()
+                    .any { it.isContact && it.uuid != newUuid && it.displayName == added.displayName }
+                if (collides) {
+                    renameDraft = ""
+                    renamingPeer = newUuid
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -101,7 +114,10 @@ class MainActivity : ComponentActivity() {
                     val s = withContext(Dispatchers.IO) { ChatSession(context) }
                     s.relay.onStateChange = { relayState = it }
                     s.disappear.onChange = { disappearTick++; reloadContacts(s) }
-                    s.onContactsChanged = { coroutineScope.launch { withContext(Dispatchers.IO) { reloadContacts(s) } } }
+                    s.onContactAdded = { uuid ->
+                        reloadContacts(s)
+                        checkNameCollision(s, uuid)
+                    }
                     session = s
                     val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
                     if (profile != null) {
@@ -202,6 +218,40 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        renamingPeer?.let { peerUuid ->
+                            Surface(color = androidx.compose.ui.graphics.Color(0xFF2E7D6B), modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                    Text(
+                                        "Ya tienes otro contacto con este mismo nombre -- ponle un apodo para diferenciarlo (solo lo ves tú)",
+                                        color = androidx.compose.ui.graphics.Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = renameDraft,
+                                        onValueChange = { renameDraft = it },
+                                        label = { Text("Apodo") },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                                        Button(enabled = renameDraft.isNotBlank(), onClick = {
+                                            val s = session
+                                            val nickname = renameDraft.trim()
+                                            if (s != null) {
+                                                coroutineScope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        s.stores.contacts.setNickname(peerUuid, nickname)
+                                                        reloadContacts(s)
+                                                    }
+                                                }
+                                            }
+                                            renamingPeer = null
+                                        }) { Text("Guardar") }
+                                        TextButton(onClick = { renamingPeer = null }) { Text("Después") }
+                                    }
+                                }
+                            }
+                        }
+
                         updateInfo?.let { info ->
                             Surface(color = androidx.compose.ui.graphics.Color(0xFFB8860B), modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -297,7 +347,10 @@ class MainActivity : ComponentActivity() {
                                                     val result = withContext(Dispatchers.IO) { s.addContactFromQr(text) }
                                                     when (result) {
                                                         is AddContactResult.Ok -> {
-                                                            withContext(Dispatchers.IO) { reloadContacts(s) }
+                                                            withContext(Dispatchers.IO) {
+                                                                reloadContacts(s)
+                                                                checkNameCollision(s, result.uuid)
+                                                            }
                                                             screen = "home"
                                                         }
                                                         is AddContactResult.Error -> {
@@ -371,6 +424,10 @@ class MainActivity : ComponentActivity() {
                                                 quotingMid = null
                                                 sendError = null
                                                 screen = "conversation"
+                                            },
+                                            onRenamePeer = { uuid ->
+                                                renameDraft = contacts.firstOrNull { it.peerUuid == uuid }?.alias ?: ""
+                                                renamingPeer = uuid
                                             },
                                         )
                                     }
