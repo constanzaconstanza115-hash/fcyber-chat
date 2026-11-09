@@ -23,11 +23,16 @@ object OnboardingStrings {
         OnboardingKey.CONSENT_TITLE to "Before you continue",
         OnboardingKey.CONSENT_BODY to
             "This app deletes messages shortly after they are read and keeps no record of what " +
-                "was said. You are responsible for what you send and receive. FCyberSecurity LLC " +
-                "cannot recover deleted messages or see their content.",
+                "was said. Because of that, FCyberSecurity LLC cannot see, recover, moderate, or " +
+                "provide as evidence anything sent or received through this app, under any " +
+                "circumstance. YOU alone are fully responsible for everything you send, receive, " +
+                "or do using this app, and for who you choose to talk to. FCyberSecurity LLC " +
+                "provides this app \"as is\", makes no warranty about its fitness for any purpose, " +
+                "and disclaims all liability for how it is used or for any loss, damage, or legal " +
+                "consequence arising from that use, to the maximum extent the law allows.",
         OnboardingKey.CONSENT_ACCEPT to "I have read and accept this",
         OnboardingKey.CONTINUE_BUTTON to "Continue",
-        OnboardingKey.TEST_BUILD_BANNER to "TEST BUILD - NOT FOR REAL SECRETS",
+        OnboardingKey.TEST_BUILD_BANNER to "TEST BUILD -- not for real secrets. You alone are responsible for what you send and receive.",
     )
 
     val es: Map<OnboardingKey, String> = mapOf(
@@ -41,11 +46,17 @@ object OnboardingStrings {
         OnboardingKey.CONSENT_TITLE to "Antes de continuar",
         OnboardingKey.CONSENT_BODY to
             "Esta aplicación borra los mensajes poco después de leerlos y no guarda registro de " +
-                "lo que se dijo. Tú eres responsable de lo que envías y recibes. FCyberSecurity " +
-                "LLC no puede recuperar mensajes borrados ni ver su contenido.",
+                "lo que se dijo. Por eso, FCyberSecurity LLC no puede ver, recuperar, moderar, ni " +
+                "entregar como prueba nada de lo que se envíe o reciba por esta app, bajo ninguna " +
+                "circunstancia. TÚ, y solo tú, eres el único responsable de todo lo que envíes, " +
+                "recibas o hagas usando esta app, y de con quién decidas hablar. FCyberSecurity " +
+                "LLC ofrece esta app \"tal como está\", sin garantía de que sirva para ningún " +
+                "propósito en particular, y no asume ninguna responsabilidad por el uso que se le " +
+                "dé, ni por ninguna pérdida, daño o consecuencia legal que resulte de ese uso, " +
+                "hasta el máximo que permita la ley.",
         OnboardingKey.CONSENT_ACCEPT to "Leí y acepto esto",
         OnboardingKey.CONTINUE_BUTTON to "Continuar",
-        OnboardingKey.TEST_BUILD_BANNER to "VERSIÓN DE PRUEBA - NO USAR PARA SECRETOS REALES",
+        OnboardingKey.TEST_BUILD_BANNER to "VERSIÓN DE PRUEBA -- no la uses para secretos reales. Tú, y solo tú, eres responsable de lo que envíes y recibas.",
     )
 
     fun t(lang: String, key: OnboardingKey): String = (if (lang == "es") es else en)[key]!!
