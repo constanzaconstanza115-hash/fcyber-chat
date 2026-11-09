@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -177,7 +178,7 @@ class MainActivity : ComponentActivity() {
             }
 
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                     if (!profileLoaded) {
                         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                             Text("Cargando...")
@@ -271,12 +272,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text("FCyber Chat", style = MaterialTheme.typography.titleMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // A stacked title+buttons layout, not one wide Row, so this never gets clipped on a
+                            // narrower screen/density (found 2026-11-09: "Ajustes" didn't fit on a real S25).
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 if (screen != "home") {
                                     TextButton(onClick = { screen = "home" }) { Text("Atrás") }
                                 } else {

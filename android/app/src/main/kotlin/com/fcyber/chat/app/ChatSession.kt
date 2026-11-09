@@ -99,11 +99,20 @@ class ChatSession(context: Context) {
     init {
         relay.onDeliver = { mid, body, ageMin ->
             CoroutineScope(Dispatchers.IO).launch {
-                try {
+                // Real bug found 2026-11-09: this used to ack unconditionally in a `finally`, so a
+                // merely TRANSIENT failure (e.g. the network blip fetching a new sender's bundle
+                // during autoAddContactFrom, more likely right at cold start) told the server the
+                // message was delivered -- it then dropped it from the queue, and the message was
+                // gone forever even though it was never actually shown. Now: only ack when
+                // handleDelivery says the message was genuinely handled (shown, or permanently
+                // undecryptable/malformed -- either way, redelivering it again would not help).
+                // Anything else stays queued and comes back on the next `listen` (reconnect).
+                val handled = try {
                     handleDelivery(body, ageMin)
                 } catch (_: Exception) {
-                    // malformed/undecryptable deliveries are dropped silently, never crash the relay's listener
-                } finally {
+                    false
+                }
+                if (handled) {
                     try {
                         relay.ack(mid)
                     } catch (_: Exception) {
@@ -218,29 +227,39 @@ class ChatSession(context: Context) {
         return b64u(mid)
     }
 
-    private suspend fun handleDelivery(body: ByteArray, ageMin: Long) {
+    /**
+     * Returns true only when this delivery is DONE WITH -- shown (or wiped) successfully, or
+     * permanently undecryptable/malformed, where redelivering the exact same bytes again would
+     * never help. Returns false for anything that might just be a transient hiccup (most likely
+     * the network call `autoAddContactFrom` makes to fetch a new sender's bundle, especially right
+     * at cold start before the connection has fully stabilized) -- the caller must NOT ack in that
+     * case, so the message stays queued server-side and comes back on the next `listen`, instead
+     * of being acked-and-dropped for a reason that had nothing to do with the message itself.
+     */
+    private suspend fun handleDelivery(body: ByteArray, ageMin: Long): Boolean {
         val u = try {
             unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis())
         } catch (_: Exception) {
-            return
+            return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
         val inner = try {
             InnerWire.unpad(u.message)
         } catch (_: Exception) {
-            return
+            return true // malformed padding -- same reasoning, permanent
         }
-        val decoded = InnerWire.decodeInner(inner) ?: return
+        val decoded = InnerWire.decodeInner(inner) ?: return true // malformed envelope -- permanent
 
         val existing = stores.contacts.get(senderUuid)
         if (existing == null || !existing.isContact) {
-            if (autoAddContactFrom(senderUuid) == null) return
+            if (autoAddContactFrom(senderUuid) == null) return false
         }
 
         when (decoded.meta.kind) {
             InnerWire.Meta.Kind.WIPE -> disappear.wipePeer(senderUuid, byPeer = true)
             InnerWire.Meta.Kind.TEXT -> disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
         }
+        return true
     }
 
     /**
