@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * a static test asserting that.
  */
 object Schema {
-    const val VERSION = 1
+    const val VERSION = 2
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -111,5 +111,20 @@ object Schema {
         // device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
         db.rawQuery("PRAGMA secure_delete = ON", null).close()
         for (sql in CREATE_STATEMENTS) db.execSQL(sql)
+    }
+
+    /**
+     * Real migration, not a placeholder: VERSION 1 (every build up to and including the one that
+     * first shipped real contacts, 2026-11) had no `nickname` column on `contacts`. An existing
+     * phone's database file was created once by [create] and is never recreated, so a query that
+     * now mentions `nickname` fails outright on that old file ("no such column: nickname") unless
+     * this adds it. Each future schema change gets its own `if (oldVersion < N)` step here, never
+     * replacing an earlier one -- a device skipping several versions at once must still apply all
+     * of them in order.
+     */
+    fun migrate(db: SQLiteDatabase, oldVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE contacts ADD COLUMN nickname TEXT")
+        }
     }
 }
