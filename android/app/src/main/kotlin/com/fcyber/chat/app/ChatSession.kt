@@ -2,12 +2,17 @@ package com.fcyber.chat.app
 
 import android.content.Context
 import com.fcyber.chat.core.crypto.BUNDLE_DEFAULT_TTL_MS
+import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.Pinned
 import com.fcyber.chat.core.crypto.PrekeyParts
 import com.fcyber.chat.core.crypto.VerifyResult
+import com.fcyber.chat.core.crypto.addressOf
 import com.fcyber.chat.core.crypto.pqIdentityFromSeed
+import com.fcyber.chat.core.crypto.seal
 import com.fcyber.chat.core.crypto.signHybridBundle
+import com.fcyber.chat.core.crypto.startSession
+import com.fcyber.chat.core.crypto.unseal
 import com.fcyber.chat.core.crypto.verifyHybridBundle
 import com.fcyber.chat.core.net.RelayClient
 import com.fcyber.chat.core.store.ChatStorage
@@ -15,15 +20,25 @@ import com.fcyber.chat.core.store.Contact
 import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
+import com.fcyber.chat.core.wire.InnerWire
+import com.fcyber.chat.core.wire.Primitives.b64u
 import com.fcyber.chat.core.wire.Primitives.sha256
 import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.core.wire.RelayWireV2.ServerFrame
+import com.fcyber.chat.feature.messaging.Disappear
+import com.fcyber.chat.feature.messaging.RealClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.signal.libsignal.metadata.certificate.SenderCertificate
 import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.kem.KEMKeyPair
 import org.signal.libsignal.protocol.kem.KEMKeyType
 import org.signal.libsignal.protocol.state.KyberPreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import java.security.SecureRandom
 
 /** Result of [ChatSession.addContactFromQr]. */
 sealed class AddContactResult {
@@ -33,6 +48,17 @@ sealed class AddContactResult {
 
 /** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). */
 const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
+
+/**
+ * A10: the sealed-sender trust root's PUBLIC half (scripts/gen-trust.mjs; matches the
+ * TRUST_ROOT_PRIV/TRUST_SERVER_PRIV/TRUST_SERVER_CERT Railway variables set on `chat-server`, so
+ * this is the public counterpart of a secret the client never sees). Safe to bake into every
+ * client build -- it only lets a client verify "the relay's own cert-issuing key vouched for this
+ * sender," the same trust decision the relay itself already enforced before issuing a cert.
+ * Regenerating `scripts/gen-trust.mjs` changes this and breaks every client build until updated.
+ */
+private const val TRUST_ROOT_PUB_B64 = "BSE6KTOThAVls97RwnqNsZUtoyQ9fJFvyu8BJM0MwUkC"
+private val trustRootPub: ECPublicKey by lazy { ECPublicKey(java.util.Base64.getDecoder().decode(TRUST_ROOT_PUB_B64)) }
 
 /**
  * Ties the real, Keystore-backed `ChatStorage` (A6) to a real `RelayClient` (A8) and the hybrid
@@ -61,6 +87,31 @@ class ChatSession(context: Context) {
     val inboxId: ByteArray = sha256(identity.classical.publicKey.serialize())
 
     val relay: RelayClient = RelayClient(url = STAGING_RELAY_URL, identity = identity, uuid = uuid)
+
+    /** Real-time disappearing-message state (feature:messaging A9) -- in memory only, never written to disk, same as every other client of this engine. */
+    val disappear = Disappear(RealClock)
+
+    private var cert: SenderCertificate? = null
+
+    /** Fires after [autoAddContactFrom] saves a new contact, so the UI can refresh its contact list without polling. */
+    var onContactsChanged: () -> Unit = {}
+
+    init {
+        relay.onDeliver = { mid, body, ageMin ->
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    handleDelivery(body, ageMin)
+                } catch (_: Exception) {
+                    // malformed/undecryptable deliveries are dropped silently, never crash the relay's listener
+                } finally {
+                    try {
+                        relay.ack(mid)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+    }
 
     /** Builds (and persists the private halves of) a fresh bootstrap bundle -- one prekey, id 1, same shape `makeBundle` produces. */
     fun buildOwnBundle(now: Long = System.currentTimeMillis()): HybridBundle {
@@ -118,5 +169,108 @@ class ChatSession(context: Context) {
             ),
         )
         return AddContactResult.Ok(bundle.fields.uuid, payload.alias)
+    }
+
+    private suspend fun ensureCert(): SenderCertificate {
+        cert?.let { return it }
+        val frame = relay.requestCert()
+        val bytes = (frame as? ServerFrame.Cert)?.cert ?: throw ChatError("cert_failed")
+        return SenderCertificate(bytes).also { cert = it }
+    }
+
+    /** Establishes a real libsignal session with [contact] if one doesn't already exist, fetching and verifying their CURRENT bundle fresh (never reusing whatever was true when they were added). */
+    private suspend fun ensureSessionWith(contact: Contact) {
+        val remote = addressOf(contact.uuid)
+        if (stores.containsSession(remote)) return
+        val pinnedIk = contact.pinnedIk ?: throw ChatError("no_pinned_identity")
+        val pinnedPqik = contact.pinnedPqik ?: throw ChatError("no_pinned_identity")
+        val frame = relay.getBundle(sha256(pinnedIk))
+        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: throw ChatError((frame as? ServerFrame.Error)?.reason ?: "bundle_unavailable")
+        val bundle = BundleWire.parseBundle(bundleBytes) ?: throw ChatError("bad_bundle")
+        val pinned = Pinned(pinnedIk, pinnedPqik, contact.lastIat)
+        val v = verifyHybridBundle(bundle, pinned)
+        if (v !is VerifyResult.Ok) throw ChatError("hybrid_verify_failed:" + (v as VerifyResult.Fail).reason)
+        startSession(stores, addressOf(uuid), bundle, pinned)
+    }
+
+    /**
+     * Sends real text (and an optional reply quote) to an already-added contact: hybrid
+     * double-ratchet end-to-end encryption (the server can never read the content) plus sealed
+     * sender (the server can't even see who sent it to whom -- see [trustRootPub]'s doc comment).
+     * Returns the Disappear-visible message id (same shape [Disappear.view] expects).
+     */
+    suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
+        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
+        ensureSessionWith(contact)
+
+        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val qmid = if (quote != null) ByteArray(16).also { SecureRandom().nextBytes(it) } else null
+        val meta = InnerWire.Meta(
+            mid = mid, kind = InnerWire.Meta.Kind.TEXT, lang = InnerWire.Lang.ES,
+            sent = System.currentTimeMillis(), qmid = qmid, tl = text.size, ql = quote?.size ?: 0,
+        )
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, text, quote))
+        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
+
+        disappear.addOutgoing(toUuid, b64u(mid), text, quote)
+        return b64u(mid)
+    }
+
+    private suspend fun handleDelivery(body: ByteArray, ageMin: Long) {
+        val u = try {
+            unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis())
+        } catch (_: Exception) {
+            return
+        }
+        val senderUuid = u.senderUuid
+        val inner = try {
+            InnerWire.unpad(u.message)
+        } catch (_: Exception) {
+            return
+        }
+        val decoded = InnerWire.decodeInner(inner) ?: return
+
+        val existing = stores.contacts.get(senderUuid)
+        if (existing == null || !existing.isContact) {
+            if (autoAddContactFrom(senderUuid) == null) return
+        }
+
+        when (decoded.meta.kind) {
+            InnerWire.Meta.Kind.WIPE -> disappear.wipePeer(senderUuid, byPeer = true)
+            InnerWire.Meta.Kind.TEXT -> disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
+        }
+    }
+
+    /**
+     * First message ever received from [senderUuid]: libsignal already pinned their classical
+     * identity key while establishing the session (TOFU at the session layer, built into
+     * `SessionCipher.decrypt` itself) -- this fetches their current bundle to get the matching
+     * post-quantum identity too, checks it against that already-pinned classical key, and only
+     * then saves a real contact row. This is what makes contact-adding mutual: scanning someone's
+     * QR adds them on the scanner's side; receiving their first message now adds them back on the
+     * other side too, instead of silently accepting a message from a stranger forever.
+     */
+    private suspend fun autoAddContactFrom(senderUuid: String): Contact? {
+        val pinnedIk = stores.identity.getIdentity(addressOf(senderUuid))?.publicKey?.serialize() ?: return null
+        val frame = try {
+            relay.getBundle(sha256(pinnedIk))
+        } catch (_: Exception) {
+            return null
+        }
+        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: return null
+        val bundle = BundleWire.parseBundle(bundleBytes) ?: return null
+        if (bundle.fields.uuid != senderUuid || !bundle.fields.ik.contentEquals(pinnedIk)) return null
+        if (verifyHybridBundle(bundle, pinned = null) !is VerifyResult.Ok) return null
+
+        val contact = Contact(
+            uuid = senderUuid, alias = null,
+            pinnedIk = bundle.fields.ik, pinnedPqik = bundle.fields.pqik,
+            lastIat = bundle.fields.iat, isContact = true,
+        )
+        stores.contacts.upsert(contact)
+        onContactsChanged()
+        return contact
     }
 }

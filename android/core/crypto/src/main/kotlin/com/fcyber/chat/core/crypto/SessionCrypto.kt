@@ -4,6 +4,8 @@ import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.SessionBuilder
 import org.signal.libsignal.protocol.SessionCipher
+import org.signal.libsignal.protocol.SignalProtocolAddress
+import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.kem.KEMKeyPair
@@ -51,8 +53,13 @@ fun makeBundle(
     return signHybridBundle(account.identity, parts, reg = account.registrationId.toLong(), uuid = account.uuid, now = now, ttlMs = ttlMs)
 }
 
-/** The hybrid gate: a bundle that fails either signature, the pinned identity or the validity window never reaches libsignal. */
-fun startSession(account: Account, bundle: HybridBundle, pinned: Pinned? = null, now: Long = System.currentTimeMillis()) {
+/**
+ * The hybrid gate: a bundle that fails either signature, the pinned identity or the validity
+ * window never reaches libsignal. Generic over `SignalProtocolStore` (not the test/bootstrap
+ * `Account`/`Stores` type) so the real, SQLCipher-backed `SqlStores` (:core:store A6) can call
+ * this directly -- `Account`'s own `startSession` below just delegates to this.
+ */
+fun startSession(store: SignalProtocolStore, localAddress: SignalProtocolAddress, bundle: HybridBundle, pinned: Pinned? = null, now: Long = System.currentTimeMillis()) {
     val v = verifyHybridBundle(bundle, pinned = pinned, now = now)
     if (v !is VerifyResult.Ok) throw ChatError("hybrid_verify_failed:" + (v as VerifyResult.Fail).reason)
     val f = bundle.fields
@@ -65,25 +72,36 @@ fun startSession(account: Account, bundle: HybridBundle, pinned: Pinned? = null,
         f.kpkId.toInt(), KEMPublicKey(f.kpk), f.kpkSig,
     )
     val remote = addressOf(f.uuid)
-    SessionBuilder(account.stores, remote, account.address).process(lsBundle)
+    SessionBuilder(store, remote, localAddress).process(lsBundle)
 }
+
+fun startSession(account: Account, bundle: HybridBundle, pinned: Pinned? = null, now: Long = System.currentTimeMillis()) =
+    startSession(account.stores, account.address, bundle, pinned, now)
 
 enum class CipherType { PREKEY, WHISPER }
 class Cipher(val type: CipherType, val bytes: ByteArray)
 
-fun encrypt(account: Account, toUuid: String, plaintext: ByteArray): Cipher {
+/** Generic over `SignalProtocolStore` -- see [startSession]'s doc comment. */
+fun encrypt(store: SignalProtocolStore, localAddress: SignalProtocolAddress, toUuid: String, plaintext: ByteArray): Cipher {
     val remote = addressOf(toUuid)
-    val ct = SessionCipher(account.stores, account.address, remote).encrypt(plaintext)
+    val ct = SessionCipher(store, localAddress, remote).encrypt(plaintext)
     val type = if (ct.type == CiphertextMessage.PREKEY_TYPE) CipherType.PREKEY else CipherType.WHISPER
     return Cipher(type, ct.serialize())
 }
 
-fun decrypt(account: Account, fromUuid: String, type: CipherType, bytes: ByteArray): ByteArray {
+fun encrypt(account: Account, toUuid: String, plaintext: ByteArray): Cipher =
+    encrypt(account.stores, account.address, toUuid, plaintext)
+
+/** Generic over `SignalProtocolStore` -- see [startSession]'s doc comment. */
+fun decrypt(store: SignalProtocolStore, localAddress: SignalProtocolAddress, fromUuid: String, type: CipherType, bytes: ByteArray): ByteArray {
     val remote = addressOf(fromUuid)
-    val cipher = SessionCipher(account.stores, account.address, remote)
+    val cipher = SessionCipher(store, localAddress, remote)
     return if (type == CipherType.PREKEY) {
         cipher.decrypt(PreKeySignalMessage(bytes))
     } else {
         cipher.decrypt(SignalMessage(bytes))
     }
 }
+
+fun decrypt(account: Account, fromUuid: String, type: CipherType, bytes: ByteArray): ByteArray =
+    decrypt(account.stores, account.address, fromUuid, type, bytes)

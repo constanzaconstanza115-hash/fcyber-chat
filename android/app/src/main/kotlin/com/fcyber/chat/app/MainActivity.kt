@@ -34,6 +34,7 @@ import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.feature.chat.ChatListItem
 import com.fcyber.chat.feature.chat.ChatListScreen
+import com.fcyber.chat.feature.chat.ConversationScreen
 import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
 import com.fcyber.chat.feature.onboarding.OnboardingScreen
@@ -80,6 +81,11 @@ class MainActivity : ComponentActivity() {
             var profileLoaded by remember { mutableStateOf(false) }
             var needsOnboarding by remember { mutableStateOf(false) }
             var consentAccepted by remember { mutableStateOf(false) }
+            var currentPeer by remember { mutableStateOf<String?>(null) }
+            var draft by remember { mutableStateOf("") }
+            var quotingMid by remember { mutableStateOf<String?>(null) }
+            var disappearTick by remember { mutableStateOf(0) }
+            var sendError by remember { mutableStateOf<String?>(null) }
 
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
@@ -87,13 +93,15 @@ class MainActivity : ComponentActivity() {
             fun reloadContacts(s: ChatSession) {
                 contacts = s.stores.contacts.all()
                     .filter { it.isContact }
-                    .map { ChatListItem(it.uuid, it.alias ?: it.uuid, Preview.NONE) }
+                    .map { ChatListItem(it.uuid, it.alias ?: it.uuid, s.disappear.preview(it.uuid)) }
             }
 
             LaunchedEffect(Unit) {
                 try {
                     val s = withContext(Dispatchers.IO) { ChatSession(context) }
                     s.relay.onStateChange = { relayState = it }
+                    s.disappear.onChange = { disappearTick++; reloadContacts(s) }
+                    s.onContactsChanged = { coroutineScope.launch { withContext(Dispatchers.IO) { reloadContacts(s) } } }
                     session = s
                     val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
                     if (profile != null) {
@@ -102,6 +110,7 @@ class MainActivity : ComponentActivity() {
                         ttlSeconds = profile.ttlSeconds
                         themeModeStr = profile.themeMode
                         accentStr = profile.accent
+                        s.disappear.setTtl(profile.ttlSeconds)
                         needsOnboarding = false
                     } else {
                         needsOnboarding = true
@@ -250,7 +259,10 @@ class MainActivity : ComponentActivity() {
                                 ttlSeconds = ttlSeconds,
                                 onTtlChange = { newTtl ->
                                     ttlSeconds = newTtl
-                                    session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setTtl(newTtl) } } }
+                                    session?.let { s ->
+                                        s.disappear.setTtl(newTtl)
+                                        coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setTtl(newTtl) } }
+                                    }
                                 },
                                 themeMode = themeModeStr,
                                 onThemeModeChange = { newMode ->
@@ -299,13 +311,69 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                            else -> Column(modifier = Modifier.fillMaxSize()) {
-                                if (contacts.isEmpty()) {
-                                    Column(modifier = Modifier.padding(24.dp)) {
-                                        Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
-                                    }
+                            "conversation" -> {
+                                val peer = currentPeer
+                                val s = session
+                                if (peer == null || s == null) {
+                                    Text("Error: no hay conversación abierta", modifier = Modifier.padding(24.dp))
                                 } else {
-                                    ChatListScreen(items = contacts, lang = lang, onOpenPeer = {})
+                                    key(disappearTick) {
+                                        val items = s.disappear.view(peer)
+                                        val quotingText = quotingMid?.let { mid -> s.disappear.textOf(mid)?.toString(Charsets.UTF_8) }
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            sendError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+                                            ConversationScreen(
+                                                items = items,
+                                                lang = lang,
+                                                draft = draft,
+                                                onDraftChange = { draft = it },
+                                                quotingText = quotingText,
+                                                onSetQuote = { mid -> quotingMid = mid },
+                                                onCancelQuote = { quotingMid = null },
+                                                onOpenMessage = { mid -> s.disappear.open(mid) },
+                                                onSend = {
+                                                    val text = draft
+                                                    if (text.isNotBlank()) {
+                                                        val quoteBytes = quotingMid?.let { mid -> s.disappear.textOf(mid) }
+                                                        draft = ""
+                                                        quotingMid = null
+                                                        sendError = null
+                                                        coroutineScope.launch {
+                                                            try {
+                                                                withContext(Dispatchers.IO) {
+                                                                    s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
+                                                                }
+                                                            } catch (e: Exception) {
+                                                                sendError = "No se pudo enviar: ${e.message ?: e.toString()}"
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onDeleteChat = { s.disappear.wipePeer(peer, byPeer = false) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            else -> Column(modifier = Modifier.fillMaxSize()) {
+                                key(disappearTick) {
+                                    if (contacts.isEmpty()) {
+                                        Column(modifier = Modifier.padding(24.dp)) {
+                                            Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
+                                        }
+                                    } else {
+                                        ChatListScreen(
+                                            items = contacts,
+                                            lang = lang,
+                                            onOpenPeer = { uuid ->
+                                                currentPeer = uuid
+                                                draft = ""
+                                                quotingMid = null
+                                                sendError = null
+                                                screen = "conversation"
+                                            },
+                                        )
+                                    }
                                 }
                                 Column(modifier = Modifier.padding(24.dp)) {
                                     Text("Estado de conexión: ${relayStatusLabel()}")

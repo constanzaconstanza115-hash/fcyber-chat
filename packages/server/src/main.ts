@@ -15,10 +15,31 @@ import { Relay, createWsServer, startSweeper } from './server.ts';
 import { MemStore } from './store.ts';
 import { PgStore } from './pgStore.ts';
 import type { Store } from './store.ts';
+import { trustFromBytes, type Trust } from '@chat/protocol';
 
 function parseDumpArg(argv: string[]): string | null {
   const i = argv.indexOf('--dump-state-on-exit');
   return i >= 0 && i + 1 < argv.length ? argv[i + 1]! : null;
+}
+
+/**
+ * A10: sealed sender (hiding the sender's identity from the relay itself, not just the message
+ * body) needs a trust root that stays the SAME across restarts -- every client validates a
+ * sender's certificate against this root's public key, so a fresh random one on every boot would
+ * make every client reject every message after a redeploy. These three values are generated once
+ * (scripts/gen-trust.mjs) and stored as Railway service variables, never committed. Omitting them
+ * (any local/test run) falls back to the old ephemeral-per-boot trust.
+ */
+function trustFromEnv(): Trust | undefined {
+  const rootPriv = process.env.TRUST_ROOT_PRIV;
+  const serverPriv = process.env.TRUST_SERVER_PRIV;
+  const serverCert = process.env.TRUST_SERVER_CERT;
+  if (!rootPriv || !serverPriv || !serverCert) return undefined;
+  return trustFromBytes({
+    rootPriv: Buffer.from(rootPriv, 'base64'),
+    serverPriv: Buffer.from(serverPriv, 'base64'),
+    serverCert: Buffer.from(serverCert, 'base64'),
+  });
 }
 
 async function main(): Promise<void> {
@@ -29,7 +50,7 @@ async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? '8800');
   const dbUrl = process.env.DATABASE_URL;
   const store: Store = dbUrl ? await PgStore.connect(dbUrl) : new MemStore();
-  const relay = new Relay({ store });
+  const relay = new Relay({ store, trust: trustFromEnv() });
   const wss = createWsServer(relay, '127.0.0.1', port);
   const sweeper = startSweeper(relay);
 

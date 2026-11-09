@@ -4,6 +4,7 @@ import org.signal.libsignal.metadata.SealedSessionCipher
 import org.signal.libsignal.metadata.certificate.CertificateValidator
 import org.signal.libsignal.metadata.certificate.SenderCertificate
 import org.signal.libsignal.metadata.certificate.ServerCertificate
+import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
 import org.signal.libsignal.protocol.ecc.ECPublicKey
@@ -38,17 +39,25 @@ fun trustToBytes(t: Trust): TrustBytes = TrustBytes(t.rootPriv.serialize(), t.ro
 fun trustFromBytes(b: TrustBytes): Trust =
     Trust(ECPrivateKey(b.rootPriv), ECPublicKey(b.rootPub), ECPrivateKey(b.serverPriv), ServerCertificate(b.serverCert))
 
-fun seal(account: Account, toUuid: String, cert: SenderCertificate, plaintext: ByteArray): ByteArray =
-    SealedSessionCipher(account.stores, UUID.fromString(sealedSenderUuid(account.uuid)), null, 1)
+/** Generic over `SignalProtocolStore` -- see `startSession`'s doc comment in SessionCrypto.kt. */
+fun seal(store: SignalProtocolStore, ownUuid: String, toUuid: String, cert: SenderCertificate, plaintext: ByteArray): ByteArray =
+    SealedSessionCipher(store, UUID.fromString(sealedSenderUuid(ownUuid)), null, 1)
         .encrypt(addressOf(toUuid), cert, plaintext)
+
+fun seal(account: Account, toUuid: String, cert: SenderCertificate, plaintext: ByteArray): ByteArray =
+    seal(account.stores, account.uuid, toUuid, cert, plaintext)
 
 class Unsealed(val senderUuid: String, val deviceId: Int, val message: ByteArray)
 
-fun unseal(account: Account, blob: ByteArray, trustRoot: ECPublicKey, nowMs: Long): Unsealed {
-    val cipher = SealedSessionCipher(account.stores, UUID.fromString(sealedSenderUuid(account.uuid)), null, 1)
+/** Generic over `SignalProtocolStore` -- see `startSession`'s doc comment in SessionCrypto.kt. */
+fun unseal(store: SignalProtocolStore, ownUuid: String, blob: ByteArray, trustRoot: ECPublicKey, nowMs: Long): Unsealed {
+    val cipher = SealedSessionCipher(store, UUID.fromString(sealedSenderUuid(ownUuid)), null, 1)
     val r = cipher.decrypt(CertificateValidator(trustRoot), blob, nowMs)
     return Unsealed(r.senderUuid, r.deviceId, r.paddedMessage)
 }
+
+fun unseal(account: Account, blob: ByteArray, trustRoot: ECPublicKey, nowMs: Long): Unsealed =
+    unseal(account.stores, account.uuid, blob, trustRoot, nowMs)
 
 /**
  * `SealedSessionCipher`'s own "local address" constructor argument is a real `java.util.UUID`
