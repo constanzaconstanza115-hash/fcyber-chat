@@ -96,6 +96,14 @@ class ChatSession(context: Context) {
     /** Fires after [autoAddContactFrom] saves a new contact (with its uuid), so the UI can refresh its contact list and check for a display-name collision without polling. */
     var onContactAdded: (uuid: String) -> Unit = {}
 
+    /**
+     * Fires ONLY for a real incoming text message (not for sending, opening, expiring, or wiping
+     * one -- those also fire `disappear.onChange`, which this is deliberately separate from).
+     * `ChatForegroundService` uses this alone to decide when to post the content-free "tienes un
+     * mensaje nuevo" notification, so it never fires for the owner's own actions.
+     */
+    var onIncomingMessage: (peerUuid: String) -> Unit = {}
+
     init {
         relay.onDeliver = { mid, body, ageMin ->
             CoroutineScope(Dispatchers.IO).launch {
@@ -257,7 +265,10 @@ class ChatSession(context: Context) {
 
         when (decoded.meta.kind) {
             InnerWire.Meta.Kind.WIPE -> disappear.wipePeer(senderUuid, byPeer = true)
-            InnerWire.Meta.Kind.TEXT -> disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
+            InnerWire.Meta.Kind.TEXT -> {
+                disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
+                onIncomingMessage(senderUuid)
+            }
         }
         return true
     }

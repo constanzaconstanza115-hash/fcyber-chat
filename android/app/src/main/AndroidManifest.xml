@@ -8,6 +8,22 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Owner decision 2026-11-09: keep the relay connected with the app closed (ChatForegroundService),
+         accepting the always-visible notification Android requires for this. There is no
+         Google-free way to wake the app only on demand (FCM is what solves that, and E3 rules it out).
+         "remoteMessaging", not "dataSync": dataSync/mediaProcessing foreground services are capped
+         at 6 hours per 24h on Android 15+ (https://developer.android.com/develop/background-work/services/fgs/service-types),
+         which would silently stop message delivery after half a day. remoteMessaging has no such limit. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Owner decision 2026-11-09: one-tap update (download, then hand straight to the system
+         installer) instead of browser, downloads folder, Files app, install. The system's own
+         install confirmation step cannot be skipped: no non-system app may replace itself
+         silently. This only removes the manual steps before that one unavoidable tap. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".ChatApplication"
         android:allowBackup="false"
@@ -26,5 +42,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".ChatForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

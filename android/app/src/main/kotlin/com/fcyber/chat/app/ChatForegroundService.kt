@@ -1,0 +1,155 @@
+package com.fcyber.chat.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Binder
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Owner decision (2026-11-09): "si si la app solo se active cuando llegue un msn no siempre
+ * activa se puede" / confirmed wanting the always-on option after being told its real cost (a
+ * permanent "FCyber Chat conectado" notification Android does not let this hide, plus extra
+ * battery -- there is no Google-free way to wake the app only on demand; that is exactly what
+ * FCM solves, and this project's E3 decision deliberately has no Google code at all).
+ *
+ * Owns the ONE real [ChatSession] for the process's lifetime, independent of `MainActivity`'s own
+ * lifecycle, so the relay connection (and therefore real message delivery) survives the app UI
+ * being closed. `MainActivity` no longer creates a `ChatSession` itself -- it starts this service
+ * and awaits [awaitSession].
+ *
+ * Notifications this posts are deliberately content-free (see PRODUCTION_PLAN.md F2's own design
+ * rule for the FCM path this project chose not to take, applied here for the same reason): never
+ * the sender, never the message text, matching the no-Google design's own privacy bar.
+ */
+class ChatForegroundService : Service() {
+    companion object {
+        const val CONNECTION_CHANNEL_ID = "fcyber_chat_connection"
+        const val ALERTS_CHANNEL_ID = "fcyber_chat_alerts"
+        const val CONNECTION_NOTIFICATION_ID = 1
+        const val NEW_MESSAGE_NOTIFICATION_ID = 2
+        const val UPDATE_NOTIFICATION_ID = 3
+
+        /** Owner decision (2026-11-09): piggyback the update check on this same always-on service so a stale install gets flagged even without opening the app. */
+        private val UPDATE_CHECK_INTERVAL_MS = 2L * 3_600_000L
+
+        private var sessionDeferred = CompletableDeferred<ChatSession>()
+
+        /** Suspends until the service has created its one real session -- `MainActivity` calls this right after starting the service. */
+        suspend fun awaitSession(): ChatSession = sessionDeferred.await()
+    }
+
+    private val binder = object : Binder() {}
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var updateCheckJob: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+        // startForeground must happen synchronously in onCreate (Android requires it within a
+        // few seconds of the start request) -- but ChatSession's own constructor does blocking
+        // SQLCipher/Keystore disk I/O, so building it here on the main thread risked an ANR on a
+        // slow first run (found 2026-11-09). It moves to serviceScope/IO below instead.
+        startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification())
+
+        serviceScope.launch {
+            if (!sessionDeferred.isCompleted) {
+                val s = withContext(Dispatchers.IO) { ChatSession(applicationContext) }
+                s.onIncomingMessage = { postNewMessageNotification() }
+                s.relay.connect()
+                sessionDeferred.complete(s)
+            }
+        }
+
+        updateCheckJob = serviceScope.launch {
+            while (true) {
+                try {
+                    val info = UpdateCheck.fetch()
+                    if (info != null && info.versionCode > BuildConfig.VERSION_CODE) postUpdateNotification(info)
+                } catch (_: Exception) {
+                    // a failed check just tries again next interval, never crashes the service
+                }
+                delay(UPDATE_CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun createNotificationChannels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CONNECTION_CHANNEL_ID, "Conexión", NotificationManager.IMPORTANCE_MIN),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(ALERTS_CHANNEL_ID, "Mensajes y actualizaciones", NotificationManager.IMPORTANCE_DEFAULT),
+        )
+    }
+
+    private fun buildConnectionNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CONNECTION_CHANNEL_ID)
+            .setContentTitle("FCyber Chat conectado")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .build()
+    }
+
+    /** Never names the sender or shows the text -- only that something arrived. */
+    private fun postNewMessageNotification() {
+        val openIntent = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
+            .setContentTitle("FCyber Chat")
+            .setContentText("Tienes un mensaje nuevo")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(NEW_MESSAGE_NOTIFICATION_ID, notif)
+    }
+
+    private fun postUpdateNotification(info: UpdateInfo) {
+        val downloadIntent = PendingIntent.getActivity(
+            this, 2,
+            Intent(Intent.ACTION_VIEW, Uri.parse(info.url)),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
+            .setContentTitle("Hay una versión nueva de FCyber Chat")
+            .setContentText("Toca para descargarla (${info.versionName})")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setAutoCancel(true)
+            .setContentIntent(downloadIntent)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(UPDATE_NOTIFICATION_ID, notif)
+    }
+
+    override fun onDestroy() {
+        updateCheckJob?.cancel()
+        super.onDestroy()
+    }
+}

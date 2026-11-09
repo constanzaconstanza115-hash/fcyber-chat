@@ -64,6 +64,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
+            val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { /* a denial just means the connected/new-message notifications stay invisible -- the service and relay still run */ }
+            LaunchedEffect(Unit) {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
             var lang by remember { mutableStateOf("es") }
             var themeModeStr by remember { mutableStateOf("auto") }
             var accentStr by remember { mutableStateOf("teal") }
@@ -89,6 +98,8 @@ class MainActivity : ComponentActivity() {
             var sendError by remember { mutableStateOf<String?>(null) }
             var renamingPeer by remember { mutableStateOf<String?>(null) }
             var renameDraft by remember { mutableStateOf("") }
+            var updating by remember { mutableStateOf(false) }
+            var updateError by remember { mutableStateOf<String?>(null) }
 
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
@@ -112,7 +123,15 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 try {
-                    val s = withContext(Dispatchers.IO) { ChatSession(context) }
+                    // Owner decision 2026-11-09: a real, always-running service owns the one
+                    // ChatSession/relay connection now, so messages still arrive with the app
+                    // closed -- this just starts it (a no-op if already running) and waits for
+                    // the session it creates, instead of creating its own and calling connect().
+                    androidx.core.content.ContextCompat.startForegroundService(
+                        context,
+                        Intent(context, ChatForegroundService::class.java),
+                    )
+                    val s = ChatForegroundService.awaitSession()
                     s.relay.onStateChange = { relayState = it }
                     s.disappear.onChange = { disappearTick++; reloadContacts(s) }
                     s.onContactAdded = { uuid ->
@@ -134,7 +153,6 @@ class MainActivity : ComponentActivity() {
                     }
                     profileLoaded = true
                     withContext(Dispatchers.IO) { reloadContacts(s) }
-                    s.relay.connect()
                 } catch (e: Exception) {
                     startupError = e.message ?: e.toString()
                 }
@@ -255,19 +273,28 @@ class MainActivity : ComponentActivity() {
 
                         updateInfo?.let { info ->
                             Surface(color = androidx.compose.ui.graphics.Color(0xFFB8860B), modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        "Hay una versión nueva (${info.versionName}) -- la tuya está vieja",
-                                        color = androidx.compose.ui.graphics.Color.White,
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    Button(onClick = {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url)))
-                                    }) { Text("Descargar") }
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            if (updating) "Descargando la actualización..." else "Hay una versión nueva (${info.versionName}) -- la tuya está vieja",
+                                            color = androidx.compose.ui.graphics.Color.White,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                        Button(enabled = !updating, onClick = {
+                                            updating = true
+                                            updateError = null
+                                            coroutineScope.launch {
+                                                val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url) }
+                                                updating = false
+                                                if (!ok) updateError = "No se pudo descargar -- revisa tu conexión e intenta de nuevo"
+                                            }
+                                        }) { Text("Actualizar") }
+                                    }
+                                    updateError?.let { Text(it, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall) }
                                 }
                             }
                         }
