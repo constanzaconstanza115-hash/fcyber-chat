@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.net.RelayState
 import com.fcyber.chat.core.store.ConsentStore
 import com.fcyber.chat.core.store.ProfileStore
@@ -62,8 +63,10 @@ import com.fcyber.chat.feature.qr.MyQrScreen
 import com.fcyber.chat.feature.qr.ScanQrScreen
 import com.fcyber.chat.feature.settings.SettingsScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /**
  * Single activity (PRODUCTION_PLAN.md B.1). FLAG_SECURE is set here, before any screen content, so
@@ -150,7 +153,17 @@ class MainActivity : ComponentActivity() {
                         context,
                         Intent(context, ChatForegroundService::class.java),
                     )
-                    val s = ChatForegroundService.awaitSession()
+                    // Real bug found 2026-11-09: with no timeout, a service that never finishes
+                    // starting (silently blocked -- e.g. a stricter foreground-service-start
+                    // policy on some real devices/Android versions) left this suspended forever,
+                    // stuck on "Cargando..." with zero feedback and no exception ever thrown
+                    // (reported on a real S25; same build opened fine on an A33). A bounded wait
+                    // turns that silent hang into a visible, readable error.
+                    val s = try {
+                        withTimeout(20_000) { ChatForegroundService.awaitSession() }
+                    } catch (e: TimeoutCancellationException) {
+                        throw ChatError("No se pudo iniciar la conexión a tiempo (tarda demasiado). Cierra la app por completo y abrila de nuevo.")
+                    }
                     // Real bug found 2026-11-09: the service connects independently of any
                     // Activity, so by the time this attaches, the relay may ALREADY be Ready --
                     // onStateChange only fires on FUTURE transitions, so a state that was already
@@ -226,6 +239,13 @@ class MainActivity : ComponentActivity() {
                     if (!profileLoaded) {
                         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                             Text("Cargando...")
+                            // Real bug found 2026-11-09: a startup failure here used to set
+                            // startupError but the text was only ever rendered on the home screen
+                            // further down -- which is never reached if startup itself is what
+                            // failed. Result: stuck on "Cargando..." forever with zero feedback
+                            // (reported on a real S25; same build opened fine on an A33). Show it
+                            // here too so a real failure is visible instead of silent.
+                            startupError?.let { Text("Error al iniciar: $it") }
                         }
                     } else if (needsOnboarding) {
                         OnboardingScreen(

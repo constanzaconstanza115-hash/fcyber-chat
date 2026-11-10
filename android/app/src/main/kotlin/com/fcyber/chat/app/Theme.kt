@@ -5,7 +5,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 /** Mirrors `profile.theme_mode` (`:core:store`'s `VALID_THEME_MODES`). */
 enum class ThemeMode { DARK, LIGHT, AUTO }
@@ -88,5 +91,20 @@ fun FCyberChatTheme(themeMode: ThemeMode, accent: AccentColor, content: @Composa
         ThemeMode.AUTO -> isSystemInDarkTheme()
     }
     val scheme = if (useDark) darkScheme(accent) else lightScheme(accent)
+
+    // Real bug found 2026-11-09: targetSdk 36 makes Android 15+ draw edge-to-edge by default, so
+    // our content (not just the manifest's static base theme) now sits behind the status bar.
+    // The manifest theme (`Theme.Material.Light`) always asked for DARK status-bar icons, which
+    // vanish against this app's actual (often dark) background -- reported as "no veo nada en la
+    // barra de arriba" on a real S25 (targetSdk 36 device); an older-Android A33 wasn't hitting
+    // the edge-to-edge default yet, so it looked fine there. Icon color must follow the REAL
+    // scheme in use, not the static manifest theme.
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDark
+    }
+
     MaterialTheme(colorScheme = scheme, content = content)
 }
