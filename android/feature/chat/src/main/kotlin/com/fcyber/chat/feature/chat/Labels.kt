@@ -32,3 +32,14 @@ fun tapToOpenLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_TO_OP
 
 /** True only for an incoming message the user has not opened yet (the one case with no text to show). */
 fun isUnopenedIncoming(item: ViewItem.Msg): Boolean = item.status == ViewStatus.NEW
+
+/** For an unopened incoming PHOTO -- distinct from [tapToOpenLabel] so it's clear it's view-once. */
+fun tapToOpenImageLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_TO_OPEN_IMAGE)
+
+/**
+ * For an already-opened/sent photo -- NEVER the decoded image again, same "no leaking content
+ * through a label" rule [placeholderLabel] documents. The caller (`ConversationScreen`) is the
+ * only place allowed to decode an image's bytes, and only once, at the exact tap that opens it.
+ */
+fun imageOpenedLabel(status: ViewStatus, lang: String): String =
+    ChatStrings.t(lang, if (status == ViewStatus.SENT) ChatKey.IMAGE_SENT else ChatKey.IMAGE_VIEWED)

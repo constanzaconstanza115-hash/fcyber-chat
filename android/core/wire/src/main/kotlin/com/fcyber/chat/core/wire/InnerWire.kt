@@ -11,6 +11,14 @@ object InnerWire {
     const val MAX_INNER_META = 1024
     const val PAD_BLOCK = 160
 
+    /**
+     * Owner decision 2026-11-09: view-once photos only (no persistent/gallery-style image
+     * message) -- the client compresses to under this before encrypting (see `ImageCodec.kt` in
+     * `:app`), and the server's own `MAX_BODY` (packages/server/src/wire.ts) was raised with
+     * headroom over this same ceiling, not over a raw/uncompressed photo.
+     */
+    const val MAX_IMAGE_BYTES = 900 * 1024
+
     /** Wire v2 knows exactly these two languages; a new language needs a wire version bump. */
     enum class Lang(val code: String) { EN("en"), ES("es") }
 
@@ -28,7 +36,14 @@ object InnerWire {
         val tl: Int,
         val ql: Int,
     ) {
-        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe") }
+        /**
+         * `IMAGE` is always view-once (owner decision 2026-11-09: no persistent photo message
+         * exists at all) -- `:feature:messaging`'s existing `Disappear.open()`/TTL machinery
+         * already deletes any message's bytes after exactly one `open()` plus the normal TTL
+         * window, so this reuses that unchanged; only the UI layer treats the bytes as an image
+         * instead of UTF-8 text.
+         */
+        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe"), IMAGE("image") }
     }
 
     data class Decoded(val meta: Meta, val text: ByteArray, val quote: ByteArray?)
@@ -73,6 +88,7 @@ object InnerWire {
         val kind = when (kindStr) {
             "text" -> Meta.Kind.TEXT
             "wipe" -> Meta.Kind.WIPE
+            "image" -> Meta.Kind.IMAGE
             else -> return null
         }
         val langStr = strField("lang") ?: return null
@@ -93,9 +109,11 @@ object InnerWire {
             else -> return null
         }
         if (4L + ml + tl + ql != buf.size.toLong()) return null
-        if (tl > 4 * MAX_TEXT_CHARS || ql > 4 * MAX_TEXT_CHARS) return null
+        val maxTl = if (kind == Meta.Kind.IMAGE) MAX_IMAGE_BYTES.toLong() else 4L * MAX_TEXT_CHARS
+        if (tl > maxTl || ql > 4 * MAX_TEXT_CHARS) return null
         if ((ql > 0) != (qmid != null)) return null
         if (kind == Meta.Kind.WIPE && (tl != 0L || ql != 0L || qmid != null)) return null
+        if (kind == Meta.Kind.IMAGE && (ql != 0L || qmid != null)) return null // no quoting a photo
 
         val tlInt = tl.toInt(); val qlInt = ql.toInt()
         val text = buf.copyOfRange(4 + mlInt, 4 + mlInt + tlInt)

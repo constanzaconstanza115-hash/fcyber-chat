@@ -6,6 +6,7 @@ enum class ChatKey {
     PREVIEW_NEW, PREVIEW_OPENED, PREVIEW_EXPIRED, PREVIEW_WIPED, PREVIEW_NONE,
     DELETE_CHAT_BUTTON, DELETE_CHAT_CONFIRM_PROMPT, DELETE_CHAT_CONFIRM_YES, DELETE_CHAT_CONFIRM_NO,
     REPLYING_TO, CANCEL_REPLY, RENAME_BUTTON,
+    TAP_TO_OPEN_IMAGE, IMAGE_SENT, IMAGE_VIEWED,
 }
 
 /** Hand-rolled i18n, same reasoning as `feature.onboarding.OnboardingStrings`. */
@@ -32,6 +33,9 @@ object ChatStrings {
         ChatKey.REPLYING_TO to "Replying",
         ChatKey.CANCEL_REPLY to "Cancel reply",
         ChatKey.RENAME_BUTTON to "Rename",
+        ChatKey.TAP_TO_OPEN_IMAGE to "Photo - tap to view (once only)",
+        ChatKey.IMAGE_SENT to "Photo sent",
+        ChatKey.IMAGE_VIEWED to "Photo viewed",
     )
 
     val es: Map<ChatKey, String> = mapOf(
@@ -56,6 +60,9 @@ object ChatStrings {
         ChatKey.REPLYING_TO to "Respondiendo",
         ChatKey.CANCEL_REPLY to "Cancelar respuesta",
         ChatKey.RENAME_BUTTON to "Renombrar",
+        ChatKey.TAP_TO_OPEN_IMAGE to "Foto - toca para verla (una sola vez)",
+        ChatKey.IMAGE_SENT to "Foto enviada",
+        ChatKey.IMAGE_VIEWED to "Foto vista",
     )
 
     fun t(lang: String, key: ChatKey): String = (if (lang == "es") es else en)[key]!!

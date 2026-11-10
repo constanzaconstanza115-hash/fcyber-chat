@@ -6,9 +6,14 @@
 import { b64u, fromB64u } from '@chat/protocol';
 import type { Buf } from '@chat/protocol';
 
-export const MAX_FRAME = 64 * 1024; // logical limit on a text frame (characters)
-export const WS_HARD_LIMIT = 128 * 1024; // transport limit
-export const MAX_BODY = 48 * 1024;
+// Owner decision 2026-11-09: view-once encrypted photos reuse this same `send`/`body` path (no
+// separate CDN/blob store -- consistent with the rest of this project's no-third-party design).
+// A client compresses to ~900 KB before encrypting (see MAX_IMAGE_BYTES in InnerWire.kt), and the
+// libsignal + sealed-sender wrapping adds only a small, roughly fixed overhead on top of that --
+// these limits just need enough headroom over that ceiling, not room for an uncompressed photo.
+export const MAX_FRAME = 2200 * 1024; // logical limit on a text frame (characters) -- base64 body + JSON overhead
+export const WS_HARD_LIMIT = 2560 * 1024; // transport limit
+export const MAX_BODY = 1536 * 1024;
 export const MAX_BUNDLE = 32 * 1024;
 export const MAX_QUEUE = 500;
 export const MAX_INBOXES = 1000;

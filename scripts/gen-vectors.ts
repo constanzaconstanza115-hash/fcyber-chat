@@ -360,10 +360,12 @@ let mainBundle!: HybridBundle;
   const enc = (m: Meta, t: Uint8Array, q: Uint8Array | null) => ({ meta: m, text_hex: hex(t), quote_hex: q ? hex(q) : null, inner_hex: hex(encodeInner(m, t, q)), padded_hex: hex(pad(encodeInner(m, t, q))) });
   const t1 = Buffer.from('hello'), t2 = Buffer.from('answer ñá \u{1F600}'), q1 = Buffer.from('original question');
   const qm = b64u(sha('qmid1').subarray(0, 16));
+  const img1 = Buffer.from('fake-jpeg-bytes');
   const valid = [
     { name: 'text only', ...enc(meta({ tl: t1.length }), t1, null) },
     { name: 'text with quote (qmid is random, not the quoted message id)', ...enc(meta({ tl: t2.length, ql: q1.length, qmid: qm, lang: 'es' }), t2, q1) },
     { name: 'wipe request', ...enc(meta({ kind: 'wipe' }), Buffer.alloc(0), null) },
+    { name: 'image, view-once (owner decision 2026-11-09, no quote allowed)', ...enc(meta({ kind: 'image', tl: img1.length }), img1, null) },
   ];
   const mkRaw = (metaObj: unknown, text: Buffer = Buffer.alloc(0), quote: Buffer = Buffer.alloc(0), metaLenOverride?: number) => {
     const m = Buffer.from(typeof metaObj === 'string' ? metaObj : JSON.stringify(metaObj));
@@ -377,7 +379,8 @@ let mainBundle!: HybridBundle;
     { name: 'metaLen 1', inner_hex: mkRaw('{', t1, undefined, 1) }, { name: 'metaLen 1025', inner_hex: mkRaw({ ...good, pad: 'x'.repeat(1100) }, t1) },
     { name: 'metaLen larger than the buffer', inner_hex: mkRaw(good, t1, undefined, 9999) },
     { name: 'extra key in meta', inner_hex: mkRaw({ ...good, extra: 1 }, t1) }, { name: 'missing key (ql)', inner_hex: mkRaw(noQl, t1) },
-    { name: 'v is 2', inner_hex: mkRaw({ ...good, v: 2 }, t1) }, { name: 'kind is "image"', inner_hex: mkRaw({ ...good, kind: 'image' }, t1) },
+    { name: 'v is 2', inner_hex: mkRaw({ ...good, v: 2 }, t1) }, { name: 'kind is "audio" (unknown kind)', inner_hex: mkRaw({ ...good, kind: 'audio' }, t1) },
+    { name: 'image with a quote (owner decision: a photo can never be quoted)', inner_hex: mkRaw({ ...good, kind: 'image', ql: q1.length, qmid: qm }, t1, q1) },
     { name: 'lang is "fr" (wire v2 knows only en and es)', inner_hex: mkRaw({ ...good, lang: 'fr' }, t1) },
     { name: 'mid is 15 bytes', inner_hex: mkRaw({ ...good, mid: b64u(Buffer.alloc(15)) }, t1) },
     { name: 'tl does not match the data length', inner_hex: mkRaw({ ...good, tl: 4 }, t1) },

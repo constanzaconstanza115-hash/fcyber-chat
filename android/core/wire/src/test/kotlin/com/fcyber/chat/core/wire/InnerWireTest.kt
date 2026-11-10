@@ -21,7 +21,11 @@ class InnerWireTest {
             DynamicTest.dynamicTest(name) {
                 val meta = InnerWire.Meta(
                     mid = Primitives.fromB64u(m.get("mid").asString, 16)!!,
-                    kind = if (m.get("kind").asString == "text") InnerWire.Meta.Kind.TEXT else InnerWire.Meta.Kind.WIPE,
+                    kind = when (m.get("kind").asString) {
+                        "text" -> InnerWire.Meta.Kind.TEXT
+                        "image" -> InnerWire.Meta.Kind.IMAGE
+                        else -> InnerWire.Meta.Kind.WIPE
+                    },
                     lang = if (m.get("lang").asString == "en") InnerWire.Lang.EN else InnerWire.Lang.ES,
                     sent = m.get("sent").asLong,
                     qmid = if (m.get("qmid").isJsonNull) null else Primitives.fromB64u(m.get("qmid").asString, 16),

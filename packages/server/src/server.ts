@@ -11,8 +11,8 @@ import {
 import type { Buf } from '@chat/protocol';
 import { newChallenge, verifyAuth, inboxIdOf } from './auth.ts';
 import {
-  parseClientFrame, encodeServerFrame, MAX_INBOXES, MAX_FRAME, RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN,
-  SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
+  parseClientFrame, encodeServerFrame, MAX_INBOXES, MAX_FRAME, MAX_BODY, WS_HARD_LIMIT,
+  RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN, SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
 } from './wire.ts';
 import { MemStore, type Store } from './store.ts';
 
@@ -158,7 +158,7 @@ export class Relay {
   }
 
   private async onSend(conn: Conn, f: ClientFrame & { t: 'send' }): Promise<void> {
-    if (f.body.length > 48 * 1024) return this.send(conn, { t: 'error', reason: 'too_big' });
+    if (f.body.length > MAX_BODY) return this.send(conn, { t: 'error', reason: 'too_big' });
     const r = await this.store.enqueue(f.to, f.mid, f.body, this.clock());
     if (r === 'busy') return this.send(conn, { t: 'error', reason: 'busy' });
     if (r === 'full') return this.send(conn, { t: 'error', reason: 'queue_full' });
@@ -201,7 +201,7 @@ export function startSweeper(relay: Relay): NodeJS.Timeout {
 }
 
 export function createWsServer(relay: Relay, host: string, port: number): WebSocketServer {
-  const wss = new WSS({ host, port, maxPayload: 128 * 1024 });
+  const wss = new WSS({ host, port, maxPayload: WS_HARD_LIMIT });
   wss.on('connection', (ws) => { void relay.connection(ws); });
   return wss;
 }

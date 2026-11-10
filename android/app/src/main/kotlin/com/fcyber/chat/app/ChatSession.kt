@@ -162,8 +162,14 @@ class ChatSession(context: Context) {
         val payload = QrWire.parseQr(qrText) ?: return AddContactResult.Error("bad_qr")
         val frame = try {
             relay.getBundle(payload.inbox)
-        } catch (e: Exception) {
-            return AddContactResult.Error(e.message ?: "network_error")
+        } catch (_: Exception) {
+            // Real bug found 2026-11-09: this used to surface the raw exception's own `.message`
+            // (e.g. a full `UnknownHostException` string when there's no internet/data) straight
+            // to the UI, through `scanErrorLabel`'s generic fallback -- reported as "a big
+            // alphanumeric code" showing up after scanning a QR with no connectivity. A network
+            // failure is always this one stable, short, translatable reason, never whatever text
+            // happened to be inside the exception.
+            return AddContactResult.Error("network_error")
         }
         val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle
             ?: return AddContactResult.Error((frame as? ServerFrame.Error)?.reason ?: "not_found")
@@ -201,7 +207,14 @@ class ChatSession(context: Context) {
         if (stores.containsSession(remote)) return
         val pinnedIk = contact.pinnedIk ?: throw ChatError("no_pinned_identity")
         val pinnedPqik = contact.pinnedPqik ?: throw ChatError("no_pinned_identity")
-        val frame = relay.getBundle(sha256(pinnedIk))
+        // Same reasoning as addContactFromQr's catch above: never let a raw network exception's
+        // own .message (e.g. a full UnknownHostException string with no internet/data) reach the
+        // "No se pudo enviar: ..." text shown on a failed send -- always this one stable reason.
+        val frame = try {
+            relay.getBundle(sha256(pinnedIk))
+        } catch (_: Exception) {
+            throw ChatError("network_error")
+        }
         val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: throw ChatError((frame as? ServerFrame.Error)?.reason ?: "bundle_unavailable")
         val bundle = BundleWire.parseBundle(bundleBytes) ?: throw ChatError("bad_bundle")
         val pinned = Pinned(pinnedIk, pinnedPqik, contact.lastIat)
@@ -236,6 +249,47 @@ class ChatSession(context: Context) {
     }
 
     /**
+     * Owner decision 2026-11-09: photos are always view-once, never a persistent/gallery-style
+     * image message -- there is no other image-sending path. [imageBytes] must already be
+     * compressed by the caller (`:app`'s `ImageCodec.kt`) to under [InnerWire.MAX_IMAGE_BYTES];
+     * this just rejects anything over that instead of silently truncating or failing server-side.
+     * Reuses the exact same `Disappear`/TTL machinery as text (see `handleDelivery`'s IMAGE
+     * branch and `imageMids` below) -- a photo is just bytes this session doesn't try to render
+     * as UTF-8.
+     */
+    suspend fun sendImage(toUuid: String, imageBytes: ByteArray): String {
+        if (imageBytes.size > InnerWire.MAX_IMAGE_BYTES) throw ChatError("image_too_big")
+        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
+        ensureSessionWith(contact)
+
+        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val meta = InnerWire.Meta(
+            mid = mid, kind = InnerWire.Meta.Kind.IMAGE, lang = InnerWire.Lang.ES,
+            sent = System.currentTimeMillis(), qmid = null, tl = imageBytes.size, ql = 0,
+        )
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, imageBytes, null))
+        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
+
+        val midB64 = b64u(mid)
+        imageMids.add(midB64)
+        disappear.addOutgoing(toUuid, midB64, imageBytes, null)
+        return midB64
+    }
+
+    /**
+     * `Disappear` keeps every message's bytes as opaque -- this is the one place that remembers
+     * WHICH mids are photos, purely so the UI (`:feature:chat`'s `ConversationScreen`) knows to
+     * decode-as-Bitmap instead of decode-as-UTF-8-text. Entries are never removed: a stray mid
+     * left behind after `Disappear` deletes the real bytes is harmless (just a 22-char string),
+     * far simpler and lower-risk than threading a `kind` field through the already well-tested
+     * `Disappear`/`DisappearTest` core for this.
+     */
+    private val imageMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun isImage(mid: String): Boolean = imageMids.contains(mid)
+
+    /**
      * Returns true only when this delivery is DONE WITH -- shown (or wiped) successfully, or
      * permanently undecryptable/malformed, where redelivering the exact same bytes again would
      * never help. Returns false for anything that might just be a transient hiccup (most likely
@@ -267,6 +321,12 @@ class ChatSession(context: Context) {
             InnerWire.Meta.Kind.WIPE -> disappear.wipePeer(senderUuid, byPeer = true)
             InnerWire.Meta.Kind.TEXT -> {
                 disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
+                onIncomingMessage(senderUuid)
+            }
+            InnerWire.Meta.Kind.IMAGE -> {
+                val midB64 = b64u(decoded.meta.mid)
+                imageMids.add(midB64)
+                disappear.addIncoming(senderUuid, midB64, decoded.text, null, ageMin)
                 onIncomingMessage(senderUuid)
             }
         }

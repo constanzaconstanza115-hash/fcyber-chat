@@ -126,6 +126,38 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
 
+            // Same reasoning as scanErrorLabel's "network_error" case further down: never show a
+            // raw exception's own .message (technical, often long) -- ChatSession already
+            // normalizes a connectivity failure to ChatError("network_error") before it gets here.
+            fun friendlySendError(prefix: String, e: Exception): String =
+                if (e.message == "network_error") "No hay conexión a internet. Conéctate y volvé a intentar."
+                else "$prefix: ${e.message ?: e.toString()}"
+
+            var imageError by remember { mutableStateOf<String?>(null) }
+            val pickImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+            ) { uri ->
+                val s = session
+                val peer = currentPeer
+                if (uri != null && s != null && peer != null) {
+                    imageError = null
+                    coroutineScope.launch {
+                        try {
+                            val compressed = withContext(Dispatchers.IO) {
+                                ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
+                            }
+                            if (compressed == null) {
+                                imageError = "No se pudo preparar esa foto (puede ser demasiado grande o un formato no soportado)"
+                            } else {
+                                withContext(Dispatchers.IO) { s.sendImage(peer, compressed) }
+                            }
+                        } catch (e: Exception) {
+                            imageError = friendlySendError("No se pudo enviar la foto", e)
+                        }
+                    }
+                }
+            }
+
             fun reloadContacts(s: ChatSession) {
                 contacts = s.stores.contacts.all()
                     .filter { it.isContact }
@@ -231,6 +263,7 @@ class MainActivity : ComponentActivity() {
                 "identity_mismatch" -> "¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron -- podría ser un ataque"
                 "rollback", "expired", "not_yet_valid", "bad_signature" -> "No se pudo verificar la identidad de esa persona de forma segura"
                 "not_connected" -> "Todavía no estás conectado al servidor, espera un momento"
+                "network_error" -> "No hay conexión a internet. Conéctate y volvé a escanear el código."
                 else -> "No se pudo agregar el contacto ($reason)"
             }
 
@@ -283,27 +316,32 @@ class MainActivity : ComponentActivity() {
                     Scaffold(
                         topBar = {
                             Column {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.fillMaxWidth().clickable { showLegalDialog = true },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 12.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Info, contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onError,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            "  Versión de prueba -- toca para ver el aviso legal",
-                                            color = MaterialTheme.colorScheme.onError,
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    }
-                                }
+                                // Owner asked 2026-11-09 to hide this while they're the only one using
+                                // the app, to see the real screens without the warning banner in the
+                                // way -- not removed, just commented out, since the legal dialog itself
+                                // (showLegalDialog/CONSENT_BODY) is still a real pending item before
+                                // anyone else uses this build (see chat-legal-bis-y-consentimiento memory).
+                                // Surface(
+                                //     color = MaterialTheme.colorScheme.error,
+                                //     modifier = Modifier.fillMaxWidth().clickable { showLegalDialog = true },
+                                // ) {
+                                //     Row(
+                                //         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 12.dp),
+                                //         horizontalArrangement = Arrangement.Center,
+                                //         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                //     ) {
+                                //         Icon(
+                                //             Icons.Filled.Info, contentDescription = null,
+                                //             tint = MaterialTheme.colorScheme.onError,
+                                //             modifier = Modifier.size(14.dp),
+                                //         )
+                                //         Text(
+                                //             "  Versión de prueba -- toca para ver el aviso legal",
+                                //             color = MaterialTheme.colorScheme.onError,
+                                //             style = MaterialTheme.typography.labelSmall,
+                                //         )
+                                //     }
+                                // }
                                 TopAppBar(
                                     title = {
                                         Text(
@@ -322,6 +360,16 @@ class MainActivity : ComponentActivity() {
                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
                                             }
                                         }
+                                    },
+                                    actions = {
+                                        // Owner asked 2026-11-09: swap the big red "versión de
+                                        // prueba" banner for just a small, unobtrusive version number.
+                                        Text(
+                                            "v${BuildConfig.VERSION_CODE}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(end = 12.dp),
+                                        )
                                     },
                                 )
                             }
@@ -507,6 +555,7 @@ class MainActivity : ComponentActivity() {
                                         val quotingText = quotingMid?.let { mid -> s.disappear.textOf(mid)?.toString(Charsets.UTF_8) }
                                         Column(modifier = Modifier.fillMaxSize()) {
                                             sendError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+                                            imageError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             ConversationScreen(
                                                 items = items,
                                                 lang = lang,
@@ -516,6 +565,17 @@ class MainActivity : ComponentActivity() {
                                                 onSetQuote = { mid -> quotingMid = mid },
                                                 onCancelQuote = { quotingMid = null },
                                                 onOpenMessage = { mid -> s.disappear.open(mid) },
+                                                isImage = { mid -> s.isImage(mid) },
+                                                onOpenImage = { mid -> s.disappear.open(mid)?.text },
+                                                onPickImage = {
+                                                    imageError = null
+                                                    pickImageLauncher.launch(
+                                                        androidx.activity.result.PickVisualMediaRequest(
+                                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                                        ),
+                                                    )
+                                                },
+                                                ttlSeconds = ttlSeconds,
                                                 onSend = {
                                                     val text = draft
                                                     if (text.isNotBlank()) {
@@ -529,7 +589,7 @@ class MainActivity : ComponentActivity() {
                                                                     s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
                                                                 }
                                                             } catch (e: Exception) {
-                                                                sendError = "No se pudo enviar: ${e.message ?: e.toString()}"
+                                                                sendError = friendlySendError("No se pudo enviar", e)
                                                             }
                                                         }
                                                     }
@@ -565,7 +625,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Column(modifier = Modifier.padding(24.dp)) {
-                                    Text("Estado de conexión: ${relayStatusLabel()}")
+                                    // Owner asked 2026-11-09 to hide the connection-status line while
+                                    // they're the only one testing, to see the clean screen -- the
+                                    // startup error stays visible (real failures, not cosmetic).
                                     startupError?.let { Text("Error al iniciar: $it") }
                                 }
                             }
