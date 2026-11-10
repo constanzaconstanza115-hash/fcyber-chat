@@ -151,6 +151,13 @@ class MainActivity : ComponentActivity() {
                         Intent(context, ChatForegroundService::class.java),
                     )
                     val s = ChatForegroundService.awaitSession()
+                    // Real bug found 2026-11-09: the service connects independently of any
+                    // Activity, so by the time this attaches, the relay may ALREADY be Ready --
+                    // onStateChange only fires on FUTURE transitions, so a state that was already
+                    // stable before this ran would never reach this screen (symptom: "Mi QR" stuck
+                    // on "Generando tu QR..." forever after reopening an app that was already
+                    // connected in the background). Read the current state too, not just listen.
+                    relayState = s.relay.state
                     s.relay.onStateChange = { relayState = it }
                     s.disappear.onChange = { disappearTick++; reloadContacts(s) }
                     s.onContactAdded = { uuid ->
