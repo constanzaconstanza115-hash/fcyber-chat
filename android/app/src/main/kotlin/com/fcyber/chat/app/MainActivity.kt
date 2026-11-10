@@ -42,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -99,7 +100,17 @@ class MainActivity : ComponentActivity() {
             var themeModeStr by remember { mutableStateOf("auto") }
             var accentStr by remember { mutableStateOf("teal") }
             var ttlSeconds by remember { mutableStateOf(30) }
-            var screen by remember { mutableStateOf("home") }
+            // Real bug found 2026-11-10 (reported: a photo picked from the camera or gallery
+            // "selecciona pero nunca se envía", with zero error shown): opening an external
+            // Camera/Gallery activity can get this Activity killed in the background on a real,
+            // memory-constrained phone. The ActivityResult callback still fires correctly when the
+            // user returns (that part of the API is designed to survive process death) -- but
+            // plain `remember` does NOT survive it, so by the time the callback ran, `currentPeer`
+            // (and `screen`) had silently reset to their initial defaults, and `handlePickedImage`
+            // below found no peer to send to and did nothing, with no exception to report. Same
+            // reasoning applies to voice notes (`isRecordingVoice`/`recordingSecondsLeft` don't
+            // need this -- recording never leaves this Activity to another one).
+            var screen by rememberSaveable { mutableStateOf("home") }
             var alias by remember { mutableStateOf("") }
 
             var session by remember { mutableStateOf<ChatSession?>(null) }
@@ -113,9 +124,9 @@ class MainActivity : ComponentActivity() {
             var profileLoaded by remember { mutableStateOf(false) }
             var needsOnboarding by remember { mutableStateOf(false) }
             var consentAccepted by remember { mutableStateOf(false) }
-            var currentPeer by remember { mutableStateOf<String?>(null) }
-            var draft by remember { mutableStateOf("") }
-            var quotingMid by remember { mutableStateOf<String?>(null) }
+            var currentPeer by rememberSaveable { mutableStateOf<String?>(null) }
+            var draft by rememberSaveable { mutableStateOf("") }
+            var quotingMid by rememberSaveable { mutableStateOf<String?>(null) }
             var disappearTick by remember { mutableStateOf(0) }
             var sendError by remember { mutableStateOf<String?>(null) }
             var renamingPeer by remember { mutableStateOf<String?>(null) }
@@ -136,31 +147,44 @@ class MainActivity : ComponentActivity() {
 
             var imageError by remember { mutableStateOf<String?>(null) }
 
-            fun handlePickedImage(uri: android.net.Uri) {
+            // Real bug found 2026-11-10 (reported: picking/taking a photo "selecciona pero nunca
+            // se envía", no error shown): opening the system Camera or Gallery app can get this
+            // Activity's whole process killed in the background on a real, memory-constrained
+            // phone. The ActivityResult callback below still fires correctly on return (that part
+            // of the API is designed to survive process death), but `session` takes a moment to
+            // reconnect after a cold restart (ChatForegroundService.awaitSession() again) -- the
+            // OLD code called handlePickedImage() straight from the callback and silently did
+            // nothing if `session`/`currentPeer` weren't ready yet at that exact instant, with no
+            // exception to report. `pendingImageUri` is Parcelable and `rememberSaveable`, so it
+            // survives the same process death the callback does, and this effect just waits for
+            // session+peer to be ready before actually processing it -- however long that takes.
+            var pendingImageUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+
+            LaunchedEffect(session, currentPeer, pendingImageUri) {
                 val s = session
                 val peer = currentPeer
-                if (s != null && peer != null) {
+                val uri = pendingImageUri
+                if (s != null && peer != null && uri != null) {
+                    pendingImageUri = null
                     imageError = null
-                    coroutineScope.launch {
-                        try {
-                            val compressed = withContext(Dispatchers.IO) {
-                                ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
-                            }
-                            if (compressed == null) {
-                                imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
-                            } else {
-                                withContext(Dispatchers.IO) { s.sendImage(peer, compressed) }
-                            }
-                        } catch (e: Exception) {
-                            imageError = friendlySendError("No se pudo enviar la foto", e)
+                    try {
+                        val compressed = withContext(Dispatchers.IO) {
+                            ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
                         }
+                        if (compressed == null) {
+                            imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
+                        } else {
+                            withContext(Dispatchers.IO) { s.sendImage(peer, compressed) }
+                        }
+                    } catch (e: Exception) {
+                        imageError = friendlySendError("No se pudo enviar la foto", e)
                     }
                 }
             }
 
             val pickImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-            ) { uri -> uri?.let { handlePickedImage(it) } }
+            ) { uri -> if (uri != null) pendingImageUri = uri }
 
             // Owner-reported bug 2026-11-09: the photo button only opened the gallery picker,
             // never offered a camera. TakePicture() needs a destination Uri up front (unlike the
@@ -168,10 +192,11 @@ class MainActivity : ComponentActivity() {
             // (covered by the existing FileProvider's "." cache-path, same one update installs
             // use) and is only ever read back as bytes, then left for the OS to reclaim like any
             // other cache file; it is never a second long-lived copy of the sent photo.
-            var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+            // Also `rememberSaveable` for the same process-death reason as pendingImageUri above.
+            var pendingCameraUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
             val takePhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
-            ) { success -> if (success) pendingCameraUri?.let { handlePickedImage(it) } }
+            ) { success -> if (success) pendingImageUri = pendingCameraUri }
 
             var isRecordingVoice by remember { mutableStateOf(false) }
             var recordingSecondsLeft by remember { mutableStateOf(0) }
@@ -179,16 +204,21 @@ class MainActivity : ComponentActivity() {
             val voiceRecorder = remember { VoiceRecorder(context) }
 
             fun sendRecordedVoice(bytes: ByteArray?) {
-                if (bytes == null) return
+                if (bytes == null) {
+                    voiceError = "La nota de voz no se pudo grabar (salió vacía)"
+                    return
+                }
                 val s = session
                 val peer = currentPeer
-                if (s != null && peer != null) {
-                    coroutineScope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { s.sendVoice(peer, bytes) }
-                        } catch (e: Exception) {
-                            voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
-                        }
+                if (s == null || peer == null) {
+                    voiceError = "No se pudo enviar: no hay una conversación abierta todavía"
+                    return
+                }
+                coroutineScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { s.sendVoice(peer, bytes) }
+                    } catch (e: Exception) {
+                        voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
                     }
                 }
             }
@@ -614,7 +644,22 @@ class MainActivity : ComponentActivity() {
                                 if (peer == null || s == null) {
                                     Text("Error: no hay conversación abierta", modifier = Modifier.padding(24.dp))
                                 } else {
-                                    key(disappearTick) {
+                                    // Real bug found 2026-11-10 (reported: a voice note "se envió
+                                    // pero no se escucha" -- arrived, but playing it produced no
+                                    // sound): `key(disappearTick)` here discards and rebuilds this
+                                    // WHOLE subtree -- including ConversationScreen's own internal
+                                    // `remember`ed dialog state (`viewingImage`/`viewingVoice`) --
+                                    // every time it changes. Opening a message calls
+                                    // `Disappear.open()`, which fires `onChange` and bumps
+                                    // `disappearTick` as its OWN side effect, so the very act of
+                                    // tapping "toca para escuchar" discarded the just-opened
+                                    // viewer's state on the next recomposition, before playback
+                                    // had a real chance to start. `items`/`quotingText` still need
+                                    // to recompute on every `disappearTick` change, but that only
+                                    // needs disappearTick to be READ in this scope, not `key()`'s
+                                    // much stronger "throw away all child state" behavior.
+                                    @Suppress("UNUSED_EXPRESSION") disappearTick
+                                    run {
                                         val items = s.disappear.view(peer)
                                         val quotingText = quotingMid?.let { mid -> s.disappear.textOf(mid)?.toString(Charsets.UTF_8) }
                                         Column(modifier = Modifier.fillMaxSize()) {
@@ -695,7 +740,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             else -> Column(modifier = Modifier.fillMaxSize()) {
-                                key(disappearTick) {
+                                // Same fix as the "conversation" branch above: read disappearTick
+                                // to keep this recomposing on change, without key()'s "discard all
+                                // child state" side effect.
+                                @Suppress("UNUSED_EXPRESSION") disappearTick
+                                run {
                                     if (contacts.isEmpty()) {
                                         Column(modifier = Modifier.padding(24.dp)) {
                                             Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
