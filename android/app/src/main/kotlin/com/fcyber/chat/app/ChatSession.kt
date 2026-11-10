@@ -29,6 +29,8 @@ import com.fcyber.chat.feature.messaging.Disappear
 import com.fcyber.chat.feature.messaging.RealClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.signal.libsignal.metadata.certificate.SenderCertificate
 import org.signal.libsignal.protocol.ecc.ECKeyPair
@@ -104,9 +106,25 @@ class ChatSession(context: Context) {
      */
     var onIncomingMessage: (peerUuid: String) -> Unit = {}
 
+    /**
+     * Real bug found 2026-11-10: every incoming message used to get its OWN parallel coroutine,
+     * and sends ran in parallel too -- but libsignal's session state for a contact is one record
+     * that each encrypt/decrypt loads, advances and writes back. Two at once (most likely right
+     * after reconnecting, when the relay pushes every queued message -- e.g. a text plus a photo
+     * -- back to back; or a send overlapping a receive) could both load the same old state: the
+     * loser either failed to decrypt (two first-ever "prekey" messages racing for the same
+     * one-time prekey -> treated as permanently undecryptable, acked, gone) or saved a stale
+     * ratchet that broke the next message. Now incoming messages are handled strictly one at a
+     * time, in arrival order ([deliveries]), and every libsignal call that touches session state
+     * holds [cryptoLock].
+     */
+    private val cryptoLock = Any()
+    private val deliveries = Channel<Triple<ByteArray, ByteArray, Long>>(Channel.UNLIMITED)
+
     init {
-        relay.onDeliver = { mid, body, ageMin ->
-            CoroutineScope(Dispatchers.IO).launch {
+        relay.onDeliver = { mid, body, ageMin -> deliveries.trySend(Triple(mid, body, ageMin)) }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            for ((mid, body, ageMin) in deliveries) {
                 // Real bug found 2026-11-09: this used to ack unconditionally in a `finally`, so a
                 // merely TRANSIENT failure (e.g. the network blip fetching a new sender's bundle
                 // during autoAddContactFrom, more likely right at cold start) told the server the
@@ -117,7 +135,7 @@ class ChatSession(context: Context) {
                 // Anything else stays queued and comes back on the next `listen` (reconnect).
                 val handled = try {
                     handleDelivery(body, ageMin)
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     false
                 }
                 if (handled) {
@@ -220,7 +238,11 @@ class ChatSession(context: Context) {
         val pinned = Pinned(pinnedIk, pinnedPqik, contact.lastIat)
         val v = verifyHybridBundle(bundle, pinned)
         if (v !is VerifyResult.Ok) throw ChatError("hybrid_verify_failed:" + (v as VerifyResult.Fail).reason)
-        startSession(stores, addressOf(uuid), bundle, pinned)
+        synchronized(cryptoLock) {
+            // re-checked under the lock: a second send to the same new contact that raced past
+            // the early return above must not replace the session the first one just created
+            if (!stores.containsSession(remote)) startSession(stores, addressOf(uuid), bundle, pinned)
+        }
     }
 
     /**
@@ -240,7 +262,8 @@ class ChatSession(context: Context) {
             sent = System.currentTimeMillis(), qmid = qmid, tl = text.size, ql = quote?.size ?: 0,
         )
         val padded = InnerWire.pad(InnerWire.encodeInner(meta, text, quote))
-        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val cert = ensureCert()
+        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
 
@@ -268,7 +291,8 @@ class ChatSession(context: Context) {
             sent = System.currentTimeMillis(), qmid = null, tl = imageBytes.size, ql = 0,
         )
         val padded = InnerWire.pad(InnerWire.encodeInner(meta, imageBytes, null))
-        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val cert = ensureCert()
+        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
 
@@ -295,7 +319,8 @@ class ChatSession(context: Context) {
             sent = System.currentTimeMillis(), qmid = null, tl = voiceBytes.size, ql = 0,
         )
         val padded = InnerWire.pad(InnerWire.encodeInner(meta, voiceBytes, null))
-        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val cert = ensureCert()
+        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
 
@@ -329,7 +354,7 @@ class ChatSession(context: Context) {
      */
     private suspend fun handleDelivery(body: ByteArray, ageMin: Long): Boolean {
         val u = try {
-            unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis())
+            synchronized(cryptoLock) { unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis()) }
         } catch (_: Exception) {
             return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
         }

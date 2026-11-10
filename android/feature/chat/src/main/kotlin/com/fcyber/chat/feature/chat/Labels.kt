@@ -50,3 +50,24 @@ fun tapToOpenVoiceLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_
 /** For an already-opened/sent voice note -- NEVER the decoded audio again, same rule as [imageOpenedLabel]. */
 fun voiceOpenedLabel(status: ViewStatus, lang: String): String =
     ChatStrings.t(lang, if (status == ViewStatus.SENT) ChatKey.VOICE_SENT else ChatKey.VOICE_HEARD)
+
+/** What one conversation row is, decided in exactly one place -- see [rowKind]. */
+enum class RowKind { PLACEHOLDER, IMAGE_UNOPENED, IMAGE_DONE, VOICE_UNOPENED, VOICE_DONE, TEXT_UNOPENED, TEXT }
+
+/**
+ * Real bug found 2026-11-10 (reported: a received voice note "no se escucha"): this decision used
+ * to live inline in `ConversationScreen`'s `when`, where the generic "unopened incoming message"
+ * branch came BEFORE the voice-note branch -- so an unopened voice note matched the generic one
+ * first, showed the plain "Mensaje nuevo - toca para abrir" label, and tapping it opened it AS A
+ * TEXT MESSAGE (`Disappear.open()` consumed the one allowed open) without ever playing it; the
+ * row then just said "Nota de voz escuchada". The voice-specific branch was unreachable. Kind
+ * checks (photo/voice) now always come before the generic text fallback, and this is a pure
+ * function so LabelsTest can pin that ordering.
+ */
+fun rowKind(item: ViewItem, isImage: Boolean, isVoice: Boolean): RowKind = when {
+    item !is ViewItem.Msg -> RowKind.PLACEHOLDER
+    isImage -> if (isUnopenedIncoming(item)) RowKind.IMAGE_UNOPENED else RowKind.IMAGE_DONE
+    isVoice -> if (isUnopenedIncoming(item)) RowKind.VOICE_UNOPENED else RowKind.VOICE_DONE
+    isUnopenedIncoming(item) -> RowKind.TEXT_UNOPENED
+    else -> RowKind.TEXT
+}

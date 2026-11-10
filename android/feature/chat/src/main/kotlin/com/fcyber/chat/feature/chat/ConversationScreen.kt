@@ -120,33 +120,37 @@ fun ConversationScreen(
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
             items(items) { item ->
                 Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                    val placeholder = placeholderLabel(item, lang)
-                    when {
-                        placeholder != null -> Text(placeholder)
-                        item is ViewItem.Msg && isUnopenedIncoming(item) && isImage(item.mid) ->
+                    // See rowKind's doc comment (Labels.kt): the photo/voice checks must come
+                    // before the generic "unopened message" one, or a voice note gets opened as
+                    // text and never plays.
+                    val msg = item as? ViewItem.Msg
+                    when (rowKind(item, msg != null && isImage(msg.mid), msg != null && isVoice(msg.mid))) {
+                        RowKind.PLACEHOLDER -> Text(placeholderLabel(item, lang) ?: "")
+                        RowKind.IMAGE_UNOPENED ->
                             Text(
                                 tapToOpenImageLabel(lang),
-                                modifier = Modifier.clickable { onOpenImage(item.mid)?.let { viewingImage = it } },
+                                modifier = Modifier.clickable { onOpenImage(msg!!.mid)?.let { viewingImage = it } },
                             )
-                        item is ViewItem.Msg && isUnopenedIncoming(item) ->
-                            Text(tapToOpenLabel(lang), modifier = Modifier.clickable { onOpenMessage(item.mid) })
                         // Owner decision 2026-11-09: an already-opened/sent photo is NEVER shown
                         // again here, even though `item.text` holds the real bytes at this point
                         // (same as text) -- that label-not-bytes rule is what `imageOpenedLabel`
                         // exists to enforce (see Labels.kt), so re-viewing is structurally
                         // impossible from this screen, not just something the UI happens not to do.
-                        item is ViewItem.Msg && isImage(item.mid) -> Text(imageOpenedLabel(item.status, lang))
-                        item is ViewItem.Msg && isUnopenedIncoming(item) && isVoice(item.mid) ->
+                        RowKind.IMAGE_DONE -> Text(imageOpenedLabel(msg!!.status, lang))
+                        RowKind.VOICE_UNOPENED ->
                             Text(
                                 tapToOpenVoiceLabel(lang),
-                                modifier = Modifier.clickable { onOpenVoice(item.mid)?.let { viewingVoice = it } },
+                                modifier = Modifier.clickable { onOpenVoice(msg!!.mid)?.let { viewingVoice = it } },
                             )
-                        // Same "label, never the bytes" rule as isImage above.
-                        item is ViewItem.Msg && isVoice(item.mid) -> Text(voiceOpenedLabel(item.status, lang))
-                        item is ViewItem.Msg -> {
-                            Column(modifier = Modifier.clickable(enabled = item.dir == Dir.IN) { onSetQuote(item.mid) }) {
-                                item.quote?.let { q -> Text(String(q, Charsets.UTF_8)) }
-                                item.text?.let { b -> Text(String(b, Charsets.UTF_8)) }
+                        // Same "label, never the bytes" rule as IMAGE_DONE above.
+                        RowKind.VOICE_DONE -> Text(voiceOpenedLabel(msg!!.status, lang))
+                        RowKind.TEXT_UNOPENED ->
+                            Text(tapToOpenLabel(lang), modifier = Modifier.clickable { onOpenMessage(msg!!.mid) })
+                        RowKind.TEXT -> {
+                            val m = msg!!
+                            Column(modifier = Modifier.clickable(enabled = m.dir == Dir.IN) { onSetQuote(m.mid) }) {
+                                m.quote?.let { q -> Text(String(q, Charsets.UTF_8)) }
+                                m.text?.let { b -> Text(String(b, Charsets.UTF_8)) }
                             }
                         }
                     }

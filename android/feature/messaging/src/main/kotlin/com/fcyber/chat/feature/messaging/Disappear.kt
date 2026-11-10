@@ -44,6 +44,15 @@ enum class Preview { NONE, NEW, OPENED, EXPIRED, WIPED }
 
 class OpenedMessage(val text: ByteArray, val quote: ByteArray?, val peer: String)
 
+/**
+ * Real bug found 2026-11-10: in the real app this object is touched from three threads at once --
+ * incoming messages (including photos/voice notes) are added from a background network coroutine,
+ * the deletion timers fire on `RealClock`'s own thread, and the screen reads [view]/[open] on the
+ * main thread. Its plain `LinkedHashMap`/`HashMap` are not safe for that: a photo arriving or
+ * expiring while the conversation was on screen could make [view] crash (`entries[x.mid]!!` on a
+ * half-removed entry, or a ConcurrentModificationException). Every public entry point (and the
+ * timer-driven [remove]) is now `@Synchronized` on this instance -- same rules, one at a time.
+ */
 class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     private var ttlMs: Long = ttlSeconds * 1000L
     private val entries = LinkedHashMap<String, Entry>()
@@ -54,8 +63,8 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         requireValidTtl(ttlSeconds)
     }
 
-    fun ttlSeconds(): Long = ttlMs / 1000
-    fun setTtl(seconds: Int) {
+    @Synchronized fun ttlSeconds(): Long = ttlMs / 1000
+    @Synchronized fun setTtl(seconds: Int) {
         requireValidTtl(seconds)
         ttlMs = seconds * 1000L
     }
@@ -66,7 +75,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     private fun log(peer: String): MutableList<LogItem> = logs.getOrPut(peer) { mutableListOf() }
 
     /** Takes ownership of `text` and `quote` (they are zero-filled on deletion; the caller must not keep copies). */
-    fun addIncoming(peer: String, mid: String, text: ByteArray, quote: ByteArray?, ageMin: Long) {
+    @Synchronized fun addIncoming(peer: String, mid: String, text: ByteArray, quote: ByteArray?, ageMin: Long) {
         if (entries.containsKey(mid)) {
             text.fill(0)
             quote?.fill(0)
@@ -84,7 +93,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         onChange(peer)
     }
 
-    fun addOutgoing(peer: String, mid: String, text: ByteArray, quote: ByteArray?) {
+    @Synchronized fun addOutgoing(peer: String, mid: String, text: ByteArray, quote: ByteArray?) {
         val e = Entry(mid, peer, Dir.OUT, text, quote, EntryState.SENT, true, null)
         entries[mid] = e
         log(peer).add(LogItem.Msg(mid))
@@ -93,7 +102,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     }
 
     /** Hands the text to the caller ONCE and starts the deletion timer. Returns null if unknown, expired, own, or already opened. */
-    fun open(mid: String): OpenedMessage? {
+    @Synchronized fun open(mid: String): OpenedMessage? {
         val e = entries[mid] ?: return null
         if (e.dir != Dir.IN || e.opened) return null
         e.opened = true
@@ -105,12 +114,12 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     }
 
     /** Alive text for a reply quote (opened or own messages only). */
-    fun textOf(mid: String): ByteArray? {
+    @Synchronized fun textOf(mid: String): ByteArray? {
         val e = entries[mid] ?: return null
         return if (e.opened || e.dir == Dir.OUT) e.text else null
     }
 
-    private fun remove(e: Entry, expired: Boolean) {
+    @Synchronized private fun remove(e: Entry, expired: Boolean) {
         clock.clearTimeout(e.timer)
         e.text.fill(0)
         e.quote?.fill(0)
@@ -141,7 +150,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         when (x) { is LogItem.Gone -> x.count += n; is LogItem.Expired -> x.count += n; else -> {} }
     }
 
-    fun view(peer: String): List<ViewItem> = log(peer).map { x ->
+    @Synchronized fun view(peer: String): List<ViewItem> = log(peer).map { x ->
         when (x) {
             is LogItem.PeerWiped -> ViewItem.PeerWiped
             is LogItem.Gone -> ViewItem.Gone(x.count)
@@ -158,7 +167,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         }
     }
 
-    fun preview(peer: String): Preview {
+    @Synchronized fun preview(peer: String): Preview {
         val l = log(peer)
         if (l.isEmpty()) return Preview.NONE
         if (l.any { it is LogItem.Msg && entries[it.mid]?.state == EntryState.UNOPENED }) return Preview.NEW
@@ -169,18 +178,18 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         }
     }
 
-    fun unreadCount(peer: String): Int =
+    @Synchronized fun unreadCount(peer: String): Int =
         log(peer).count { it is LogItem.Msg && entries[it.mid]?.state == EntryState.UNOPENED }
 
-    fun has(mid: String): Boolean = entries.containsKey(mid)
-    fun size(): Int = entries.size
+    @Synchronized fun has(mid: String): Boolean = entries.containsKey(mid)
+    @Synchronized fun size(): Int = entries.size
 
     /**
      * "Delete chat": zero-fills and forgets every message of one conversation (sent, opened, unopened), cancels
      * their timers and drops the history of placeholders. With `byPeer` the only thing left is one neutral line
      * saying the other person deleted it. Returns how many messages were erased.
      */
-    fun wipePeer(peer: String, byPeer: Boolean): Int {
+    @Synchronized fun wipePeer(peer: String, byPeer: Boolean): Int {
         var n = 0
         for (e in entries.values.toList()) {
             if (e.peer != peer) continue
@@ -197,7 +206,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     }
 
     /** Shutdown: zero everything. */
-    fun wipe() {
+    @Synchronized fun wipe() {
         for (e in entries.values) {
             clock.clearTimeout(e.timer)
             e.text.fill(0)

@@ -45,4 +45,22 @@ class LabelsTest {
         assertFalse(isUnopenedIncoming(ViewItem.Msg("m", Dir.IN, ViewStatus.OPENED)))
         assertFalse(isUnopenedIncoming(ViewItem.Msg("m", Dir.OUT, ViewStatus.SENT)))
     }
+
+    @Test
+    fun `rowKind - an unopened incoming voice note is VOICE_UNOPENED and never the generic text row`() {
+        val newIn = ViewItem.Msg("v", Dir.IN, ViewStatus.NEW)
+        assertEquals(RowKind.VOICE_UNOPENED, rowKind(newIn, isImage = false, isVoice = true))
+        assertEquals(RowKind.VOICE_DONE, rowKind(ViewItem.Msg("v", Dir.IN, ViewStatus.OPENED), isImage = false, isVoice = true))
+        assertEquals(RowKind.VOICE_DONE, rowKind(ViewItem.Msg("v", Dir.OUT, ViewStatus.SENT), isImage = false, isVoice = true))
+    }
+
+    @Test
+    fun `rowKind - photos and plain text and placeholders`() {
+        val newIn = ViewItem.Msg("m", Dir.IN, ViewStatus.NEW)
+        assertEquals(RowKind.IMAGE_UNOPENED, rowKind(newIn, isImage = true, isVoice = false))
+        assertEquals(RowKind.IMAGE_DONE, rowKind(ViewItem.Msg("m", Dir.OUT, ViewStatus.SENT), isImage = true, isVoice = false))
+        assertEquals(RowKind.TEXT_UNOPENED, rowKind(newIn, isImage = false, isVoice = false))
+        assertEquals(RowKind.TEXT, rowKind(ViewItem.Msg("m", Dir.IN, ViewStatus.OPENED), isImage = false, isVoice = false))
+        assertEquals(RowKind.PLACEHOLDER, rowKind(ViewItem.Gone(2), isImage = false, isVoice = false))
+    }
 }

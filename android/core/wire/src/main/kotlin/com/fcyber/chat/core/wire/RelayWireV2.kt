@@ -17,8 +17,19 @@ import com.fcyber.chat.core.wire.Primitives.str
  * successful `auth` on that connection (enforced server-side; this module just encodes/parses).
  */
 object RelayWireV2 {
-    const val MAX_FRAME_CHARS = 65_536
-    const val MAX_BODY_BYTES = 49_152
+    // Real bug found 2026-11-10 (reported over many rounds as "la foto / la nota de voz no
+    // funciona", with the sender even seeing "✓ Foto enviada"): when view-once photos and voice
+    // notes were added, the SERVER's limits (packages/server/src/wire.ts MAX_FRAME/MAX_BODY) were
+    // raised to fit a ~900 KB photo -- but these, the CLIENT's own copies, were left at the old
+    // 64 KB / 48 KB text-only values. The relay accepted the photo (so the sender got "ok") and
+    // pushed it to the receiver, whose `parseServerFrame` below then silently returned null for
+    // any frame over 64 KB -- RelayClient just ignores an unparseable frame, never acks it, and
+    // the same drop repeats on every reconnect until the server's 3h TTL deletes it. Every photo
+    // and every voice note longer than a few seconds vanished on the receiving phone with no
+    // error anywhere. Must stay equal to wire.ts's MAX_FRAME/MAX_BODY (MediaRoundTripTest in
+    // :core:net sends real photo/voice-sized payloads end to end through the real relay).
+    const val MAX_FRAME_CHARS = 2200 * 1024
+    const val MAX_BODY_BYTES = 1536 * 1024
     const val MAX_BUNDLE_BYTES = 32_768
     const val AUTH_CHALLENGE_BYTES = 32
     const val AUTH_CTX = "CHAT-INBOX-AUTH-v2"
