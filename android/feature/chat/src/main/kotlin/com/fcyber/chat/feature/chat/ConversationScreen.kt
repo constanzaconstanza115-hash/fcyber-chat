@@ -1,7 +1,6 @@
 package com.fcyber.chat.feature.chat
 
 import android.graphics.BitmapFactory
-import android.media.MediaDataSource
 import android.media.MediaPlayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -29,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.fcyber.chat.feature.messaging.Dir
 import com.fcyber.chat.feature.messaging.ViewItem
 import kotlinx.coroutines.delay
+import java.io.File
 
 /**
  * Conversation screen (PRODUCTION_PLAN.md A9). [items] comes from `Disappear.view(peer)` in
@@ -60,6 +61,10 @@ fun ConversationScreen(
      * step that could be called twice. Returns null if already opened/expired/unknown. */
     onOpenImage: (mid: String) -> ByteArray? = { null },
     onPickImage: () -> Unit = {},
+    /** Owner-reported bug 2026-11-09: the photo picker only offered "choose from files/gallery",
+     * never "take a new photo" -- this is that second path, kept as its own callback rather than
+     * folding into [onPickImage] so this screen can offer both as separate buttons. */
+    onTakePhoto: () -> Unit = {},
     isVoice: (mid: String) -> Boolean = { false },
     /** Same one-shot contract as [onOpenImage], for a listen-once voice note. */
     onOpenVoice: (mid: String) -> ByteArray? = { null },
@@ -155,7 +160,8 @@ fun ConversationScreen(
             }
         } else {
             Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                TextButton(onClick = onPickImage) { Text("📷") }
+                TextButton(onClick = onTakePhoto) { Text("📸") }
+                TextButton(onClick = onPickImage) { Text("🖼️") }
                 TextButton(onClick = onStartRecordingVoice) { Text("🎤") }
                 OutlinedTextField(
                     value = draft,
@@ -203,41 +209,32 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
 }
 
 /**
- * [MediaDataSource] wrapping a plain in-memory [ByteArray] -- lets [MediaPlayer] read a voice
- * note straight from the decrypted bytes [Disappear][com.fcyber.chat.feature.messaging.Disappear]
- * already handed over, so the plaintext audio is never written to disk at all here (recording,
- * unlike playback, has no such choice -- see `:app`'s `VoiceRecorder`, which deletes its own file
- * immediately after reading it back).
- */
-private class ByteArrayMediaDataSource(private val bytes: ByteArray) : MediaDataSource() {
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (position >= bytes.size) return -1
-        val n = minOf(size, bytes.size - position.toInt())
-        System.arraycopy(bytes, position.toInt(), buffer, offset, n)
-        return n
-    }
-    override fun getSize(): Long = bytes.size.toLong()
-    override fun close() {}
-}
-
-/**
  * Listen-once voice note (owner decision 2026-11-09, same model as [ImageViewerDialog]). [bytes]
  * were already handed over by `Disappear.open()` -- the real deletion timer is already running;
  * this dialog plays the note once and dismisses itself the moment playback ends OR the ttl
- * countdown reaches zero, whichever comes first (recorded notes are capped at
- * `InnerWire.MAX_VOICE_SECONDS`, well under the smaller selectable ttl, so in practice playback
- * always finishes first -- the countdown is the same safety net [ImageViewerDialog] has, not the
- * normal path).
+ * countdown reaches zero, whichever comes first.
+ *
+ * Real bug found 2026-11-09: the first version played straight from a `MediaDataSource` wrapping
+ * the in-memory bytes -- reported on a real device as "arrives but never plays", confirmed to be
+ * `MediaPlayer` failing silently on that path (no `OnErrorListener` was even attached, so nothing
+ * surfaced). `MediaPlayer.setDataSource(String)` from a real file is the well-supported path, so
+ * this writes the plaintext to one temp file in the app's private cache dir and deletes it the
+ * moment playback ends (or this dialog is dismissed/disposed) -- same lifetime as `VoiceRecorder`
+ * already gives the file it records, just mirrored for playback.
  */
 @Composable
 private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -> Unit) {
     var remaining by remember { mutableStateOf(ttlSeconds) }
+    val context = LocalContext.current
     val player = remember { MediaPlayer() }
+    val tempFile = remember { File.createTempFile("voice-play-", ".m4a", context.cacheDir) }
 
     DisposableEffect(bytes) {
-        player.setDataSource(ByteArrayMediaDataSource(bytes))
+        tempFile.writeBytes(bytes)
+        player.setDataSource(tempFile.absolutePath)
         player.setOnCompletionListener { onDismiss() }
         player.setOnPreparedListener { it.start() }
+        player.setOnErrorListener { _, _, _ -> onDismiss(); true }
         player.prepareAsync()
         onDispose {
             try {
@@ -245,6 +242,7 @@ private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
             } catch (_: Exception) {
             }
             player.release()
+            tempFile.delete()
         }
     }
     LaunchedEffect(Unit) {

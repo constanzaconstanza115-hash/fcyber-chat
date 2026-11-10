@@ -135,12 +135,11 @@ class MainActivity : ComponentActivity() {
                 else "$prefix: ${e.message ?: e.toString()}"
 
             var imageError by remember { mutableStateOf<String?>(null) }
-            val pickImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-            ) { uri ->
+
+            fun handlePickedImage(uri: android.net.Uri) {
                 val s = session
                 val peer = currentPeer
-                if (uri != null && s != null && peer != null) {
+                if (s != null && peer != null) {
                     imageError = null
                     coroutineScope.launch {
                         try {
@@ -148,7 +147,7 @@ class MainActivity : ComponentActivity() {
                                 ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
                             }
                             if (compressed == null) {
-                                imageError = "No se pudo preparar esa foto (puede ser demasiado grande o un formato no soportado)"
+                                imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
                             } else {
                                 withContext(Dispatchers.IO) { s.sendImage(peer, compressed) }
                             }
@@ -158,6 +157,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+
+            val pickImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+            ) { uri -> uri?.let { handlePickedImage(it) } }
+
+            // Owner-reported bug 2026-11-09: the photo button only opened the gallery picker,
+            // never offered a camera. TakePicture() needs a destination Uri up front (unlike the
+            // gallery picker, which returns one) -- the file lives in the app's own cache dir
+            // (covered by the existing FileProvider's "." cache-path, same one update installs
+            // use) and is only ever read back as bytes, then left for the OS to reclaim like any
+            // other cache file; it is never a second long-lived copy of the sent photo.
+            var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+            val takePhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
+            ) { success -> if (success) pendingCameraUri?.let { handlePickedImage(it) } }
 
             var isRecordingVoice by remember { mutableStateOf(false) }
             var recordingSecondsLeft by remember { mutableStateOf(0) }
@@ -625,6 +639,13 @@ class MainActivity : ComponentActivity() {
                                                             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
                                                         ),
                                                     )
+                                                },
+                                                onTakePhoto = {
+                                                    imageError = null
+                                                    val f = java.io.File.createTempFile("camera-", ".jpg", context.cacheDir)
+                                                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                                                    pendingCameraUri = uri
+                                                    takePhotoLauncher.launch(uri)
                                                 },
                                                 isVoice = { mid -> s.isVoice(mid) },
                                                 onOpenVoice = { mid -> s.disappear.open(mid)?.text },
