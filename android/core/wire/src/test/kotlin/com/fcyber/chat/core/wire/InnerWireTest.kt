@@ -24,6 +24,7 @@ class InnerWireTest {
                     kind = when (m.get("kind").asString) {
                         "text" -> InnerWire.Meta.Kind.TEXT
                         "image" -> InnerWire.Meta.Kind.IMAGE
+                        "voice" -> InnerWire.Meta.Kind.VOICE
                         else -> InnerWire.Meta.Kind.WIPE
                     },
                     lang = if (m.get("lang").asString == "en") InnerWire.Lang.EN else InnerWire.Lang.ES,

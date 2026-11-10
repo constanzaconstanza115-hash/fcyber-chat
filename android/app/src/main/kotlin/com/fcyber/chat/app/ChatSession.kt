@@ -279,15 +279,44 @@ class ChatSession(context: Context) {
     }
 
     /**
+     * Owner decision 2026-11-09: voice notes are always listen-once, same reasoning as photos --
+     * [voiceBytes] must already be recorded/compressed by the caller (`:app`'s `VoiceCodec.kt`)
+     * to under [InnerWire.MAX_VOICE_BYTES] and [InnerWire.MAX_VOICE_SECONDS]; this just rejects
+     * anything over the byte ceiling rather than silently truncating audio mid-playback.
+     */
+    suspend fun sendVoice(toUuid: String, voiceBytes: ByteArray): String {
+        if (voiceBytes.size > InnerWire.MAX_VOICE_BYTES) throw ChatError("voice_too_big")
+        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
+        ensureSessionWith(contact)
+
+        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val meta = InnerWire.Meta(
+            mid = mid, kind = InnerWire.Meta.Kind.VOICE, lang = InnerWire.Lang.ES,
+            sent = System.currentTimeMillis(), qmid = null, tl = voiceBytes.size, ql = 0,
+        )
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, voiceBytes, null))
+        val blob = seal(stores, uuid, toUuid, ensureCert(), padded)
+        val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
+
+        val midB64 = b64u(mid)
+        voiceMids.add(midB64)
+        disappear.addOutgoing(toUuid, midB64, voiceBytes, null)
+        return midB64
+    }
+
+    /**
      * `Disappear` keeps every message's bytes as opaque -- this is the one place that remembers
-     * WHICH mids are photos, purely so the UI (`:feature:chat`'s `ConversationScreen`) knows to
-     * decode-as-Bitmap instead of decode-as-UTF-8-text. Entries are never removed: a stray mid
-     * left behind after `Disappear` deletes the real bytes is harmless (just a 22-char string),
-     * far simpler and lower-risk than threading a `kind` field through the already well-tested
-     * `Disappear`/`DisappearTest` core for this.
+     * WHICH mids are photos or voice notes, purely so the UI (`:feature:chat`'s
+     * `ConversationScreen`) knows to decode-as-Bitmap/play-as-audio instead of decode-as-UTF-8-
+     * text. Entries are never removed: a stray mid left behind after `Disappear` deletes the real
+     * bytes is harmless (just a 22-char string), far simpler and lower-risk than threading a
+     * `kind` field through the already well-tested `Disappear`/`DisappearTest` core for this.
      */
     private val imageMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val voiceMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     fun isImage(mid: String): Boolean = imageMids.contains(mid)
+    fun isVoice(mid: String): Boolean = voiceMids.contains(mid)
 
     /**
      * Returns true only when this delivery is DONE WITH -- shown (or wiped) successfully, or
@@ -326,6 +355,12 @@ class ChatSession(context: Context) {
             InnerWire.Meta.Kind.IMAGE -> {
                 val midB64 = b64u(decoded.meta.mid)
                 imageMids.add(midB64)
+                disappear.addIncoming(senderUuid, midB64, decoded.text, null, ageMin)
+                onIncomingMessage(senderUuid)
+            }
+            InnerWire.Meta.Kind.VOICE -> {
+                val midB64 = b64u(decoded.meta.mid)
+                voiceMids.add(midB64)
                 disappear.addIncoming(senderUuid, midB64, decoded.text, null, ageMin)
                 onIncomingMessage(senderUuid)
             }

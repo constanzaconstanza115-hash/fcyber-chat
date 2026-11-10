@@ -64,6 +64,7 @@ import com.fcyber.chat.feature.qr.ScanQrScreen
 import com.fcyber.chat.feature.settings.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -155,6 +156,55 @@ class MainActivity : ComponentActivity() {
                             imageError = friendlySendError("No se pudo enviar la foto", e)
                         }
                     }
+                }
+            }
+
+            var isRecordingVoice by remember { mutableStateOf(false) }
+            var recordingSecondsLeft by remember { mutableStateOf(0) }
+            var voiceError by remember { mutableStateOf<String?>(null) }
+            val voiceRecorder = remember { VoiceRecorder(context) }
+
+            fun sendRecordedVoice(bytes: ByteArray?) {
+                if (bytes == null) return
+                val s = session
+                val peer = currentPeer
+                if (s != null && peer != null) {
+                    coroutineScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { s.sendVoice(peer, bytes) }
+                        } catch (e: Exception) {
+                            voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
+                        }
+                    }
+                }
+            }
+
+            fun reallyStartRecording() {
+                voiceError = null
+                recordingSecondsLeft = com.fcyber.chat.core.wire.InnerWire.MAX_VOICE_SECONDS
+                try {
+                    voiceRecorder.start(onMaxDurationReached = {
+                        // Real cap enforced by MediaRecorder itself (the UI countdown below is
+                        // only cosmetic) -- same auto-stop-and-send path as the "Enviar" button.
+                        isRecordingVoice = false
+                        sendRecordedVoice(voiceRecorder.stop())
+                    })
+                    isRecordingVoice = true
+                } catch (e: Exception) {
+                    voiceError = "No se pudo grabar: ${e.message ?: e.toString()}"
+                }
+            }
+
+            val recordAudioPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                if (granted) reallyStartRecording() else voiceError = "Se necesita permiso del micrófono para grabar una nota de voz"
+            }
+
+            LaunchedEffect(isRecordingVoice) {
+                while (isRecordingVoice && recordingSecondsLeft > 0) {
+                    delay(1000)
+                    recordingSecondsLeft--
                 }
             }
 
@@ -556,6 +606,7 @@ class MainActivity : ComponentActivity() {
                                         Column(modifier = Modifier.fillMaxSize()) {
                                             sendError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             imageError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+                                            voiceError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             ConversationScreen(
                                                 items = items,
                                                 lang = lang,
@@ -574,6 +625,28 @@ class MainActivity : ComponentActivity() {
                                                             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
                                                         ),
                                                     )
+                                                },
+                                                isVoice = { mid -> s.isVoice(mid) },
+                                                onOpenVoice = { mid -> s.disappear.open(mid)?.text },
+                                                isRecordingVoice = isRecordingVoice,
+                                                recordingSecondsLeft = recordingSecondsLeft,
+                                                onStartRecordingVoice = {
+                                                    voiceError = null
+                                                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                                                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                    ) {
+                                                        reallyStartRecording()
+                                                    } else {
+                                                        recordAudioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                                    }
+                                                },
+                                                onStopRecordingVoice = {
+                                                    isRecordingVoice = false
+                                                    sendRecordedVoice(voiceRecorder.stop())
+                                                },
+                                                onCancelRecordingVoice = {
+                                                    isRecordingVoice = false
+                                                    voiceRecorder.cancel()
                                                 },
                                                 ttlSeconds = ttlSeconds,
                                                 onSend = {

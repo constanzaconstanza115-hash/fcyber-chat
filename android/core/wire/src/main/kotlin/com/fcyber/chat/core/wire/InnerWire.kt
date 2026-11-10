@@ -19,6 +19,22 @@ object InnerWire {
      */
     const val MAX_IMAGE_BYTES = 900 * 1024
 
+    /**
+     * Owner decision 2026-11-09: voice notes are listen-once, same reasoning as photos -- capped
+     * at [MAX_VOICE_SECONDS] of AAC audio (`:app`'s `VoiceCodec.kt`), which at a realistic
+     * encoder bitrate lands far under this ceiling.
+     */
+    const val MAX_VOICE_BYTES = 900 * 1024
+
+    /**
+     * Owner decision 2026-11-09: kept well under the SMALLER of the two selectable TTLs (20s/30s
+     * in `:feature:messaging`'s `Disappear`) with real margin, not equal to it -- `Disappear`'s
+     * deletion timer starts the instant `open()` is called, not when playback finishes, so a
+     * voice note as long as the TTL itself could get cut off by UI lag between "opened" and
+     * "MediaPlayer actually started". 15s leaves five full seconds of slack under the 20s floor.
+     */
+    const val MAX_VOICE_SECONDS = 15
+
     /** Wire v2 knows exactly these two languages; a new language needs a wire version bump. */
     enum class Lang(val code: String) { EN("en"), ES("es") }
 
@@ -43,7 +59,7 @@ object InnerWire {
          * window, so this reuses that unchanged; only the UI layer treats the bytes as an image
          * instead of UTF-8 text.
          */
-        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe"), IMAGE("image") }
+        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe"), IMAGE("image"), VOICE("voice") }
     }
 
     data class Decoded(val meta: Meta, val text: ByteArray, val quote: ByteArray?)
@@ -89,6 +105,7 @@ object InnerWire {
             "text" -> Meta.Kind.TEXT
             "wipe" -> Meta.Kind.WIPE
             "image" -> Meta.Kind.IMAGE
+            "voice" -> Meta.Kind.VOICE
             else -> return null
         }
         val langStr = strField("lang") ?: return null
@@ -109,11 +126,16 @@ object InnerWire {
             else -> return null
         }
         if (4L + ml + tl + ql != buf.size.toLong()) return null
-        val maxTl = if (kind == Meta.Kind.IMAGE) MAX_IMAGE_BYTES.toLong() else 4L * MAX_TEXT_CHARS
+        val maxTl = when (kind) {
+            Meta.Kind.IMAGE -> MAX_IMAGE_BYTES.toLong()
+            Meta.Kind.VOICE -> MAX_VOICE_BYTES.toLong()
+            else -> 4L * MAX_TEXT_CHARS
+        }
         if (tl > maxTl || ql > 4 * MAX_TEXT_CHARS) return null
         if ((ql > 0) != (qmid != null)) return null
         if (kind == Meta.Kind.WIPE && (tl != 0L || ql != 0L || qmid != null)) return null
         if (kind == Meta.Kind.IMAGE && (ql != 0L || qmid != null)) return null // no quoting a photo
+        if (kind == Meta.Kind.VOICE && (ql != 0L || qmid != null)) return null // no quoting a voice note
 
         val tlInt = tl.toInt(); val qlInt = ql.toInt()
         val text = buf.copyOfRange(4 + mlInt, 4 + mlInt + tlInt)

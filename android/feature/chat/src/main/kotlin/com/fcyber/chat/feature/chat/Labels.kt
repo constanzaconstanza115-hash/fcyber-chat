@@ -43,3 +43,10 @@ fun tapToOpenImageLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_
  */
 fun imageOpenedLabel(status: ViewStatus, lang: String): String =
     ChatStrings.t(lang, if (status == ViewStatus.SENT) ChatKey.IMAGE_SENT else ChatKey.IMAGE_VIEWED)
+
+/** For an unopened incoming VOICE NOTE -- distinct from [tapToOpenLabel], same reasoning as [tapToOpenImageLabel]. */
+fun tapToOpenVoiceLabel(lang: String): String = ChatStrings.t(lang, ChatKey.TAP_TO_OPEN_VOICE)
+
+/** For an already-opened/sent voice note -- NEVER the decoded audio again, same rule as [imageOpenedLabel]. */
+fun voiceOpenedLabel(status: ViewStatus, lang: String): String =
+    ChatStrings.t(lang, if (status == ViewStatus.SENT) ChatKey.VOICE_SENT else ChatKey.VOICE_HEARD)

@@ -11,13 +11,25 @@ export const MAX_INNER_META = 1024;
  * (packages/server/src/wire.ts) was raised with headroom over this same ceiling.
  */
 export const MAX_IMAGE_BYTES = 900 * 1024;
+/**
+ * Owner decision 2026-11-09: voice notes are listen-once, same reasoning as photos -- capped at
+ * MAX_VOICE_SECONDS of AAC audio, which at a realistic encoder bitrate lands far under this.
+ */
+export const MAX_VOICE_BYTES = 900 * 1024;
+/**
+ * Kept well under the SMALLER of the two selectable TTLs (20s/30s) with real margin, not equal
+ * to it -- the deletion timer starts the instant a message is opened, not when playback
+ * finishes, so a voice note as long as the TTL itself could get cut off by UI lag between
+ * "opened" and "playback actually started". 15s leaves five full seconds of slack under 20s.
+ */
+export const MAX_VOICE_SECONDS = 15;
 /** Wire v2 knows exactly these two languages (`lang` is informational for the receiver's UI). A new language needs a version bump. */
 export type Lang = 'en' | 'es';
 /**
  * `qmid` is NOT the message id of the quoted message. It is a fresh random id that only says "this message carries a quote":
  * the quote is self-contained, so the receiver learns nothing about which earlier message was quoted (spec issue 1).
  */
-export interface Meta { v: 1; mid: string; kind: 'text' | 'wipe' | 'image'; lang: Lang; sent: number; qmid: string | null; tl: number; ql: number }
+export interface Meta { v: 1; mid: string; kind: 'text' | 'wipe' | 'image' | 'voice'; lang: Lang; sent: number; qmid: string | null; tl: number; ql: number }
 
 const META_KEYS = ['v', 'mid', 'kind', 'lang', 'sent', 'qmid', 'tl', 'ql'];
 
@@ -39,14 +51,15 @@ export function decodeInner(buf: Uint8Array): { meta: Meta; text: Buf; quote: Bu
     const keys = Object.keys(o);
     if (keys.length !== META_KEYS.length || !META_KEYS.every((k) => keys.includes(k))) return null; // exact key set (spec issue 2)
     const ints = (...ks: string[]) => ks.every((k) => typeof o[k] === 'number' && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0);
-    if (o.v !== 1 || (o.kind !== 'text' && o.kind !== 'wipe' && o.kind !== 'image') || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
+    if (o.v !== 1 || (o.kind !== 'text' && o.kind !== 'wipe' && o.kind !== 'image' && o.kind !== 'voice') || !ints('sent', 'tl', 'ql') || (o.lang !== 'en' && o.lang !== 'es')) return null;
     if (!fromB64u(o.mid, 16) || (o.qmid !== null && !fromB64u(o.qmid, 16))) return null;
     const tl = o.tl as number, ql = o.ql as number;
-    const maxTl = o.kind === 'image' ? MAX_IMAGE_BYTES : 4 * MAX_TEXT_CHARS;
+    const maxTl = o.kind === 'image' ? MAX_IMAGE_BYTES : o.kind === 'voice' ? MAX_VOICE_BYTES : 4 * MAX_TEXT_CHARS;
     if (4 + ml + tl + ql !== b.length || tl > maxTl || ql > 4 * MAX_TEXT_CHARS) return null;
     if ((ql > 0) !== (o.qmid !== null)) return null;
     if (o.kind === 'wipe' && (tl !== 0 || ql !== 0 || o.qmid !== null)) return null; // a control message carries no user data
     if (o.kind === 'image' && (ql !== 0 || o.qmid !== null)) return null; // no quoting a photo
+    if (o.kind === 'voice' && (ql !== 0 || o.qmid !== null)) return null; // no quoting a voice note
     const text = Buffer.from(b.subarray(4 + ml, 4 + ml + tl));
     const quote = ql > 0 ? Buffer.from(b.subarray(4 + ml + tl)) : null;
     return { meta: o as unknown as Meta, text, quote };

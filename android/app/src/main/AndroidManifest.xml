@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Owner decision 2026-11-09: listen-once voice notes, recorded with the device mic. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Owner decision 2026-11-09: keep the relay connected with the app closed (ChatForegroundService),
          accepting the always-visible notification Android requires for this. There is no
          Google-free way to wake the app only on demand (FCM is what solves that, and E3 rules it out).

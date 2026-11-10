@@ -1,6 +1,8 @@
 package com.fcyber.chat.feature.chat
 
 import android.graphics.BitmapFactory
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +60,16 @@ fun ConversationScreen(
      * step that could be called twice. Returns null if already opened/expired/unknown. */
     onOpenImage: (mid: String) -> ByteArray? = { null },
     onPickImage: () -> Unit = {},
+    isVoice: (mid: String) -> Boolean = { false },
+    /** Same one-shot contract as [onOpenImage], for a listen-once voice note. */
+    onOpenVoice: (mid: String) -> ByteArray? = { null },
+    /** `:app` owns the actual `MediaRecorder` (needs a real `Context`) -- this screen only knows
+     * "recording in progress" / "stopped, here are the bytes to send" / "cancelled, discard". */
+    isRecordingVoice: Boolean = false,
+    recordingSecondsLeft: Int = 0,
+    onStartRecordingVoice: () -> Unit = {},
+    onStopRecordingVoice: () -> Unit = {},
+    onCancelRecordingVoice: () -> Unit = {},
     ttlSeconds: Int = 30,
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
@@ -65,9 +78,14 @@ fun ConversationScreen(
     // cleared (dismissed or the ttl countdown below runs out); the real deletion already happened
     // in `Disappear` the moment `onOpenImage` returned these bytes, this is just the visible timer.
     var viewingImage by remember { mutableStateOf<ByteArray?>(null) }
+    // Same, for a voice note already handed over by `onOpenVoice` -- played once, from memory.
+    var viewingVoice by remember { mutableStateOf<ByteArray?>(null) }
 
     viewingImage?.let { bytes ->
         ImageViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingImage = null })
+    }
+    viewingVoice?.let { bytes ->
+        VoiceViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingVoice = null })
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -104,6 +122,13 @@ fun ConversationScreen(
                         // exists to enforce (see Labels.kt), so re-viewing is structurally
                         // impossible from this screen, not just something the UI happens not to do.
                         item is ViewItem.Msg && isImage(item.mid) -> Text(imageOpenedLabel(item.status, lang))
+                        item is ViewItem.Msg && isUnopenedIncoming(item) && isVoice(item.mid) ->
+                            Text(
+                                tapToOpenVoiceLabel(lang),
+                                modifier = Modifier.clickable { onOpenVoice(item.mid)?.let { viewingVoice = it } },
+                            )
+                        // Same "label, never the bytes" rule as isImage above.
+                        item is ViewItem.Msg && isVoice(item.mid) -> Text(voiceOpenedLabel(item.status, lang))
                         item is ViewItem.Msg -> {
                             Column(modifier = Modifier.clickable(enabled = item.dir == Dir.IN) { onSetQuote(item.mid) }) {
                                 item.quote?.let { q -> Text(String(q, Charsets.UTF_8)) }
@@ -122,15 +147,24 @@ fun ConversationScreen(
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-            TextButton(onClick = onPickImage) { Text("📷") }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                label = { Text(t(ChatKey.MESSAGE_HINT)) },
-                modifier = Modifier.weight(1f),
-            )
-            Button(enabled = draft.isNotBlank(), onClick = onSend) { Text(t(ChatKey.SEND_BUTTON)) }
+        if (isRecordingVoice) {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("🎙️ " + t(ChatKey.RECORDING_LABEL) + " ${recordingSecondsLeft}s", modifier = Modifier.weight(1f))
+                TextButton(onClick = onCancelRecordingVoice) { Text(t(ChatKey.CANCEL_RECORD_BUTTON)) }
+                Button(onClick = onStopRecordingVoice) { Text(t(ChatKey.STOP_RECORD_BUTTON)) }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                TextButton(onClick = onPickImage) { Text("📷") }
+                TextButton(onClick = onStartRecordingVoice) { Text("🎤") }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    label = { Text(t(ChatKey.MESSAGE_HINT)) },
+                    modifier = Modifier.weight(1f),
+                )
+                Button(enabled = draft.isNotBlank(), onClick = onSend) { Text(t(ChatKey.SEND_BUTTON)) }
+            }
         }
     }
 }
@@ -164,6 +198,68 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
                 )
             }
             Text("$remaining s", modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+/**
+ * [MediaDataSource] wrapping a plain in-memory [ByteArray] -- lets [MediaPlayer] read a voice
+ * note straight from the decrypted bytes [Disappear][com.fcyber.chat.feature.messaging.Disappear]
+ * already handed over, so the plaintext audio is never written to disk at all here (recording,
+ * unlike playback, has no such choice -- see `:app`'s `VoiceRecorder`, which deletes its own file
+ * immediately after reading it back).
+ */
+private class ByteArrayMediaDataSource(private val bytes: ByteArray) : MediaDataSource() {
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position >= bytes.size) return -1
+        val n = minOf(size, bytes.size - position.toInt())
+        System.arraycopy(bytes, position.toInt(), buffer, offset, n)
+        return n
+    }
+    override fun getSize(): Long = bytes.size.toLong()
+    override fun close() {}
+}
+
+/**
+ * Listen-once voice note (owner decision 2026-11-09, same model as [ImageViewerDialog]). [bytes]
+ * were already handed over by `Disappear.open()` -- the real deletion timer is already running;
+ * this dialog plays the note once and dismisses itself the moment playback ends OR the ttl
+ * countdown reaches zero, whichever comes first (recorded notes are capped at
+ * `InnerWire.MAX_VOICE_SECONDS`, well under the smaller selectable ttl, so in practice playback
+ * always finishes first -- the countdown is the same safety net [ImageViewerDialog] has, not the
+ * normal path).
+ */
+@Composable
+private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -> Unit) {
+    var remaining by remember { mutableStateOf(ttlSeconds) }
+    val player = remember { MediaPlayer() }
+
+    DisposableEffect(bytes) {
+        player.setDataSource(ByteArrayMediaDataSource(bytes))
+        player.setOnCompletionListener { onDismiss() }
+        player.setOnPreparedListener { it.start() }
+        player.prepareAsync()
+        onDispose {
+            try {
+                player.stop()
+            } catch (_: Exception) {
+            }
+            player.release()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (remaining > 0) {
+            delay(1000)
+            remaining--
+        }
+        onDismiss()
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("🔊")
+                Text("$remaining s", modifier = Modifier.padding(16.dp))
+            }
         }
     }
 }

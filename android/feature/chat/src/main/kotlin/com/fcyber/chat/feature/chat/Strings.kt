@@ -7,6 +7,7 @@ enum class ChatKey {
     DELETE_CHAT_BUTTON, DELETE_CHAT_CONFIRM_PROMPT, DELETE_CHAT_CONFIRM_YES, DELETE_CHAT_CONFIRM_NO,
     REPLYING_TO, CANCEL_REPLY, RENAME_BUTTON,
     TAP_TO_OPEN_IMAGE, IMAGE_SENT, IMAGE_VIEWED,
+    TAP_TO_OPEN_VOICE, VOICE_SENT, VOICE_HEARD, RECORDING_LABEL, RECORD_BUTTON, STOP_RECORD_BUTTON, CANCEL_RECORD_BUTTON,
 }
 
 /** Hand-rolled i18n, same reasoning as `feature.onboarding.OnboardingStrings`. */
@@ -36,6 +37,13 @@ object ChatStrings {
         ChatKey.TAP_TO_OPEN_IMAGE to "Photo - tap to view (once only)",
         ChatKey.IMAGE_SENT to "Photo sent",
         ChatKey.IMAGE_VIEWED to "Photo viewed",
+        ChatKey.TAP_TO_OPEN_VOICE to "Voice note - tap to listen (once only)",
+        ChatKey.VOICE_SENT to "Voice note sent",
+        ChatKey.VOICE_HEARD to "Voice note heard",
+        ChatKey.RECORDING_LABEL to "Recording...",
+        ChatKey.RECORD_BUTTON to "Record",
+        ChatKey.STOP_RECORD_BUTTON to "Send",
+        ChatKey.CANCEL_RECORD_BUTTON to "Cancel",
     )
 
     val es: Map<ChatKey, String> = mapOf(
@@ -63,6 +71,13 @@ object ChatStrings {
         ChatKey.TAP_TO_OPEN_IMAGE to "Foto - toca para verla (una sola vez)",
         ChatKey.IMAGE_SENT to "Foto enviada",
         ChatKey.IMAGE_VIEWED to "Foto vista",
+        ChatKey.TAP_TO_OPEN_VOICE to "Nota de voz - toca para escucharla (una sola vez)",
+        ChatKey.VOICE_SENT to "Nota de voz enviada",
+        ChatKey.VOICE_HEARD to "Nota de voz escuchada",
+        ChatKey.RECORDING_LABEL to "Grabando...",
+        ChatKey.RECORD_BUTTON to "Grabar",
+        ChatKey.STOP_RECORD_BUTTON to "Enviar",
+        ChatKey.CANCEL_RECORD_BUTTON to "Cancelar",
     )
 
     fun t(lang: String, key: ChatKey): String = (if (lang == "es") es else en)[key]!!
