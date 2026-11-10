@@ -141,9 +141,9 @@ class MainActivity : ComponentActivity() {
             // Same reasoning as scanErrorLabel's "network_error" case further down: never show a
             // raw exception's own .message (technical, often long) -- ChatSession already
             // normalizes a connectivity failure to ChatError("network_error") before it gets here.
-            fun friendlySendError(prefix: String, e: Exception): String =
+            fun friendlySendError(prefix: String, e: Throwable): String =
                 if (e.message == "network_error") "No hay conexión a internet. Conéctate y volvé a intentar."
-                else "$prefix: ${e.message ?: e.toString()}"
+                else "$prefix: ${e::class.simpleName}: ${e.message ?: "(sin mensaje)"}"
 
             var imageError by remember { mutableStateOf<String?>(null) }
 
@@ -175,6 +175,13 @@ class MainActivity : ComponentActivity() {
                 if (s != null && peer != null && uri != null) {
                     pendingImageUri = null
                     imageError = null
+                    // Diagnostic instrumentation added 2026-11-10: after several real-device
+                    // reports of "selecciona pero nunca se envía" that survived multiple targeted
+                    // fixes, this now distinguishes "nothing happened" from "it failed with X"
+                    // from "it actually worked" -- `catch (e: Exception)` alone misses
+                    // OutOfMemoryError (a real risk decoding a large camera photo's bitmap, even
+                    // with inSampleSize) and any other non-Exception Throwable, so those were
+                    // being silently swallowed by the coroutine machinery with nothing shown here.
                     ChatForegroundService.launchDurable {
                         try {
                             val compressed = ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
@@ -182,8 +189,9 @@ class MainActivity : ComponentActivity() {
                                 imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
                             } else {
                                 s.sendImage(peer, compressed)
+                                imageError = "✓ Foto enviada (${compressed.size / 1024} KB)"
                             }
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             imageError = friendlySendError("No se pudo enviar la foto", e)
                         }
                     }
@@ -228,7 +236,8 @@ class MainActivity : ComponentActivity() {
                 ChatForegroundService.launchDurable {
                     try {
                         s.sendVoice(peer, bytes)
-                    } catch (e: Exception) {
+                        voiceError = "✓ Nota de voz enviada (${bytes.size / 1024} KB)"
+                    } catch (e: Throwable) {
                         voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
                     }
                 }
@@ -738,7 +747,7 @@ class MainActivity : ComponentActivity() {
                                                         ChatForegroundService.launchDurable {
                                                             try {
                                                                 s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
-                                                            } catch (e: Exception) {
+                                                            } catch (e: Throwable) {
                                                                 sendError = friendlySendError("No se pudo enviar", e)
                                                             }
                                                         }
