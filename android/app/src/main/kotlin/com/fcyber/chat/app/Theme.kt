@@ -104,6 +104,20 @@ fun FCyberChatTheme(themeMode: ThemeMode, accent: AccentColor, content: @Composa
         val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDark
+        // Reported 2026-11-09 on a real S25 after the fix above: battery/signal icons recolored
+        // correctly, but the clock specifically stayed invisible in dark mode. The modern
+        // WindowInsetsControllerCompat call above is the documented way to do this, but some OEM
+        // skins (Samsung's One UI among them) are known to only repaint the status-bar clock from
+        // the legacy `View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR` bit, not the newer insets-controller
+        // path, when it's set after the window already exists rather than at creation. Setting
+        // both is the standard workaround -- belt and suspenders, since the legacy call is a
+        // no-op on versions/skins where the first call already worked.
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (useDark) {
+            window.decorView.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+        } else {
+            window.decorView.systemUiVisibility or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        }
     }
 
     MaterialTheme(colorScheme = scheme, content = content)
