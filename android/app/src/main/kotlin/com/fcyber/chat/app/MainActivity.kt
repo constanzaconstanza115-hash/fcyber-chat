@@ -160,6 +160,14 @@ class MainActivity : ComponentActivity() {
             // session+peer to be ready before actually processing it -- however long that takes.
             var pendingImageUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
 
+            // Real bug found 2026-11-10 (reported: "the coroutine scope left the composition",
+            // nothing sent): this LaunchedEffect's own coroutine is tied to ITS keys
+            // (session/currentPeer/pendingImageUri) -- clearing pendingImageUri as the first
+            // step, right here inside the effect it's a key of, cancels and restarts the effect
+            // immediately, aborting whatever compress/send call was already in flight. The actual
+            // work now runs on ChatForegroundService.launchDurable instead, which survives both
+            // that restart and the Activity being torn down entirely -- this effect's only job is
+            // deciding WHEN it's safe to hand the picked photo off, not doing the work itself.
             LaunchedEffect(session, currentPeer, pendingImageUri) {
                 val s = session
                 val peer = currentPeer
@@ -167,17 +175,17 @@ class MainActivity : ComponentActivity() {
                 if (s != null && peer != null && uri != null) {
                     pendingImageUri = null
                     imageError = null
-                    try {
-                        val compressed = withContext(Dispatchers.IO) {
-                            ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
+                    ChatForegroundService.launchDurable {
+                        try {
+                            val compressed = ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
+                            if (compressed == null) {
+                                imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
+                            } else {
+                                s.sendImage(peer, compressed)
+                            }
+                        } catch (e: Exception) {
+                            imageError = friendlySendError("No se pudo enviar la foto", e)
                         }
-                        if (compressed == null) {
-                            imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
-                        } else {
-                            withContext(Dispatchers.IO) { s.sendImage(peer, compressed) }
-                        }
-                    } catch (e: Exception) {
-                        imageError = friendlySendError("No se pudo enviar la foto", e)
                     }
                 }
             }
@@ -214,9 +222,12 @@ class MainActivity : ComponentActivity() {
                     voiceError = "No se pudo enviar: no hay una conversación abierta todavía"
                     return
                 }
-                coroutineScope.launch {
+                // Same reasoning as the photo path above: runs on the service's durable scope,
+                // not the Activity's rememberCoroutineScope(), so it survives the Activity being
+                // torn down mid-send.
+                ChatForegroundService.launchDurable {
                     try {
-                        withContext(Dispatchers.IO) { s.sendVoice(peer, bytes) }
+                        s.sendVoice(peer, bytes)
                     } catch (e: Exception) {
                         voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
                     }
@@ -722,11 +733,11 @@ class MainActivity : ComponentActivity() {
                                                         draft = ""
                                                         quotingMid = null
                                                         sendError = null
-                                                        coroutineScope.launch {
+                                                        // Same reasoning as the photo/voice sends: durable scope, survives the
+                                                        // Activity being torn down mid-send (see ChatForegroundService.launchDurable).
+                                                        ChatForegroundService.launchDurable {
                                                             try {
-                                                                withContext(Dispatchers.IO) {
-                                                                    s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
-                                                                }
+                                                                s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
                                                             } catch (e: Exception) {
                                                                 sendError = friendlySendError("No se pudo enviar", e)
                                                             }

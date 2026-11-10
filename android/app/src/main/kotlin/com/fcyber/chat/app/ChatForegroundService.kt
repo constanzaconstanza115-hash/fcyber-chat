@@ -51,6 +51,27 @@ class ChatForegroundService : Service() {
 
         /** Suspends until the service has created its one real session -- `MainActivity` calls this right after starting the service. */
         suspend fun awaitSession(): ChatSession = sessionDeferred.await()
+
+        /**
+         * Real bug found 2026-11-10 (reported: sending a photo or voice note failed with "the
+         * coroutine scope left the composition", and nothing sent at all): `MainActivity` used to
+         * launch the actual compress+send work on `rememberCoroutineScope()`, a scope tied to the
+         * ACTIVITY's own composition. Opening the system Camera/Gallery (or just Android killing
+         * the Activity's process in the background on a real, memory-constrained phone) can tear
+         * that composition down mid-flight, cancelling the coroutine before the send completes --
+         * with no way for the send to ever finish once that happens. This service is a foreground
+         * service specifically so the relay connection survives exactly that kind of background
+         * killing; routing sends through its own `serviceScope` (tied to the SERVICE's lifecycle,
+         * not the Activity's) means a send started here keeps running even if the screen that
+         * started it gets torn down and rebuilt in the meantime. Falls back to a short-lived scope
+         * only if the service somehow isn't running (should not normally happen -- MainActivity
+         * always starts it before this could be called).
+         */
+        private var runningInstance: ChatForegroundService? = null
+        fun launchDurable(block: suspend () -> Unit) {
+            val scope = runningInstance?.serviceScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scope.launch { block() }
+        }
     }
 
     private val binder = object : Binder() {}
@@ -61,6 +82,7 @@ class ChatForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runningInstance = this
         createNotificationChannels()
         // startForeground must happen synchronously in onCreate (Android requires it within a
         // few seconds of the start request) -- but ChatSession's own constructor does blocking
@@ -150,6 +172,7 @@ class ChatForegroundService : Service() {
 
     override fun onDestroy() {
         updateCheckJob?.cancel()
+        if (runningInstance === this) runningInstance = null
         super.onDestroy()
     }
 }
