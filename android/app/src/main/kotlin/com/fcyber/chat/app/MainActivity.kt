@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.fcyber.chat.app
 
 import android.content.Intent
@@ -13,11 +15,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -100,6 +118,7 @@ class MainActivity : ComponentActivity() {
             var renameDraft by remember { mutableStateOf("") }
             var updating by remember { mutableStateOf(false) }
             var updateError by remember { mutableStateOf<String?>(null) }
+            var showLegalDialog by remember { mutableStateOf(false) }
 
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
@@ -226,17 +245,95 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Surface(color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                OnboardingStrings.t(lang, OnboardingKey.TEST_BUILD_BANNER) + " -- v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                color = MaterialTheme.colorScheme.onError,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-
+                    if (showLegalDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showLegalDialog = false },
+                            title = { Text("Aviso legal -- v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") },
+                            text = { Text(OnboardingStrings.t(lang, OnboardingKey.CONSENT_BODY)) },
+                            confirmButton = { TextButton(onClick = { showLegalDialog = false }) { Text("Cerrar") } },
+                        )
+                    }
+                    Scaffold(
+                        topBar = {
+                            Column {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.fillMaxWidth().clickable { showLegalDialog = true },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Info, contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onError,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            "  Versión de prueba -- toca para ver el aviso legal",
+                                            color = MaterialTheme.colorScheme.onError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+                                TopAppBar(
+                                    title = {
+                                        Text(
+                                            when (screen) {
+                                                "qr" -> "Mi QR"
+                                                "settings" -> "Ajustes"
+                                                "scan" -> "Agregar contacto"
+                                                "conversation" -> contacts.firstOrNull { it.peerUuid == currentPeer }?.alias ?: "Chat"
+                                                else -> "FCyber Chat"
+                                            },
+                                        )
+                                    },
+                                    navigationIcon = {
+                                        if (screen != "home") {
+                                            IconButton(onClick = { screen = "home" }) {
+                                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        bottomBar = {
+                            if (screen == "home" || screen == "qr" || screen == "settings") {
+                                NavigationBar {
+                                    NavigationBarItem(
+                                        selected = screen == "home",
+                                        onClick = { screen = "home" },
+                                        icon = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                                        label = { Text("Chats") },
+                                    )
+                                    NavigationBarItem(
+                                        selected = screen == "qr",
+                                        onClick = { screen = "qr" },
+                                        icon = { Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null) },
+                                        label = { Text("Mi QR") },
+                                    )
+                                    NavigationBarItem(
+                                        selected = screen == "settings",
+                                        onClick = { screen = "settings" },
+                                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                        label = { Text("Ajustes") },
+                                    )
+                                }
+                            }
+                        },
+                        floatingActionButton = {
+                            if (screen == "home") {
+                                FloatingActionButton(onClick = {
+                                    scanError = null
+                                    scanAttempt += 1
+                                    screen = "scan"
+                                }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
+                            }
+                        },
+                    ) { innerPadding ->
+                    Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                         renamingPeer?.let { peerUuid ->
                             Surface(color = androidx.compose.ui.graphics.Color(0xFF2E7D6B), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -295,28 +392,6 @@ class MainActivity : ComponentActivity() {
                                         }) { Text("Actualizar") }
                                     }
                                     updateError?.let { Text(it, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall) }
-                                }
-                            }
-                        }
-
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text("FCyber Chat", style = MaterialTheme.typography.titleMedium)
-                            // A stacked title+buttons layout, not one wide Row, so this never gets clipped on a
-                            // narrower screen/density (found 2026-11-09: "Ajustes" didn't fit on a real S25).
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (screen != "home") {
-                                    TextButton(onClick = { screen = "home" }) { Text("Atrás") }
-                                } else {
-                                    TextButton(onClick = {
-                                        scanError = null
-                                        scanAttempt += 1
-                                        screen = "scan"
-                                    }) { Text("Agregar") }
-                                    TextButton(onClick = { screen = "qr" }) { Text("Mi QR") }
-                                    TextButton(onClick = { screen = "settings" }) { Text("Ajustes") }
                                 }
                             }
                         }
@@ -470,8 +545,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     }
+                    }
                 }
             }
         }
     }
 }
+

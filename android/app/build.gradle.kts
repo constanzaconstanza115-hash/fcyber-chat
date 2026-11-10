@@ -13,8 +13,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.11.0-dev"
+        versionCode = 12
+        versionName = "0.12.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -85,6 +85,12 @@ dependencies {
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+    // Only the small icons-core artifact (Add/Settings/Info/ArrowBack live there), never
+    // material-icons-extended: it bundles ~2000 icons as Kotlin classes, and without R8 shrinking
+    // (isMinifyEnabled = false) every one of them ships in the dex -- found 2026-11-09, added
+    // ~33MB to the debug APK for 2 icons (Chat, QrCode) that aren't in icons-core. Those two get
+    // their own small vector drawables instead (res/drawable/ic_*.xml).
+    implementation(libs.compose.material.icons.core)
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation(libs.junit5.jupiter)
