@@ -36,6 +36,11 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.androidx.activity.compose)
+    // Only the small icons-core artifact (Send lives there); material-icons-extended bundles
+    // ~2000 icons as Kotlin classes and without R8 shrinking adds ~33MB to the debug APK for
+    // icons not in core (found 2026-11-09, app/build.gradle.kts) -- Mic/Camera/Image get their
+    // own small vector drawables instead (res/drawable/ic_*.xml).
+    implementation(libs.compose.material.icons.core)
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation(libs.junit5.jupiter)

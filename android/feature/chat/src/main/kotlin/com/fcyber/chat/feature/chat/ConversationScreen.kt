@@ -13,7 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.fcyber.chat.feature.messaging.Dir
@@ -159,17 +168,42 @@ fun ConversationScreen(
                 Button(onClick = onStopRecordingVoice) { Text(t(ChatKey.STOP_RECORD_BUTTON)) }
             }
         } else {
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                TextButton(onClick = onTakePhoto) { Text("📸") }
-                TextButton(onClick = onPickImage) { Text("🖼️") }
-                TextButton(onClick = onStartRecordingVoice) { Text("🎤") }
+            // Real bug found 2026-11-10 (reported: three icon buttons crammed in front of the
+            // text field left "no hay como escribir" on a real phone -- the row simply didn't
+            // fit). WhatsApp's own layout is the fix, not just smaller icons: ONE attach button
+            // (a small menu, not two separate buttons) + the text field + ONE button that morphs
+            // between mic and send depending on whether there's a draft, instead of three
+            // always-visible icons competing with the field for width.
+            var showAttachMenu by remember { mutableStateOf(false) }
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
+                Box {
+                    IconButton(onClick = { showAttachMenu = true }) { Icon(Icons.Filled.Add, contentDescription = null) }
+                    DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(t(ChatKey.TAKE_PHOTO_BUTTON)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = null) },
+                            onClick = { showAttachMenu = false; onTakePhoto() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t(ChatKey.PICK_PHOTO_BUTTON)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_photo), contentDescription = null) },
+                            onClick = { showAttachMenu = false; onPickImage() },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = onDraftChange,
-                    label = { Text(t(ChatKey.MESSAGE_HINT)) },
-                    modifier = Modifier.weight(1f),
+                    placeholder = { Text(t(ChatKey.MESSAGE_HINT)) },
+                    shape = RoundedCornerShape(24.dp),
+                    maxLines = 4,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
-                Button(enabled = draft.isNotBlank(), onClick = onSend) { Text(t(ChatKey.SEND_BUTTON)) }
+                if (draft.isBlank()) {
+                    IconButton(onClick = onStartRecordingVoice) { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) }
+                } else {
+                    IconButton(onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) }
+                }
             }
         }
     }
