@@ -201,7 +201,11 @@ class MainActivity : ComponentActivity() {
                                 imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
                             } else {
                                 s.sendImage(peer, compressed)
-                                imageError = "✓ Foto enviada (${compressed.size / 1024} KB)"
+                                // Owner decision 2026-11-10: the "✓ Foto enviada" diagnostic text
+                                // was only ever meant to tell success from silent failure while
+                                // chasing the real bug (found and fixed) -- it had no way to clear
+                                // itself, so it just sat on screen forever. Now that send+receive
+                                // are both confirmed working, a successful send says nothing at all.
                             }
                         } catch (e: Throwable) {
                             imageError = friendlySendError("No se pudo enviar la foto", e)
@@ -248,7 +252,8 @@ class MainActivity : ComponentActivity() {
                 ChatForegroundService.launchDurable {
                     try {
                         s.sendVoice(peer, bytes)
-                        voiceError = "✓ Nota de voz enviada (${bytes.size / 1024} KB)"
+                        // Same reasoning as the photo path: no more leftover "✓ enviada" text
+                        // with no way to clear itself, now that this is confirmed working.
                     } catch (e: Throwable) {
                         voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
                     }
