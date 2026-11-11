@@ -102,9 +102,15 @@ fun ConversationScreen(
         VoiceViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingVoice = null })
     }
 
+    // Owner decision 2026-11-10: the fixed "los mensajes se borran..." notice repeated on every
+    // single conversation screen, permanently, was clutter -- it now only shows once, briefly, on
+    // the home screen when the app opens (see MainActivity). The "N mensajes abiertos y borrados"
+    // counter placeholders were judged useless noise too, so Gone/Expired items are filtered out
+    // of the list entirely below; PeerWiped (an actual event, not a running count) still shows.
+    val itemsSinContador = items.filter { it !is ViewItem.Gone && it !is ViewItem.Expired }
+
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-            Text(t(ChatKey.FIXED_NOTICE), modifier = Modifier.weight(1f))
+        Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
             if (!confirmingDelete) {
                 TextButton(onClick = { confirmingDelete = true }) { Text(t(ChatKey.DELETE_CHAT_BUTTON)) }
             }
@@ -118,7 +124,7 @@ fun ConversationScreen(
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            items(items) { item ->
+            items(itemsSinContador) { item ->
                 Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     // See rowKind's doc comment (Labels.kt): the photo/voice checks must come
                     // before the generic "unopened message" one, or a voice note gets opened as

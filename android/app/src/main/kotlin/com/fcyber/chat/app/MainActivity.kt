@@ -111,6 +111,18 @@ class MainActivity : ComponentActivity() {
             // reasoning applies to voice notes (`isRecordingVoice`/`recordingSecondsLeft` don't
             // need this -- recording never leaves this Activity to another one).
             var screen by rememberSaveable { mutableStateOf("home") }
+
+            // Owner decision 2026-11-10: replaces the old permanent "los mensajes se borran..."
+            // notice that used to repeat on every single conversation screen -- a small, temporary
+            // banner on the home screen, once per app open, instead of a fixed line shown forever
+            // everywhere. `remember` (not rememberSaveable, not hoisted into the home-screen branch
+            // itself) so it starts true exactly once per cold start/process, regardless of how many
+            // times the user navigates back to "home" afterward, and resets on the next real launch.
+            var mostrarAvisoInicio by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) {
+                delay(4000)
+                mostrarAvisoInicio = false
+            }
             var alias by remember { mutableStateOf("") }
 
             var session by remember { mutableStateOf<ChatSession?>(null) }
@@ -765,6 +777,15 @@ class MainActivity : ComponentActivity() {
                                 // child state" side effect.
                                 @Suppress("UNUSED_EXPRESSION") disappearTick
                                 run {
+                                    if (mostrarAvisoInicio) {
+                                        Text(
+                                            "Los mensajes se borran después de verse",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                                                .clickable { mostrarAvisoInicio = false },
+                                        )
+                                    }
                                     if (contacts.isEmpty()) {
                                         Column(modifier = Modifier.padding(24.dp)) {
                                             Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")

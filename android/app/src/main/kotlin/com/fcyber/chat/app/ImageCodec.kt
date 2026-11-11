@@ -44,10 +44,24 @@ object ImageCodec {
         0f // no/unreadable EXIF: send it as-is rather than fail the whole photo over orientation
     }
 
-    /** Returns null if the picked file can't be decoded as an image at all. */
+    /**
+     * Returns null if the picked file can't be decoded as an image at all.
+     *
+     * Real bug found 2026-11-11: this always returned null, for EVERY photo, from the very first
+     * version of this function -- `resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,
+     * null, bounds) } ?: return null` looks like "return null if the stream couldn't be opened",
+     * but `decodeStream` is DOCUMENTED to always return null itself when `inJustDecodeBounds` is
+     * true (that's how bounds-only probing works -- it fills `bounds.outWidth`/`outHeight` as a
+     * side effect instead of decoding pixels). Kotlin's `?:` can't tell "the stream was null" apart
+     * from "the stream opened fine and the block's last expression happened to BE null", so this
+     * treated the normal, successful outcome as a failure and short-circuited to `return null`
+     * before ever reaching the very next line's real check (`bounds.outWidth <= 0`). The two checks
+     * are split apart below so a genuinely unreadable `uri` is the only thing that returns null here.
+     */
     fun compress(resolver: ContentResolver, uri: Uri, maxBytes: Int): ByteArray? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        val boundsStream = resolver.openInputStream(uri) ?: return null
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val rotation = exifRotationDegrees(resolver, uri)
 
