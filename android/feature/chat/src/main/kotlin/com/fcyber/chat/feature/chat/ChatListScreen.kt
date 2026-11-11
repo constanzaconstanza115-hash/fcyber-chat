@@ -13,10 +13,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -25,11 +30,29 @@ import com.fcyber.chat.feature.messaging.Preview
 
 data class ChatListItem(val peerUuid: String, val alias: String, val preview: Preview)
 
-/** [onRenamePeer] is optional so a caller that doesn't support local nicknames yet (or a future read-only view) can omit it. */
+/**
+ * [onRenamePeer] is optional so a caller that doesn't support local nicknames yet (or a future
+ * read-only view) can omit it. The search box filters [items] by [ChatListItem.alias] purely
+ * in memory on the device -- nothing is sent anywhere, same as the alias itself already being
+ * local-only (owner decision 2026-11-09: nicknames never leave the device).
+ */
 @Composable
 fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String) -> Unit, onRenamePeer: ((String) -> Unit)? = null) {
+    var busqueda by remember { mutableStateOf("") }
+    val filtrados = if (busqueda.isBlank()) items else items.filter { it.alias.contains(busqueda, ignoreCase = true) }
+
+    if (items.size > 5) {
+        OutlinedTextField(
+            value = busqueda,
+            onValueChange = { busqueda = it },
+            placeholder = { Text(if (lang == "es") "Buscar contacto" else "Search contact") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+
     LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        items(items, key = { it.peerUuid }) { item ->
+        items(filtrados, key = { it.peerUuid }) { item ->
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
