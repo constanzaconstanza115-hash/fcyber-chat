@@ -4,15 +4,20 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /**
  * SQLCipher schema (PRODUCTION_PLAN.md B.2/A6): identity, sessions, prekeys, contacts/pins,
- * settings. Deliberately NO message tables in this phase -- `TABLES` below is also the input to
- * a static test asserting that.
+ * settings. No table ever holds an OPENED message or message history. The one exception, owner
+ * decision E2 (2026-11-07, "mensajes sin abrir cifrados en el teléfono máximo 1 hora"), is
+ * `unopened`: a received message that has not been opened yet, kept (inside this encrypted file,
+ * secure_delete on) at most 1 hour and deleted the moment it is opened -- so it survives Android
+ * killing the app instead of being lost (audit 2026-11-12). `outbox` holds only already-sealed
+ * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 2
+    const val VERSION = 3
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
         "kyber_prekeys", "kyber_used_triples", "contacts", "consent", "profile",
+        "unopened", "outbox",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -104,12 +109,45 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    )
+    ) + V3_STATEMENTS
+
+    /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
+    private val V3_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE unopened (
+                mid TEXT PRIMARY KEY,
+                peer TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                quote_payload BLOB,
+                queued_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE outbox (
+                wire_mid BLOB PRIMARY KEY,
+                to_inbox BLOB NOT NULL,
+                sealed BLOB NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
+     * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
+     * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
+     * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
+     * stepping it never actually ran the statement, so it now steps it. (2) `secure_delete` is a
+     * per-connection setting, not stored in the file, so setting it once at creation only covered
+     * the very first session; [ChatDatabase.onOpen] now calls this on every open.
+     */
+    fun enableSecureDelete(db: SQLiteDatabase) {
+        db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+    }
 
     fun create(db: SQLiteDatabase) {
-        // PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
-        // device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
-        db.rawQuery("PRAGMA secure_delete = ON", null).close()
+        enableSecureDelete(db)
         for (sql in CREATE_STATEMENTS) db.execSQL(sql)
     }
 
@@ -125,6 +163,10 @@ object Schema {
     fun migrate(db: SQLiteDatabase, oldVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE contacts ADD COLUMN nickname TEXT")
+        }
+        if (oldVersion < 3) {
+            enableSecureDelete(db)
+            for (sql in V3_STATEMENTS) db.execSQL(sql)
         }
     }
 }

@@ -24,10 +24,17 @@ async function setup() {
     assert.deepEqual(r, { t: 'ok', for: 'listen' });
     return c;
   };
-  const sendTo = (c: WebSocket, inboxId: Buffer, mid: Buffer, body: Buffer = Buffer.from('blob')) =>
+  // Every pre-existing test sends to an inbox a real account owns; since the 2026-11-12 audit the
+  // relay refuses a `send` to an inbox nobody registered, so register it first (as `put_bundle`
+  // would). `sendRaw` skips that, for the tests of the refusal itself.
+  const sendRaw = (c: WebSocket, inboxId: Buffer, mid: Buffer, body: Buffer = Buffer.from('blob')) =>
     rpc(c, { t: 'send', to: b64uOf(inboxId), mid: b64uOf(mid), body: b64uOf(body) });
+  const sendTo = async (c: WebSocket, inboxId: Buffer, mid: Buffer, body: Buffer = Buffer.from('blob')) => {
+    if (!(await store.hasBundle(inboxId))) store._setBundleRaw(inboxId, Buffer.from('registered'));
+    return sendRaw(c, inboxId, mid, body);
+  };
   const teardown = () => { for (const c of conns) c.close(); close(); };
-  return { clock, relay, store, client, listenAs, sendTo, teardown };
+  return { clock, relay, store, client, listenAs, sendTo, sendRaw, teardown };
 }
 
 test('T1 listen, send, deliver, ack', async () => {
@@ -188,13 +195,13 @@ test('T9 three failed get_bundle per minute, then rate limited, then recovers', 
   }
 });
 
-test('T10 expiry after three hours by sweep', async () => {
+test('T10 expiry after one hour by sweep', async () => {
   const s = await setup();
   try {
     const jack = makeIdentity();
     const b = await s.client();
     await s.sendTo(b, jack.inboxId, Buffer.from('e'.repeat(16)));
-    s.clock.t += 3 * 3600_000 - 1;
+    s.clock.t += 1 * 3600_000 - 1;
     assert.equal(await s.relay.sweep(), 0);
     s.clock.t += 1;
     assert.equal(await s.relay.sweep(), 1);
@@ -327,5 +334,52 @@ test('T17 cert issuance requires auth and matches the authenticated identity', a
     assert.ok(typeof r.cert === 'string' && r.cert.length > 0);
   } finally {
     s.teardown();
+  }
+});
+
+test('T18 send to an inbox no account registered is refused and creates nothing (audit 2026-11-12)', async () => {
+  const s = await setup();
+  try {
+    const c = await s.client();
+    const ghost = Buffer.alloc(32, 7);
+    assert.deepEqual(await s.sendRaw(c, ghost, Buffer.from('g'.repeat(16))), { t: 'error', reason: 'no_inbox' });
+    assert.equal(await s.store.knownInboxCount(), 0);
+    assert.equal(await s.store.isKnownInbox(ghost), false);
+  } finally {
+    s.teardown();
+  }
+});
+
+test('T19 a uuid stays bound to the first key that used it; another key cannot claim it (audit 2026-11-12)', async () => {
+  const s = await setup();
+  try {
+    const owner = makeIdentity();
+    const thief = makeIdentity(owner.uuid);
+    const a = await s.client();
+    assert.deepEqual(await authenticate(a, owner), { t: 'ok', for: 'auth' });
+    const b = await s.client();
+    assert.deepEqual(await authenticate(b, thief), { t: 'error', reason: 'auth_failed' });
+    assert.deepEqual(await rpc(b, { t: 'cert' }), { t: 'error', reason: 'auth_required' });
+    const again = await s.client();
+    assert.deepEqual(await authenticate(again, owner), { t: 'ok', for: 'auth' });
+  } finally {
+    s.teardown();
+  }
+});
+
+test('T20 a storage error is an error reply, never a crash (audit 2026-11-12)', async () => {
+  class Boom extends MemStore {
+    override async hasBundle(): Promise<boolean> { return true; }
+    override async enqueue(): Promise<never> { throw new Error('db down'); }
+  }
+  const { port, close } = await startTestServer({ store: new Boom() });
+  const c = await connect(port);
+  try {
+    const r = await rpc(c, { t: 'send', to: b64uOf(Buffer.alloc(32, 1)), mid: b64uOf(Buffer.alloc(16, 2)), body: b64uOf(Buffer.from('x')) });
+    assert.deepEqual(r, { t: 'error', reason: 'server_error' });
+    assert.deepEqual(await rpc(c, { t: 'nope' }), { t: 'error', reason: 'bad_message' }, 'still serving after the error');
+  } finally {
+    c.close();
+    close();
   }
 });

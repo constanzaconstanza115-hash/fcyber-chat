@@ -20,11 +20,30 @@ export interface Store {
   sweep(now: number): Promise<number>;
   isKnownInbox(inboxId: Uint8Array): Promise<boolean>;
   knownInboxCount(): Promise<number>;
+  /** True if this inbox has published a bundle (i.e. a real, authenticated account owns it). */
+  hasBundle(inboxId: Uint8Array): Promise<boolean>;
+  /**
+   * Audit 2026-11-12 (impersonation): binds an account uuid to the first identity key that ever
+   * authenticated with it. Returns false if the uuid is already bound to a DIFFERENT key. No new
+   * information: every published bundle already carries the same (uuid, ik) pair.
+   */
+  bindAccount(uuid: string, ik: Uint8Array): Promise<boolean>;
 }
 
 export class MemStore implements Store {
   private bundles = new Map<string, Buf>();
   private queues = new Map<string, Map<string, { body: Buf; queuedAt: number }>>();
+  private accounts = new Map<string, Buf>();
+
+  async hasBundle(inboxId: Uint8Array): Promise<boolean> {
+    return this.bundles.has(this.key(inboxId));
+  }
+
+  async bindAccount(uuid: string, ik: Uint8Array): Promise<boolean> {
+    const old = this.accounts.get(uuid);
+    if (!old) { this.accounts.set(uuid, Buffer.from(ik)); return true; }
+    return old.equals(Buffer.from(ik));
+  }
 
   private key(b: Uint8Array): string {
     return Buffer.from(b).toString('hex');

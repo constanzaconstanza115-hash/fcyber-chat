@@ -9,18 +9,24 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.security.KeyStore
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 /** PRODUCTION_PLAN.md A8: OkHttp WebSocket client for relay protocol v2. `wss://` only. */
 sealed class RelayState {
@@ -36,6 +42,18 @@ class RelayError(val reason: String) : Exception(reason)
 
 class OutgoingSend(val to: ByteArray, val mid: ByteArray, val body: ByteArray)
 
+/**
+ * Two kinds of connection (audit 2026-11-12):
+ *  - ONE authenticated connection, signed with the own identity key: `listen` (receive), `ack`,
+ *    `put_bundle`, `cert`. The relay necessarily knows whose inbox this is.
+ *  - A fresh ANONYMOUS connection per `send` and per `get_bundle`: never authenticated, with its
+ *    own TLS context (no session resumption that could tie it to the authenticated one). Before
+ *    this, every send went over the authenticated connection, so the relay saw "identity X sent
+ *    to inbox Y" live even though sealed sender hides X inside the message -- i.e. the contact
+ *    graph. Now the relay only sees "somebody sent to inbox Y". What can still link the two is
+ *    the network address and timing; hiding that needs a network-layer mix (Tor) on top, which
+ *    only helps at all because of this split.
+ */
 class RelayClient(
     private val url: String,
     private val identity: HybridIdentity,
@@ -59,6 +77,10 @@ class RelayClient(
     var onStateChange: ((RelayState) -> Unit)? = null
     var onDeliver: ((mid: ByteArray, body: ByteArray, ageMin: Long) -> Unit)? = null
 
+    /** Increments every time the authenticated connection becomes [RelayState.Ready], so a caller can notice "new connection" without owning [onStateChange]. */
+    @Volatile var readyGeneration: Long = 0
+        private set
+
     private var ws: WebSocket? = null
     private var job: Job? = null
     private var closedByUser = false
@@ -69,9 +91,13 @@ class RelayClient(
     private val pending = ConcurrentLinkedQueue<CompletableDeferred<ServerFrame>>()
     private val sendMutex = Mutex() // serialises outgoing requests so replies can be matched by order
     private val offlineQueue = ConcurrentLinkedQueue<OutgoingSend>()
+    private val flushMutex = Mutex()
+    private val anonMutex = Mutex() // one anonymous send at a time, so messages leave in order
+    @Volatile private var retryJob: Job? = null
 
     private fun setState(s: RelayState) {
         state = s
+        if (s == RelayState.Ready) readyGeneration++
         onStateChange?.invoke(s)
     }
 
@@ -84,6 +110,7 @@ class RelayClient(
     fun close() {
         closedByUser = true
         job?.cancel()
+        retryJob?.cancel()
         ws?.close(1000, "client closing")
         ws = null
         failAllPending("closed")
@@ -95,38 +122,38 @@ class RelayClient(
         // Deliberately a no-op. Kept as a stub so callers have one place to call, not because it does anything.
     }
 
-    /** Queues if not currently connected+authenticated; flushed in order once `Ready` again. */
+    /**
+     * Fire-and-forget send with an in-memory retry queue, for callers that do not need the
+     * outcome. The app itself uses [sendNow] behind its own on-disk outbox instead, so a queued
+     * message also survives the process being killed.
+     */
     fun send(to: ByteArray, mid: ByteArray, body: ByteArray) {
-        if (state != RelayState.Ready) {
-            offlineQueue.add(OutgoingSend(to, mid, body))
-            return
-        }
-        scope.launch {
-            try {
-                request(ClientFrame.Send(to, mid, body))
-            } catch (_: Exception) {
-                offlineQueue.add(OutgoingSend(to, mid, body)) // connection dropped mid-flight: keep it for the next reconnect
-            }
-        }
+        offlineQueue.add(OutgoingSend(to, mid, body))
+        scope.launch { flushOfflineQueue() }
     }
+
+    /**
+     * One send over a fresh anonymous connection. Returns the relay's reply (`Ok`, or `Error` with
+     * a reason); throws [RelayError] when the relay could not be reached at all.
+     */
+    suspend fun sendNow(to: ByteArray, mid: ByteArray, body: ByteArray): ServerFrame =
+        anonMutex.withLock { anonRequest(ClientFrame.Send(to, mid, body)) }
+
+    /** Anonymous too: looking up someone's bundle says who you are about to talk to. */
+    suspend fun getBundle(inbox: ByteArray): ServerFrame = anonRequest(ClientFrame.GetBundle(inbox))
 
     suspend fun ack(mid: ByteArray): ServerFrame = request(ClientFrame.Ack(mid))
     suspend fun putBundle(bundle: ByteArray): ServerFrame = request(ClientFrame.PutBundle(bundle))
-    suspend fun getBundle(inbox: ByteArray): ServerFrame = request(ClientFrame.GetBundle(inbox))
     suspend fun requestCert(): ServerFrame = request(ClientFrame.Cert)
 
     private suspend fun connectLoop() {
         while (!closedByUser) {
             setState(RelayState.Connecting)
-            val opened = CompletableDeferred<Unit>()
             val closedOrFailed = CompletableDeferred<String>()
             val request = Request.Builder().url(url).build()
             val socket = httpClient.newWebSocket(
                 request,
                 object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        opened.complete(Unit)
-                    }
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         handleIncoming(text)
                     }
@@ -135,9 +162,13 @@ class RelayClient(
                     }
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         if (!closedOrFailed.isCompleted) closedOrFailed.complete(reason.ifBlank { "closed" })
+                        failAllPending("disconnected")
                     }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         if (!closedOrFailed.isCompleted) closedOrFailed.complete(t.message ?: "failure")
+                        // Without this, a connection that fails before the server's challenge
+                        // arrives left the handshake waiting forever and never reconnected.
+                        failAllPending("disconnected")
                     }
                 },
             )
@@ -147,7 +178,7 @@ class RelayClient(
                 if (authResult) {
                     reconnectAttempt = 0
                     setState(RelayState.Ready)
-                    flushOfflineQueue()
+                    scope.launch { flushOfflineQueue() }
                     closedOrFailed.await() // sleeps here until the connection drops
                 } else {
                     socket.close(1000, "auth failed")
@@ -210,16 +241,81 @@ class RelayClient(
         sendAndWait(socket, frame)
     }
 
-    private suspend fun flushOfflineQueue() {
-        while (state == RelayState.Ready) {
-            val item = offlineQueue.poll() ?: break
-            try {
-                val reply = request(ClientFrame.Send(item.to, item.mid, item.body))
-                if (reply !is ServerFrame.Ok) { offlineQueue.add(item); break }
+    // ---- anonymous one-shot connections -----------------------------------------------------
+
+    /** A brand-new client with its own TLS context per request: no shared connection pool, no TLS session cache shared with the authenticated connection. */
+    private fun anonHttpClient(): OkHttpClient {
+        val b = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        if (url.startsWith("wss://")) {
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
+            val tm = tmf.trustManagers.first { it is X509TrustManager } as X509TrustManager
+            val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
+            b.sslSocketFactory(ctx.socketFactory, tm)
+        }
+        return b.build()
+    }
+
+    private suspend fun anonRequest(frame: ClientFrame, timeoutMs: Long = 30_000): ServerFrame {
+        val client = anonHttpClient()
+        val replies = Channel<ServerFrame>(Channel.UNLIMITED)
+        val socket = client.newWebSocket(
+            Request.Builder().url(url).build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    RelayWireV2.parseServerFrame(text)?.let { replies.trySend(it) }
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    replies.close(RelayError("closed"))
+                }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    replies.close(RelayError("network_error"))
+                }
+            },
+        )
+        try {
+            return withTimeoutOrNull(timeoutMs) {
+                if (replies.receive() !is ServerFrame.Challenge) throw RelayError("unexpected_frame")
+                socket.send(String(RelayWireV2.encodeClientFrame(frame), Charsets.UTF_8))
+                replies.receive()
+            } ?: throw RelayError("timeout")
+        } catch (e: RelayError) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw RelayError("network_error")
+        } finally {
+            socket.close(1000, null)
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    /** Reasons that will never succeed on retry; anything else (no connection, busy, rate limited, recipient not registered yet) is retried. */
+    private val permanentErrors = setOf("too_big", "bad_message", "queue_full")
+
+    private suspend fun flushOfflineQueue() = flushMutex.withLock {
+        while (!closedByUser) {
+            val item = offlineQueue.peek() ?: break
+            val reply = try {
+                sendNow(item.to, item.mid, item.body)
             } catch (_: Exception) {
-                offlineQueue.add(item)
+                null
+            }
+            val done = reply is ServerFrame.Ok || (reply is ServerFrame.Error && reply.reason in permanentErrors)
+            if (!done) {
+                scheduleRetry()
                 break
             }
+            offlineQueue.poll()
+        }
+    }
+
+    private fun scheduleRetry() {
+        if (retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            delay(3_000)
+            flushOfflineQueue()
         }
     }
 

@@ -74,4 +74,8 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => { void shutdown(); });
 }
 
+// Last line of defence (audit 2026-11-12): any rejection that still escapes must not exit the
+// process. Deliberately silent -- this process never writes anything, errors included.
+process.on('unhandledRejection', () => {});
+
 void main();

@@ -13,8 +13,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.29.0-dev"
+        versionCode = 30
+        versionName = "0.30.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -29,6 +29,14 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false // enable + add R8 rules once the app has real screens (task A9+)
+            // Audit 2026-11-12: the distributed APK used to be the DEBUG build -- debuggable, so
+            // anyone with the unlocked phone and a USB cable could read the app's private files
+            // (`run-as`). This release build is not debuggable. It is signed with the SAME key the
+            // debug builds used on this machine (~/.android/debug.keystore) on purpose: a new key
+            // would make every installed phone refuse the update and force an uninstall, which
+            // destroys the user's identity and contacts. Move to a dedicated release key (kept
+            // backed up) before any public release / Play Store -- that change needs one reinstall.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

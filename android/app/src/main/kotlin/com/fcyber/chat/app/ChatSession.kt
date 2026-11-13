@@ -1,7 +1,6 @@
 package com.fcyber.chat.app
 
 import android.content.Context
-import com.fcyber.chat.core.crypto.BUNDLE_DEFAULT_TTL_MS
 import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.Pinned
@@ -15,9 +14,12 @@ import com.fcyber.chat.core.crypto.startSession
 import com.fcyber.chat.core.crypto.unseal
 import com.fcyber.chat.core.crypto.verifyHybridBundle
 import com.fcyber.chat.core.net.RelayClient
+import com.fcyber.chat.core.net.RelayState
 import com.fcyber.chat.core.store.ChatStorage
 import com.fcyber.chat.core.store.Contact
 import com.fcyber.chat.core.store.Opened
+import com.fcyber.chat.core.store.OutboxRow
+import com.fcyber.chat.core.store.UnopenedRow
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
@@ -26,19 +28,24 @@ import com.fcyber.chat.core.wire.Primitives.sha256
 import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.core.wire.RelayWireV2.ServerFrame
 import com.fcyber.chat.feature.messaging.Disappear
+import com.fcyber.chat.feature.messaging.OpenedMessage
 import com.fcyber.chat.feature.messaging.RealClock
+import com.fcyber.chat.feature.messaging.UNOPENED_TTL_MS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.signal.libsignal.metadata.certificate.SenderCertificate
+import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.kem.KEMKeyPair
 import org.signal.libsignal.protocol.kem.KEMKeyType
 import org.signal.libsignal.protocol.state.KyberPreKeyRecord
-import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import java.security.SecureRandom
 
@@ -62,18 +69,39 @@ const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
 private const val TRUST_ROOT_PUB_B64 = "BSE6KTOThAVls97RwnqNsZUtoyQ9fJFvyu8BJM0MwUkC"
 private val trustRootPub: ECPublicKey by lazy { ECPublicKey(java.util.Base64.getDecoder().decode(TRUST_ROOT_PUB_B64)) }
 
+private const val HOUR_MS = 3_600_000L
+private const val DAY_MS = 24 * HOUR_MS
+
+/** Published bundle lifetime; re-signed (same keys, new dates) well before that. Max accepted by verifyHybridBundle is 7 days. */
+private const val BUNDLE_TTL_MS = 3 * DAY_MS
+private const val BUNDLE_RESIGN_AFTER_MS = 12 * HOUR_MS
+/** Signed prekey + last-resort ML-KEM key rotation, and how long a replaced pair is kept for messages already in flight. */
+private const val PREKEY_ROTATE_MS = 7 * DAY_MS
+private const val PREKEY_GRACE_MS = 2 * DAY_MS
+/** Renew the 24h sender certificate this long before it expires (must exceed the relay's 1h queue life, so a queued message's cert is still valid on arrival). */
+private const val CERT_RENEW_MARGIN_MS = 2 * HOUR_MS
+/** Relay replies that will never succeed on retry. */
+private val PERMANENT_SEND_ERRORS = setOf("too_big", "bad_message", "queue_full", "no_inbox")
+
 /**
  * Ties the real, Keystore-backed `ChatStorage` (A6) to a real `RelayClient` (A8) and the hybrid
- * identity it needs (A4/A5) -- the wiring PRODUCTION_PLAN.md's A9 notes deliberately deferred to
- * A10. Not routed through `:core:crypto`'s `Account`/`makeBundle`/`SessionCrypto` helpers: those
- * are hard-typed to the in-memory `Stores` (A4/A5's own test/bootstrap type), and retyping them
- * to work with the real, SQLCipher-backed `SqlStores` would mean editing already-well-tested
- * crypto code for this first connectivity milestone. This builds the one bootstrap bundle the
- * same way `makeBundle` does (prekey id 1, same `PrekeyParts`/`signHybridBundle` calls -- those
- * ARE already generic, not `Account`-typed), directly against `SqlStores`, which implements the
- * same `PreKeyStore`/`SignedPreKeyStore`/`KyberPreKeyStore` interfaces `makeBundle` writes
- * through. Full prekey-pool rotation (`PrekeyManager`) is NOT wired here -- out of scope for
- * "can the app reach the real server with a real identity", worth doing before any real launch.
+ * identity it needs (A4/A5).
+ *
+ * Audit 2026-11-12 changes, each with its reason next to the code:
+ *  - ONE long-lived "static" bundle (signed prekey + last-resort ML-KEM key, no one-time EC key),
+ *    persisted, rotated weekly, re-signed every 12h. Before, every reconnect regenerated a bundle
+ *    with the SAME ids and one single one-time key: the second new contact lost their first
+ *    message, any first message in flight during a reconnect was lost, and the bundle expired
+ *    after 24h of not opening the app. The relay stores exactly one bundle per inbox, so it can't
+ *    hand a different one-time key to each sender; the static form is what Signal itself falls
+ *    back to when its one-time pool runs out (the ML-KEM part still protects the first message).
+ *  - The sender certificate (24h) is renewed before it expires; before, it was cached forever and
+ *    everything sent after hour 24 was silently discarded by the receiver.
+ *  - Scanning a QR pins the contact's identity key for libsignal too, closing the window in which
+ *    a third party could message you under that contact's id before the first real message.
+ *  - Sends go through an on-disk outbox (sealed ciphertext only) over anonymous connections, and
+ *    a relay refusal is reported instead of looking "sent". Unopened incoming messages are kept
+ *    in the encrypted database (owner decision E2, max 1 hour) so a killed app doesn't lose them.
  */
 class ChatSession(context: Context) {
     val opened: Opened = ChatStorage(context).open()
@@ -90,49 +118,48 @@ class ChatSession(context: Context) {
 
     val relay: RelayClient = RelayClient(url = STAGING_RELAY_URL, identity = identity, uuid = uuid)
 
-    /** Real-time disappearing-message state (feature:messaging A9) -- in memory only, never written to disk, same as every other client of this engine. */
+    /** Real-time disappearing-message state (feature:messaging A9) -- opened messages live only here, in memory. */
     val disappear = Disappear(RealClock)
 
-    private var cert: SenderCertificate? = null
+    @Volatile private var cert: SenderCertificate? = null
 
     /** Fires after [autoAddContactFrom] saves a new contact (with its uuid), so the UI can refresh its contact list and check for a display-name collision without polling. */
     var onContactAdded: (uuid: String) -> Unit = {}
 
     /**
-     * Fires ONLY for a real incoming text message (not for sending, opening, expiring, or wiping
-     * one -- those also fire `disappear.onChange`, which this is deliberately separate from).
-     * `ChatForegroundService` uses this alone to decide when to post the content-free "tienes un
-     * mensaje nuevo" notification, so it never fires for the owner's own actions.
+     * Fires ONLY for a real incoming message (not for sending, opening, expiring, or wiping one).
+     * `ChatForegroundService` uses this alone to decide when to post the content-free
+     * "tienes un mensaje nuevo" notification, so it never fires for the owner's own actions.
      */
     var onIncomingMessage: (peerUuid: String) -> Unit = {}
 
     /**
-     * Real bug found 2026-11-10: every incoming message used to get its OWN parallel coroutine,
-     * and sends ran in parallel too -- but libsignal's session state for a contact is one record
-     * that each encrypt/decrypt loads, advances and writes back. Two at once (most likely right
-     * after reconnecting, when the relay pushes every queued message -- e.g. a text plus a photo
-     * -- back to back; or a send overlapping a receive) could both load the same old state: the
-     * loser either failed to decrypt (two first-ever "prekey" messages racing for the same
-     * one-time prekey -> treated as permanently undecryptable, acked, gone) or saved a stale
-     * ratchet that broke the next message. Now incoming messages are handled strictly one at a
-     * time, in arrival order ([deliveries]), and every libsignal call that touches session state
-     * holds [cryptoLock].
+     * Real bug found 2026-11-10: libsignal's session state for a contact is one record that each
+     * encrypt/decrypt loads, advances and writes back, so concurrent calls corrupted it. Incoming
+     * messages are handled strictly one at a time, in arrival order ([deliveries]), and every
+     * libsignal call that touches session or prekey state holds [cryptoLock].
      */
     private val cryptoLock = Any()
     private val deliveries = Channel<Triple<ByteArray, ByteArray, Long>>(Channel.UNLIMITED)
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * `Disappear` keeps every message's bytes as opaque -- this remembers WHICH mids are photos or
+     * voice notes, purely so the UI knows to decode-as-Bitmap/play-as-audio instead of UTF-8.
+     */
+    private val imageMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val voiceMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun isImage(mid: String): Boolean = imageMids.contains(mid)
+    fun isVoice(mid: String): Boolean = voiceMids.contains(mid)
 
     init {
+        restoreUnopened()
         relay.onDeliver = { mid, body, ageMin -> deliveries.trySend(Triple(mid, body, ageMin)) }
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        bgScope.launch {
             for ((mid, body, ageMin) in deliveries) {
-                // Real bug found 2026-11-09: this used to ack unconditionally in a `finally`, so a
-                // merely TRANSIENT failure (e.g. the network blip fetching a new sender's bundle
-                // during autoAddContactFrom, more likely right at cold start) told the server the
-                // message was delivered -- it then dropped it from the queue, and the message was
-                // gone forever even though it was never actually shown. Now: only ack when
-                // handleDelivery says the message was genuinely handled (shown, or permanently
-                // undecryptable/malformed -- either way, redelivering it again would not help).
-                // Anything else stays queued and comes back on the next `listen` (reconnect).
+                // Only ack when handleDelivery says the message is genuinely done with (stored, or
+                // permanently undecryptable). Anything else stays queued on the relay and comes
+                // back on the next `listen`.
                 val handled = try {
                     handleDelivery(body, ageMin)
                 } catch (_: Throwable) {
@@ -146,58 +173,111 @@ class ChatSession(context: Context) {
                 }
             }
         }
+        bgScope.launch { housekeepingLoop() }
     }
 
-    /** Builds (and persists the private halves of) a fresh bootstrap bundle -- one prekey, id 1, same shape `makeBundle` produces. */
-    fun buildOwnBundle(now: Long = System.currentTimeMillis()): HybridBundle {
-        val idPriv = identity.classical.privateKey
-        val pk = ECKeyPair.generate()
-        stores.storePreKey(1, PreKeyRecord(1, pk))
-        val spk = ECKeyPair.generate()
-        val spkSig = idPriv.calculateSignature(spk.publicKey.serialize())
-        stores.storeSignedPreKey(1, SignedPreKeyRecord(1, now, spk, spkSig))
-        val kp = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
-        val kpkSig = idPriv.calculateSignature(kp.publicKey.serialize())
-        stores.storeKyberPreKey(1, KyberPreKeyRecord(1, now, kp, kpkSig))
-        val parts = PrekeyParts(
-            pkId = 1L, pk = pk.publicKey.serialize(),
-            spkId = 1L, spk = spk.publicKey.serialize(), spkSig = spkSig,
-            kpkId = 1L, kpk = kp.publicKey.serialize(), kpkSig = kpkSig,
-        )
-        return signHybridBundle(identity, parts, reg = registrationId.toLong(), uuid = uuid, now = now, ttlMs = BUNDLE_DEFAULT_TTL_MS)
+    // ---- own bundle ---------------------------------------------------------------------------
+
+    private val bundleMutex = Mutex()
+    @Volatile private var published: HybridBundle? = null
+    @Volatile private var publishedGeneration = -1L
+
+    /**
+     * Returns the current published bundle, (re)publishing it when this is a new relay connection
+     * or it is due for re-signing. Same keys every time until the weekly rotation, so a QR shared
+     * earlier keeps working and a first message in flight is never orphaned.
+     */
+    suspend fun ensureBundlePublished(): HybridBundle = bundleMutex.withLock {
+        val now = System.currentTimeMillis()
+        val gen = relay.readyGeneration
+        val cur = published
+        if (cur != null && gen == publishedGeneration && now - cur.fields.iat < BUNDLE_RESIGN_AFTER_MS) return cur
+        val bundle = synchronized(cryptoLock) { currentStaticBundle(now) }
+        val reply = relay.putBundle(BundleWire.serializeBundle(bundle))
+        if (reply !is ServerFrame.Ok) throw ChatError("bundle_publish_failed")
+        published = bundle
+        publishedGeneration = gen
+        bundle
     }
+
+    private fun currentStaticBundle(now: Long): HybridBundle {
+        val signedAll = stores.signed.loadSignedPreKeys()
+        val kyberAll = stores.kyber.loadKyberPreKeys()
+        val lastResorts = kyberAll.filter { stores.kyber.isLastResort(it.id) }
+        var spk: SignedPreKeyRecord? = signedAll.maxByOrNull { it.id }
+        var lr: KyberPreKeyRecord? = lastResorts.maxByOrNull { it.id }
+
+        // First run of this version (an older install only has the single id-1 keys, none marked
+        // last-resort), a brand-new install, or the weekly rotation: make a fresh pair.
+        if (spk == null || lr == null || now - minOf(spk.timestamp, lr.timestamp) >= PREKEY_ROTATE_MS) {
+            val idPriv = identity.classical.privateKey
+            val spkId = (signedAll.maxOfOrNull { it.id } ?: 0) + 1
+            val spkKeys = ECKeyPair.generate()
+            spk = SignedPreKeyRecord(spkId, now, spkKeys, idPriv.calculateSignature(spkKeys.publicKey.serialize()))
+            stores.storeSignedPreKey(spkId, spk)
+            val lrId = (kyberAll.maxOfOrNull { it.id } ?: 0) + 1
+            val kemKeys = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+            lr = KyberPreKeyRecord(lrId, now, kemKeys, idPriv.calculateSignature(kemKeys.publicKey.serialize()))
+            stores.storeKyberPreKey(lrId, lr)
+            stores.kyber.markLastResort(lrId)
+        }
+
+        // Retire replaced keys once nothing can still be in flight for them (the relay keeps a
+        // message at most 1h; the grace period is far longer). Also clears the old builds' id-1
+        // one-time ML-KEM key the same way.
+        val retireBefore = now - PREKEY_ROTATE_MS - PREKEY_GRACE_MS
+        for (r in signedAll) if (r.id != spk.id && r.timestamp <= retireBefore) stores.signed.remove(r.id)
+        for (r in kyberAll) if (r.id != lr.id && r.timestamp <= retireBefore) stores.kyber.remove(r.id)
+
+        val parts = PrekeyParts(
+            pkId = 0L, pk = ByteArray(0),
+            spkId = spk.id.toLong(), spk = spk.keyPair.publicKey.serialize(), spkSig = spk.signature,
+            kpkId = lr.id.toLong(), kpk = lr.keyPair.publicKey.serialize(), kpkSig = lr.signature,
+        )
+        return signHybridBundle(identity, parts, reg = registrationId.toLong(), uuid = uuid, now = now, ttlMs = BUNDLE_TTL_MS)
+    }
+
+    // ---- contacts -----------------------------------------------------------------------------
 
     /**
      * Scanning a QR only gives us the other person's `inbox` id and the hashes to check against
-     * (docs/WIRE_SPEC.md W8) -- the actual bundle (their real public keys) is fetched fresh from
-     * the real server, then checked against those hashes, then cryptographically verified
-     * (`verifyHybridBundle`, :core:crypto A4) before anything is trusted or saved. TOFU: the
-     * first bundle we see for a `uuid` pins that identity; a later bundle for the same `uuid`
-     * must match the pin (or this returns `identity_mismatch`/`rollback`), so a QR for an already
-     * known contact can't quietly swap their key.
+     * (docs/WIRE_SPEC.md W8) -- the actual bundle is fetched fresh from the server, checked
+     * against the QR's identity key + PQ key hash, then cryptographically verified before anything
+     * is trusted or saved.
+     *
+     * The QR's whole-bundle hash (`bh`) is deliberately NOT required to match any more: the bundle
+     * is re-signed every 12h with new dates, which changes that hash, so a QR shared yesterday
+     * would be refused today. Nothing is lost by it -- the bundle must still be signed by BOTH
+     * identity keys the QR pins (classical key directly, ML-DSA key by hash).
      */
     suspend fun addContactFromQr(qrText: String): AddContactResult {
         val payload = QrWire.parseQr(qrText) ?: return AddContactResult.Error("bad_qr")
         val frame = try {
             relay.getBundle(payload.inbox)
         } catch (_: Exception) {
-            // Real bug found 2026-11-09: this used to surface the raw exception's own `.message`
-            // (e.g. a full `UnknownHostException` string when there's no internet/data) straight
-            // to the UI, through `scanErrorLabel`'s generic fallback -- reported as "a big
-            // alphanumeric code" showing up after scanning a QR with no connectivity. A network
-            // failure is always this one stable, short, translatable reason, never whatever text
-            // happened to be inside the exception.
+            // Never surface a raw exception's text (a long technical string) to the UI.
             return AddContactResult.Error("network_error")
         }
         val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle
             ?: return AddContactResult.Error((frame as? ServerFrame.Error)?.reason ?: "not_found")
         val bundle: HybridBundle = BundleWire.parseBundle(bundleBytes) ?: return AddContactResult.Error("bad_bundle")
-        QrWire.checkBundleAgainstQr(payload, bundle)?.let { return AddContactResult.Error(it) }
+        QrWire.checkBundleAgainstQr(payload, bundle)?.takeIf { it != "qr_hash_mismatch" }?.let { return AddContactResult.Error(it) }
 
         val existing = stores.contacts.get(bundle.fields.uuid)
         val pinned = existing?.pinnedIk?.let { Pinned(it, existing.pinnedPqik!!, existing.lastIat) }
         val verify = verifyHybridBundle(bundle, pinned)
         if (verify !is VerifyResult.Ok) return AddContactResult.Error((verify as VerifyResult.Fail).reason)
+
+        // Audit 2026-11-12: pin the scanned key for libsignal itself, not just in `contacts`.
+        // Without this, between scanning and the first real message, anyone could send a message
+        // claiming this contact's id with their OWN key and libsignal would accept it (trust on
+        // first use) -- shown under this contact's name. Now that is an untrusted-identity error.
+        synchronized(cryptoLock) {
+            val address = addressOf(bundle.fields.uuid)
+            val known = stores.identity.getIdentity(address)
+            if (known != null && !known.serialize().contentEquals(bundle.fields.ik)) return AddContactResult.Error("identity_mismatch")
+            stores.identity.pin(address, IdentityKey(bundle.fields.ik))
+        }
 
         stores.contacts.upsert(
             Contact(
@@ -212,22 +292,26 @@ class ChatSession(context: Context) {
         return AddContactResult.Ok(bundle.fields.uuid, payload.alias)
     }
 
-    private suspend fun ensureCert(): SenderCertificate {
-        cert?.let { return it }
-        val frame = relay.requestCert()
+    private val certMutex = Mutex()
+
+    /** The 24h sender certificate, renewed [CERT_RENEW_MARGIN_MS] before it runs out. */
+    private suspend fun ensureCert(): SenderCertificate = certMutex.withLock {
+        cert?.let { if (it.expiration - System.currentTimeMillis() > CERT_RENEW_MARGIN_MS) return it }
+        val frame = try {
+            relay.requestCert()
+        } catch (_: Exception) {
+            throw ChatError("network_error")
+        }
         val bytes = (frame as? ServerFrame.Cert)?.cert ?: throw ChatError("cert_failed")
-        return SenderCertificate(bytes).also { cert = it }
+        SenderCertificate(bytes).also { cert = it }
     }
 
-    /** Establishes a real libsignal session with [contact] if one doesn't already exist, fetching and verifying their CURRENT bundle fresh (never reusing whatever was true when they were added). */
+    /** Establishes a real libsignal session with [contact] if one doesn't already exist, fetching and verifying their CURRENT bundle fresh. */
     private suspend fun ensureSessionWith(contact: Contact) {
         val remote = addressOf(contact.uuid)
         if (stores.containsSession(remote)) return
         val pinnedIk = contact.pinnedIk ?: throw ChatError("no_pinned_identity")
         val pinnedPqik = contact.pinnedPqik ?: throw ChatError("no_pinned_identity")
-        // Same reasoning as addContactFromQr's catch above: never let a raw network exception's
-        // own .message (e.g. a full UnknownHostException string with no internet/data) reach the
-        // "No se pudo enviar: ..." text shown on a failed send -- always this one stable reason.
         val frame = try {
             relay.getBundle(sha256(pinnedIk))
         } catch (_: Exception) {
@@ -243,120 +327,133 @@ class ChatSession(context: Context) {
             // the early return above must not replace the session the first one just created
             if (!stores.containsSession(remote)) startSession(stores, addressOf(uuid), bundle, pinned)
         }
+        stores.contacts.recordSeenIat(contact.uuid, bundle.fields.iat)
     }
 
-    /**
-     * Sends real text (and an optional reply quote) to an already-added contact: hybrid
-     * double-ratchet end-to-end encryption (the server can never read the content) plus sealed
-     * sender (the server can't even see who sent it to whom -- see [trustRootPub]'s doc comment).
-     * Returns the Disappear-visible message id (same shape [Disappear.view] expects).
-     */
-    suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
+    // ---- sending ------------------------------------------------------------------------------
+
+    private suspend fun sendKind(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
         val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
         ensureSessionWith(contact)
-
         val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val qmid = if (quote != null) ByteArray(16).also { SecureRandom().nextBytes(it) } else null
         val meta = InnerWire.Meta(
-            mid = mid, kind = InnerWire.Meta.Kind.TEXT, lang = InnerWire.Lang.ES,
-            sent = System.currentTimeMillis(), qmid = qmid, tl = text.size, ql = quote?.size ?: 0,
+            mid = mid, kind = kind, lang = InnerWire.Lang.ES,
+            sent = System.currentTimeMillis(), qmid = qmid, tl = body.size, ql = quote?.size ?: 0,
         )
-        val padded = InnerWire.pad(InnerWire.encodeInner(meta, text, quote))
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, body, quote))
         val cert = ensureCert()
         val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
+        padded.fill(0)
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
-
-        disappear.addOutgoing(toUuid, b64u(mid), text, quote)
+        deliver(sha256(contact.pinnedIk!!), wireMid, blob)
         return b64u(mid)
     }
 
-    /**
-     * Owner decision 2026-11-09: photos are always view-once, never a persistent/gallery-style
-     * image message -- there is no other image-sending path. [imageBytes] must already be
-     * compressed by the caller (`:app`'s `ImageCodec.kt`) to under [InnerWire.MAX_IMAGE_BYTES];
-     * this just rejects anything over that instead of silently truncating or failing server-side.
-     * Reuses the exact same `Disappear`/TTL machinery as text (see `handleDelivery`'s IMAGE
-     * branch and `imageMids` below) -- a photo is just bytes this session doesn't try to render
-     * as UTF-8.
-     */
+    /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
+    suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
+        val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)
+        disappear.addOutgoing(toUuid, mid, text, quote)
+        return mid
+    }
+
+    /** Owner decision 2026-11-09: photos are always view-once. [imageBytes] must already be compressed under [InnerWire.MAX_IMAGE_BYTES]. */
     suspend fun sendImage(toUuid: String, imageBytes: ByteArray): String {
         if (imageBytes.size > InnerWire.MAX_IMAGE_BYTES) throw ChatError("image_too_big")
-        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
-        ensureSessionWith(contact)
-
-        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val meta = InnerWire.Meta(
-            mid = mid, kind = InnerWire.Meta.Kind.IMAGE, lang = InnerWire.Lang.ES,
-            sent = System.currentTimeMillis(), qmid = null, tl = imageBytes.size, ql = 0,
-        )
-        val padded = InnerWire.pad(InnerWire.encodeInner(meta, imageBytes, null))
-        val cert = ensureCert()
-        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
-        val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
-
-        val midB64 = b64u(mid)
-        imageMids.add(midB64)
-        disappear.addOutgoing(toUuid, midB64, imageBytes, null)
-        return midB64
+        val mid = sendKind(toUuid, InnerWire.Meta.Kind.IMAGE, imageBytes, null)
+        imageMids.add(mid)
+        disappear.addOutgoing(toUuid, mid, imageBytes, null)
+        return mid
     }
 
-    /**
-     * Owner decision 2026-11-09: voice notes are always listen-once, same reasoning as photos --
-     * [voiceBytes] must already be recorded/compressed by the caller (`:app`'s `VoiceCodec.kt`)
-     * to under [InnerWire.MAX_VOICE_BYTES] and [InnerWire.MAX_VOICE_SECONDS]; this just rejects
-     * anything over the byte ceiling rather than silently truncating audio mid-playback.
-     */
+    /** Owner decision 2026-11-09: voice notes are always listen-once. */
     suspend fun sendVoice(toUuid: String, voiceBytes: ByteArray): String {
         if (voiceBytes.size > InnerWire.MAX_VOICE_BYTES) throw ChatError("voice_too_big")
-        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
-        ensureSessionWith(contact)
+        val mid = sendKind(toUuid, InnerWire.Meta.Kind.VOICE, voiceBytes, null)
+        voiceMids.add(mid)
+        disappear.addOutgoing(toUuid, mid, voiceBytes, null)
+        return mid
+    }
 
-        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val meta = InnerWire.Meta(
-            mid = mid, kind = InnerWire.Meta.Kind.VOICE, lang = InnerWire.Lang.ES,
-            sent = System.currentTimeMillis(), qmid = null, tl = voiceBytes.size, ql = 0,
-        )
-        val padded = InnerWire.pad(InnerWire.encodeInner(meta, voiceBytes, null))
-        val cert = ensureCert()
-        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
-        val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        relay.send(sha256(contact.pinnedIk!!), wireMid, blob)
+    private val outboxMutex = Mutex()
 
-        val midB64 = b64u(mid)
-        voiceMids.add(midB64)
-        disappear.addOutgoing(toUuid, midB64, voiceBytes, null)
-        return midB64
+    /**
+     * Writes the sealed message to the on-disk outbox first, then tries to hand it to the relay
+     * over an anonymous connection. Accepted -> removed. Refused for good -> removed and reported
+     * (thrown), instead of silently looking "sent" as before. Relay unreachable -> stays in the
+     * outbox and [flushOutbox] retries it (same wire mid, so a retry is never a duplicate).
+     */
+    private suspend fun deliver(to: ByteArray, wireMid: ByteArray, blob: ByteArray) {
+        outboxMutex.withLock {
+            stores.outbox.put(OutboxRow(wireMid, to, blob, System.currentTimeMillis()))
+            val reply = try {
+                relay.sendNow(to, wireMid, blob)
+            } catch (_: Exception) {
+                null
+            }
+            when {
+                reply is ServerFrame.Ok -> stores.outbox.delete(wireMid)
+                reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS -> {
+                    stores.outbox.delete(wireMid)
+                    throw ChatError("send_rejected:" + reply.reason)
+                }
+                else -> Unit // still in the outbox; flushOutbox retries
+            }
+        }
+    }
+
+    private suspend fun flushOutbox() = outboxMutex.withLock {
+        val now = System.currentTimeMillis()
+        stores.outbox.deleteCreatedBefore(now - UNOPENED_TTL_MS) // the receiver would drop it unread anyway
+        for (row in stores.outbox.all()) {
+            val reply = try {
+                relay.sendNow(row.toInbox, row.wireMid, row.sealed)
+            } catch (_: Exception) {
+                return@withLock // still offline; try again next round
+            }
+            val done = reply is ServerFrame.Ok || (reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS)
+            if (!done) return@withLock
+            stores.outbox.delete(row.wireMid)
+        }
+    }
+
+    // ---- receiving ----------------------------------------------------------------------------
+
+    /** Opens a received message: from here on it lives only in memory, for the 20/30 s window. */
+    fun openMessage(mid: String): OpenedMessage? {
+        val m = disappear.open(mid)
+        stores.unopened.delete(mid)
+        return m
+    }
+
+    /** "Borrar chat" on this phone: forgets everything from [peer], including unopened copies on disk. */
+    fun wipePeer(peer: String) {
+        disappear.wipePeer(peer, byPeer = false)
+        stores.unopened.deletePeer(peer)
+    }
+
+    private fun restoreUnopened() {
+        val now = System.currentTimeMillis()
+        stores.unopened.deleteQueuedBefore(now - UNOPENED_TTL_MS)
+        for (r in stores.unopened.all()) {
+            when (r.kind) {
+                InnerWire.Meta.Kind.IMAGE.wire -> imageMids.add(r.mid)
+                InnerWire.Meta.Kind.VOICE.wire -> voiceMids.add(r.mid)
+            }
+            disappear.addIncoming(r.peer, r.mid, r.payload, r.quote, maxOf(0L, (now - r.queuedAt) / 60_000L))
+        }
     }
 
     /**
-     * `Disappear` keeps every message's bytes as opaque -- this is the one place that remembers
-     * WHICH mids are photos or voice notes, purely so the UI (`:feature:chat`'s
-     * `ConversationScreen`) knows to decode-as-Bitmap/play-as-audio instead of decode-as-UTF-8-
-     * text. Entries are never removed: a stray mid left behind after `Disappear` deletes the real
-     * bytes is harmless (just a 22-char string), far simpler and lower-risk than threading a
-     * `kind` field through the already well-tested `Disappear`/`DisappearTest` core for this.
-     */
-    private val imageMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val voiceMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    fun isImage(mid: String): Boolean = imageMids.contains(mid)
-    fun isVoice(mid: String): Boolean = voiceMids.contains(mid)
-
-    /**
-     * Returns true only when this delivery is DONE WITH -- shown (or wiped) successfully, or
-     * permanently undecryptable/malformed, where redelivering the exact same bytes again would
-     * never help. Returns false for anything that might just be a transient hiccup (most likely
-     * the network call `autoAddContactFrom` makes to fetch a new sender's bundle, especially right
-     * at cold start before the connection has fully stabilized) -- the caller must NOT ack in that
-     * case, so the message stays queued server-side and comes back on the next `listen`, instead
-     * of being acked-and-dropped for a reason that had nothing to do with the message itself.
+     * Returns true only when this delivery is DONE WITH -- stored and shown, or permanently
+     * undecryptable/malformed, where redelivering the exact same bytes would never help. False for
+     * anything that might be transient (the caller then does NOT ack, so the relay redelivers it).
      */
     private suspend fun handleDelivery(body: ByteArray, ageMin: Long): Boolean {
         val u = try {
             synchronized(cryptoLock) { unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis()) }
         } catch (_: Exception) {
-            return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
+            return true // genuinely undecryptable (wrong key, corrupt, expired cert, untrusted identity) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
         val inner = try {
@@ -371,36 +468,31 @@ class ChatSession(context: Context) {
             if (autoAddContactFrom(senderUuid) == null) return false
         }
 
+        val midB64 = b64u(decoded.meta.mid)
+        val queuedAt = System.currentTimeMillis() - maxOf(0L, ageMin) * 60_000L
         when (decoded.meta.kind) {
-            InnerWire.Meta.Kind.WIPE -> disappear.wipePeer(senderUuid, byPeer = true)
-            InnerWire.Meta.Kind.TEXT -> {
-                disappear.addIncoming(senderUuid, b64u(decoded.meta.mid), decoded.text, decoded.quote, ageMin)
-                onIncomingMessage(senderUuid)
+            InnerWire.Meta.Kind.WIPE -> {
+                disappear.wipePeer(senderUuid, byPeer = true)
+                stores.unopened.deletePeer(senderUuid)
+                return true
             }
-            InnerWire.Meta.Kind.IMAGE -> {
-                val midB64 = b64u(decoded.meta.mid)
-                imageMids.add(midB64)
-                disappear.addIncoming(senderUuid, midB64, decoded.text, null, ageMin)
-                onIncomingMessage(senderUuid)
-            }
-            InnerWire.Meta.Kind.VOICE -> {
-                val midB64 = b64u(decoded.meta.mid)
-                voiceMids.add(midB64)
-                disappear.addIncoming(senderUuid, midB64, decoded.text, null, ageMin)
-                onIncomingMessage(senderUuid)
-            }
+            InnerWire.Meta.Kind.IMAGE -> imageMids.add(midB64)
+            InnerWire.Meta.Kind.VOICE -> voiceMids.add(midB64)
+            InnerWire.Meta.Kind.TEXT -> Unit
         }
+        // Stored BEFORE the relay is told it was delivered (the caller acks after this returns),
+        // so a killed app still has it on the next start. Copies: Disappear zero-fills its own.
+        stores.unopened.put(UnopenedRow(midB64, senderUuid, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
+        disappear.addIncoming(senderUuid, midB64, decoded.text, decoded.quote, ageMin)
+        onIncomingMessage(senderUuid)
         return true
     }
 
     /**
-     * First message ever received from [senderUuid]: libsignal already pinned their classical
-     * identity key while establishing the session (TOFU at the session layer, built into
-     * `SessionCipher.decrypt` itself) -- this fetches their current bundle to get the matching
-     * post-quantum identity too, checks it against that already-pinned classical key, and only
-     * then saves a real contact row. This is what makes contact-adding mutual: scanning someone's
-     * QR adds them on the scanner's side; receiving their first message now adds them back on the
-     * other side too, instead of silently accepting a message from a stranger forever.
+     * First message ever received from [senderUuid] (they scanned OUR QR): libsignal pinned their
+     * classical identity key while establishing the session; this fetches their current bundle to
+     * get the matching post-quantum identity too, checks it against that pinned key, and only then
+     * saves a real contact row. That is what makes contact-adding mutual.
      */
     private suspend fun autoAddContactFrom(senderUuid: String): Contact? {
         val pinnedIk = stores.identity.getIdentity(addressOf(senderUuid))?.publicKey?.serialize() ?: return null
@@ -422,5 +514,32 @@ class ChatSession(context: Context) {
         stores.contacts.upsert(contact)
         onContactAdded(senderUuid)
         return contact
+    }
+
+    // ---- housekeeping -------------------------------------------------------------------------
+
+    /**
+     * Runs for the life of the session (owned by the always-on ChatForegroundService): keeps the
+     * bundle published and fresh on every new connection, retries the outbox, and deletes unopened
+     * messages past their 1 hour (Disappear removes them from memory on its own timer).
+     */
+    private suspend fun housekeepingLoop() {
+        var lastSweep = 0L
+        while (true) {
+            try {
+                if (relay.state == RelayState.Ready) {
+                    ensureBundlePublished()
+                    flushOutbox()
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastSweep >= 60_000L) {
+                    stores.unopened.deleteQueuedBefore(now - UNOPENED_TTL_MS)
+                    lastSweep = now
+                }
+            } catch (_: Exception) {
+                // transient (connection dropped mid-way); next round retries
+            }
+            delay(5_000)
+        }
     }
 }

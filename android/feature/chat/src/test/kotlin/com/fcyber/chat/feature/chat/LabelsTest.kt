@@ -27,8 +27,8 @@ class LabelsTest {
     fun `placeholderLabel formats counts and never needs the forbidden word content`() {
         assertEquals("1 message opened and gone", placeholderLabel(ViewItem.Gone(1), "en"))
         assertEquals("5 messages opened and gone", placeholderLabel(ViewItem.Gone(5), "en"))
-        assertEquals("1 mensaje venció sin abrir (3 h)", placeholderLabel(ViewItem.Expired(1), "es"))
-        assertEquals("3 mensajes vencieron sin abrir (3 h)", placeholderLabel(ViewItem.Expired(3), "es"))
+        assertEquals("1 mensaje venció sin abrir (1 h)", placeholderLabel(ViewItem.Expired(1), "es"))
+        assertEquals("3 mensajes vencieron sin abrir (1 h)", placeholderLabel(ViewItem.Expired(3), "es"))
         assertEquals(ChatStrings.t("en", ChatKey.PEER_WIPED), placeholderLabel(ViewItem.PeerWiped, "en"))
         for (v in ChatStrings.en.values + ChatStrings.es.values) assertFalse(wholeMessage in v)
     }

@@ -22,7 +22,7 @@ Phase 1 is a local test client for two people. It is labelled `TEST CLIENT - NOT
 - Plaintext is kept as byte arrays in the Node process and zero-filled on deletion or expiry. Tests prove this for our own arrays, for the relay state, for files in the temp folder and in `.profiles`, and for a V8 heap snapshot.
 - NOT covered: libsignal native memory (outside V8), the operating system's swap/hibernation files, copies made by the browser, the DOM and JavaScript strings (they cannot be zeroized), screenshots and screen recorders (cannot be blocked on desktop), and the clipboard (QR text only; message text is never copied by the app).
 - The browser receives the text of an opened message once, as a JSON string over the local socket, and the page removes it from the DOM when told to. The page never learns when. A memory dump of the browser could find the text for some time.
-- Unopened messages expire 3 hours after the relay first queued them (the relay reports the age; clients subtract it). Clock changes on the PC can move this.
+- Unopened messages expire 1 hour after the relay first queued them (the relay reports the age; clients subtract it). Clock changes on the PC can move this.
 
 ## The relay
 - Memory only, no database, no files, no logs, never reads the peer address, binds 127.0.0.1. Tested: 50 sends leave no output and no files.

@@ -16,7 +16,7 @@ class DisappearTest {
     private fun anyNonZero(b: ByteArray) = b.any { it != 0.toByte() }
 
     @Test
-    fun `unopened message expires 3h after queueing minus the relay-reported age, bytes zeroed`() {
+    fun `unopened message expires 1h after queueing minus the relay-reported age, bytes zeroed`() {
         val c = FakeClock()
         val d = Disappear(c)
         val bytes = b("unopened secret")
@@ -35,7 +35,7 @@ class DisappearTest {
     }
 
     @Test
-    fun `a message that arrives already older than 3h expires immediately`() {
+    fun `a message that arrives already older than 1h expires immediately`() {
         val c = FakeClock()
         val d = Disappear(c)
         val bytes = b("old")

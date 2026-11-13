@@ -16,11 +16,14 @@ export const WS_HARD_LIMIT = 2560 * 1024; // transport limit
 export const MAX_BODY = 1536 * 1024;
 export const MAX_BUNDLE = 32 * 1024;
 export const MAX_QUEUE = 500;
-export const MAX_INBOXES = 1000;
+// Audit 2026-11-12: was 1000, which was also the hard cap on registered users. A `send` can no
+// longer create an inbox (only an authenticated `put_bundle`/`listen` can), so this is now just a
+// resource ceiling, not something an anonymous sender can exhaust.
+export const MAX_INBOXES = 50_000;
 export const RATE_PER_SEC = 20;
 export const RATE_BURST = 40;
 export const MAX_BAD_GETS_PER_MIN = 3;
-export const TTL_MS = 3 * 3600_000; // all clocks in this package are epoch milliseconds (Date.now()), not seconds
+export const TTL_MS = 1 * 3600_000; // all clocks in this package are epoch milliseconds (Date.now()), not seconds
 export const SWEEP_INTERVAL_MS = 60_000;
 export const AUTH_CHALLENGE_BYTES = 32;
 

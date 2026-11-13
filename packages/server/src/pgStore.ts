@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS queue (
   PRIMARY KEY (inbox_id, mid)
 );
 CREATE INDEX IF NOT EXISTS queue_queued_at_idx ON queue (queued_at);
+CREATE TABLE IF NOT EXISTS accounts (
+  uuid TEXT PRIMARY KEY,
+  ik BYTEA NOT NULL
+);
 `;
 
 export class PgStore implements Store {
@@ -32,6 +36,9 @@ export class PgStore implements Store {
 
   static async connect(connectionString: string): Promise<PgStore> {
     const pool = new pg.Pool({ connectionString });
+    // An idle client losing its connection emits 'error' on the pool; with no listener Node
+    // treats that as an uncaught exception and the whole relay exits (audit 2026-11-12).
+    pool.on('error', () => {});
     await pool.query(SCHEMA_SQL);
     return new PgStore(pool);
   }
@@ -55,6 +62,18 @@ export class PgStore implements Store {
     return Number(r.rows[0].n);
   }
 
+  async hasBundle(inboxId: Uint8Array): Promise<boolean> {
+    const r = await this.pool.query('SELECT 1 FROM bundles WHERE inbox_id = $1', [inboxId]);
+    return r.rowCount! > 0;
+  }
+
+  async bindAccount(uuid: string, ik: Uint8Array): Promise<boolean> {
+    await this.pool.query('INSERT INTO accounts (uuid, ik) VALUES ($1, $2) ON CONFLICT (uuid) DO NOTHING', [uuid, ik]);
+    const r = await this.pool.query('SELECT ik FROM accounts WHERE uuid = $1', [uuid]);
+    const bound: Buf | undefined = r.rows[0]?.ik;
+    return !!bound && Buffer.from(bound).equals(Buffer.from(ik));
+  }
+
   async putBundle(inboxId: Uint8Array, bundle: Uint8Array): Promise<'ok' | 'busy'> {
     if (!(await this.isKnownInbox(inboxId)) && (await this.knownInboxCount()) >= MAX_INBOXES) return 'busy';
     await this.pool.query(
@@ -75,8 +94,14 @@ export class PgStore implements Store {
     if (existing.rowCount! > 0) return 'duplicate';
     const count = await this.pool.query('SELECT COUNT(*) AS n FROM queue WHERE inbox_id = $1', [inboxId]);
     if (Number(count.rows[0].n) >= MAX_QUEUE) return 'full';
-    await this.pool.query('INSERT INTO queue (inbox_id, mid, body, queued_at) VALUES ($1, $2, $3, $4)', [inboxId, mid, body, now]);
-    return 'ok';
+    // ON CONFLICT: two sends of the same mid racing past the SELECT above used to raise a
+    // unique-violation error, which crashed the relay (audit 2026-11-12). Now the loser is just
+    // a 'duplicate', same as the sequential case.
+    const r = await this.pool.query(
+      'INSERT INTO queue (inbox_id, mid, body, queued_at) VALUES ($1, $2, $3, $4) ON CONFLICT (inbox_id, mid) DO NOTHING',
+      [inboxId, mid, body, now],
+    );
+    return r.rowCount! > 0 ? 'ok' : 'duplicate';
   }
 
   async ack(inboxId: Uint8Array, mid: Uint8Array): Promise<boolean> {

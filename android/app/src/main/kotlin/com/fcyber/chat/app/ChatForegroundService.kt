@@ -90,6 +90,16 @@ class ChatForegroundService : Service() {
         // slow first run (found 2026-11-09). It moves to serviceScope/IO below instead.
         startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification())
 
+        // Audit 2026-11-12: plaintext media temp files (camera photo, voice recording, voice
+        // playback) left behind by a crash or a killed process, plus an already-installed update
+        // download. The process just started, so none of them is in use.
+        serviceScope.launch {
+            cacheDir.listFiles { f ->
+                f.name.startsWith("camera-") || f.name.startsWith("voice-rec-") ||
+                    f.name.startsWith("voice-play-") || f.name == "fcyber-chat-update.apk"
+            }?.forEach { it.delete() }
+        }
+
         serviceScope.launch {
             if (!sessionDeferred.isCompleted) {
                 val s = withContext(Dispatchers.IO) { ChatSession(applicationContext) }

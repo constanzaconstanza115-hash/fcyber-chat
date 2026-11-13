@@ -113,6 +113,12 @@ export class Relay {
     if (!verifyAuth(this.serverName, f.uuid, f.ik, conn.challenge, f.sig)) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }
+    // Audit 2026-11-12: a valid signature only proves control of `ik`, not of `uuid` -- without
+    // this, anyone could authenticate as somebody else's uuid with their own key and get a sender
+    // certificate in that person's name. The first key to use a uuid owns it from then on.
+    if (!(await this.store.bindAccount(f.uuid, f.ik))) {
+      return this.send(conn, { t: 'error', reason: 'auth_failed' });
+    }
     conn.authedInboxId = inboxIdOf(f.ik);
     conn.authedUuid = f.uuid;
     conn.authedIk = f.ik;
@@ -159,6 +165,12 @@ export class Relay {
 
   private async onSend(conn: Conn, f: ClientFrame & { t: 'send' }): Promise<void> {
     if (f.body.length > MAX_BODY) return this.send(conn, { t: 'error', reason: 'too_big' });
+    // Audit 2026-11-12: an anonymous `send` used to create a brand-new inbox for any 32 random
+    // bytes, so a stranger could fill MAX_INBOXES and lock out real sign-ups. Only an inbox that a
+    // real account registered (bundle published) or is listening on right now can receive.
+    if (!this.listeners.has(this.key(f.to)) && !(await this.store.hasBundle(f.to))) {
+      return this.send(conn, { t: 'error', reason: 'no_inbox' });
+    }
     const r = await this.store.enqueue(f.to, f.mid, f.body, this.clock());
     if (r === 'busy') return this.send(conn, { t: 'error', reason: 'busy' });
     if (r === 'full') return this.send(conn, { t: 'error', reason: 'queue_full' });
@@ -187,7 +199,12 @@ export class Relay {
     const conn = new Conn(ws, this.clock);
     this.send(conn, { t: 'challenge', nonce: conn.challenge });
     ws.on('message', (data, isBinary) => {
-      void this.handle(conn, isBinary ? null : data.toString('utf8'));
+      // Audit 2026-11-12: a rejected promise here (e.g. a database error) used to be an
+      // unhandled rejection, which makes Node exit -- one bad request took the relay down for
+      // everyone. Now it is just an error reply on that one connection.
+      this.handle(conn, isBinary ? null : data.toString('utf8')).catch(() => {
+        this.send(conn, { t: 'error', reason: 'server_error' });
+      });
     });
     ws.on('close', () => {
       const k = conn.authedInboxId ? this.key(conn.authedInboxId) : null;
@@ -197,7 +214,7 @@ export class Relay {
 }
 
 export function startSweeper(relay: Relay): NodeJS.Timeout {
-  return setInterval(() => { void relay.sweep(); }, SWEEP_INTERVAL_MS);
+  return setInterval(() => { relay.sweep().catch(() => {}); }, SWEEP_INTERVAL_MS);
 }
 
 export function createWsServer(relay: Relay, host: string, port: number): WebSocketServer {

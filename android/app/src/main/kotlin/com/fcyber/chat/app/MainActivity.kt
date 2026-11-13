@@ -209,6 +209,10 @@ class MainActivity : ComponentActivity() {
                             }
                         } catch (e: Throwable) {
                             imageError = friendlySendError("No se pudo enviar la foto", e)
+                        } finally {
+                            // Audit 2026-11-12: a photo taken with the camera was written to the
+                            // cache dir and never deleted -- a plaintext copy of every photo sent.
+                            context.cacheDir.listFiles { f -> f.name.startsWith("camera-") }?.forEach { it.delete() }
                         }
                     }
                 }
@@ -369,8 +373,9 @@ class MainActivity : ComponentActivity() {
                 val s = session ?: return@LaunchedEffect
                 if (relayState == RelayState.Ready && !needsOnboarding) {
                     try {
-                        val bundle = withContext(Dispatchers.IO) { s.buildOwnBundle() }
-                        s.relay.putBundle(BundleWire.serializeBundle(bundle))
+                        // Audit 2026-11-12: the same persisted bundle every time (only re-signed),
+                        // instead of brand-new keys with the same ids on every reconnect.
+                        val bundle = withContext(Dispatchers.IO) { s.ensureBundlePublished() }
                         qrText = QrWire.buildQr(alias, s.inboxId, bundle)
                     } catch (e: Exception) {
                         startupError = e.message ?: e.toString()
@@ -711,9 +716,9 @@ class MainActivity : ComponentActivity() {
                                                 quotingText = quotingText,
                                                 onSetQuote = { mid -> quotingMid = mid },
                                                 onCancelQuote = { quotingMid = null },
-                                                onOpenMessage = { mid -> s.disappear.open(mid) },
+                                                onOpenMessage = { mid -> s.openMessage(mid) },
                                                 isImage = { mid -> s.isImage(mid) },
-                                                onOpenImage = { mid -> s.disappear.open(mid)?.text },
+                                                onOpenImage = { mid -> s.openMessage(mid)?.text },
                                                 onPickImage = {
                                                     imageError = null
                                                     pickImageLauncher.launch(
@@ -730,7 +735,7 @@ class MainActivity : ComponentActivity() {
                                                     takePhotoLauncher.launch(uri)
                                                 },
                                                 isVoice = { mid -> s.isVoice(mid) },
-                                                onOpenVoice = { mid -> s.disappear.open(mid)?.text },
+                                                onOpenVoice = { mid -> s.openMessage(mid)?.text },
                                                 isRecordingVoice = isRecordingVoice,
                                                 recordingSecondsLeft = recordingSecondsLeft,
                                                 onStartRecordingVoice = {
@@ -770,7 +775,7 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }
                                                 },
-                                                onDeleteChat = { s.disappear.wipePeer(peer, byPeer = false) },
+                                                onDeleteChat = { s.wipePeer(peer) },
                                             )
                                         }
                                     }

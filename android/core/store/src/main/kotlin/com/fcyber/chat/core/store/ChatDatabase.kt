@@ -33,4 +33,5 @@ class ChatDatabase(context: Context, name: String, password: ByteArray) :
 
     override fun onCreate(db: SQLiteDatabase) = Schema.create(db)
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Schema.migrate(db, oldVersion)
+    override fun onOpen(db: SQLiteDatabase) = Schema.enableSecureDelete(db)
 }

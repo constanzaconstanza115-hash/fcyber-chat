@@ -24,7 +24,7 @@ object RelayWireV2 {
     // 64 KB / 48 KB text-only values. The relay accepted the photo (so the sender got "ok") and
     // pushed it to the receiver, whose `parseServerFrame` below then silently returned null for
     // any frame over 64 KB -- RelayClient just ignores an unparseable frame, never acks it, and
-    // the same drop repeats on every reconnect until the server's 3h TTL deletes it. Every photo
+    // the same drop repeats on every reconnect until the server's 1h TTL deletes it. Every photo
     // and every voice note longer than a few seconds vanished on the receiving phone with no
     // error anywhere. Must stay equal to wire.ts's MAX_FRAME/MAX_BODY (MediaRoundTripTest in
     // :core:net sends real photo/voice-sized payloads end to end through the real relay).

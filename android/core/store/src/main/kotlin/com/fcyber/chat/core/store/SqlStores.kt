@@ -184,6 +184,8 @@ class SqlStores(val db: SQLiteDatabase, ownIdentity: IdentityKeyPair, registrati
     val contacts = ContactStore(db)
     val consent = ConsentStore(db)
     val profile = ProfileStore(db)
+    val unopened = UnopenedStore(db)
+    val outbox = OutboxStore(db)
     private val senderKey = NoopSenderKeyStore()
 
     override fun getIdentityKeyPair(): IdentityKeyPair = identity.identityKeyPair

@@ -3,12 +3,12 @@ package com.fcyber.chat.feature.messaging
 /**
  * Disappearing-message rules (PRODUCTION_PLAN.md A9, ported from packages/client/src/disappear.ts).
  *  - Plaintext is kept ONLY as `ByteArray` inside this object, never written anywhere.
- *  - Unopened: expires 3h after the relay first queued it (arrival time minus the relay-reported age).
+ *  - Unopened: expires 1h after the relay first queued it (arrival time minus the relay-reported age).
  *  - Opened: deleted exactly `ttl` seconds (30, or 20 if the profile says so) after opening. No countdown is exposed.
  *  - Own sent copy: deleted `ttl` seconds after sending.
  *  - Deletion zero-fills the bytes, drops every reference, and leaves a placeholder; consecutive ones merge.
  */
-const val UNOPENED_TTL_MS = 3L * 3_600_000L
+const val UNOPENED_TTL_MS = 1L * 3_600_000L
 
 enum class Dir { IN, OUT }
 enum class EntryState { UNOPENED, OPENED, SENT }
