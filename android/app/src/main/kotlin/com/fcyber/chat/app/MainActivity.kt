@@ -359,6 +359,9 @@ class MainActivity : ComponentActivity() {
                     }
                     profileLoaded = true
                     withContext(Dispatchers.IO) { reloadContacts(s) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // Not a failure: Compose cancelled this effect (screen left). Never shown.
+                    throw e
                 } catch (e: Exception) {
                     startupError = e.message ?: e.toString()
                 }
@@ -377,6 +380,15 @@ class MainActivity : ComponentActivity() {
                         // instead of brand-new keys with the same ids on every reconnect.
                         val bundle = withContext(Dispatchers.IO) { s.ensureBundlePublished() }
                         qrText = QrWire.buildQr(alias, s.inboxId, bundle)
+                        startupError = null
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // Owner-reported 2026-11-15: "Error al iniciar: The coroutine scope left
+                        // the composition" on EVERY app open. Not a real failure: at startup the
+                        // keys of this effect change in quick succession (session, then alias is
+                        // loaded from the profile), Compose cancels the run already in flight and
+                        // starts a new one -- the old catch(Exception) caught that cancellation
+                        // and showed it as an error, which then never cleared. Let it propagate.
+                        throw e
                     } catch (e: Exception) {
                         startupError = e.message ?: e.toString()
                     }
