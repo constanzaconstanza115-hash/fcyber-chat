@@ -266,3 +266,9 @@ Also in v30: unopened-message expiry 3h -> 1h on relay and client (owner decisio
 Deploy notes: `chat-server` = `railway up --service chat-server --ci` from the repo root (~3 MB upload, .gitignore respected). `chat-distrib` = `railway up --ci --no-gitignore` from inside `distrib/` -- WITHOUT `--no-gitignore` the APK (gitignored) is left out and the download link 404s (happened once on this deploy, fixed within minutes).
 
 Tests: TS 222/222 (3 new relay tests T18-T20); Android `gradlew test` green; `:core:net` 11/11 against the real relay with anonymous sends. NOT run: instrumented `:core:store` tests (no emulator this session), and the real two-phone check of v30.
+
+## v31 (0.31.0-dev, 2026-11-18) -- fix "Error al iniciar: the coroutine scope left the composition"
+
+Symptom reported by the owner: on EVERY app open a red "Error al iniciar: The coroutine scope left the composition" banner, which then never cleared. Not a real failure. At startup the keys of the two startup `LaunchedEffect`s in `MainActivity.kt` change in quick succession (session loaded, then the alias loaded from the profile); Compose cancels the run already in flight and starts a new one. The old `catch (e: Exception)` caught that `CancellationException` and showed it as an error. Fix: a `catch (e: kotlinx.coroutines.CancellationException) { throw e }` before the generic catch in both blocks (let the cancellation propagate), and `startupError = null` on a successful QR build. versionCode 30 -> 31.
+
+Deploy: release APK rebuilt (`:app:assembleRelease`, 161,185,321 B) and redeployed with `railway up --ci --no-gitignore` from `distrib/` (same gotcha as v30: the first `up` without `--no-gitignore` left the APK out and the link 404'd for ~5 min until redeployed with the flag). Verified live: `version.json` = 31, APK serves HTTP 200 with the right length. Commit `12cdbf6` (branch `master`). Owner still to confirm on a real phone that the banner is gone.
