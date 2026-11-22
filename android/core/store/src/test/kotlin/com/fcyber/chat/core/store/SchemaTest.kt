@@ -26,7 +26,7 @@ class SchemaTest {
     @Test
     fun `no message tables at all`() {
         for (table in Schema.TABLES) assertFalse(table.lowercase() in forbiddenTableNames, "table name looks like a message table: $table")
-        assertEquals(12, Schema.TABLES.size)
+        assertEquals(14, Schema.TABLES.size)
         assertEquals(Schema.TABLES.toSet(), Schema.CREATE_STATEMENTS.map(::tableName).toSet())
     }
 
@@ -52,8 +52,10 @@ class SchemaTest {
     @Test
     fun `free-form TEXT columns are only aliases, version labels, and ids -- never message content`() {
         // Allowed TEXT fields: the contact's own alias, a purely local nickname, the terms-version
-        // label on the consent record, the owner's own alias + UI language + appearance, and the
-        // id/peer/kind labels of a pending (unopened) message -- whose content is a BLOB.
+        // label on the consent record, the owner's own alias + UI language + appearance, the
+        // id/peer/kind labels of a pending (unopened) message -- whose content is a BLOB -- and the
+        // group metadata (VERSION 4, B.7): a group's hex id + name + the creator/admin uuids, and
+        // each member row's group-id + uuid. All ids/labels, never message content.
         val freeTextColumns = Schema.CREATE_STATEMENTS.flatMap { sql ->
             Regex("(?m)^\\s*(\\w+)\\s+TEXT\\b").findAll(sql).map { it.groupValues[1].lowercase() }
         }
@@ -61,6 +63,7 @@ class SchemaTest {
             listOf(
                 "address", "address", "base_key_hex", "uuid", "uuid", "alias", "nickname", "terms_version",
                 "own_alias", "lang", "theme_mode", "accent", "mid", "peer", "kind",
+                "group_id", "name", "created_by", "admin_uuid", "group_id", "uuid",
             ).sorted(),
             freeTextColumns.sorted(),
         )

@@ -12,12 +12,14 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 3
+    const val VERSION = 4
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
         "kyber_prekeys", "kyber_used_triples", "contacts", "consent", "profile",
         "unopened", "outbox",
+        // VERSION 4 (groups, Phase 1 B.7): group metadata + its members. No message content.
+        "chat_groups", "group_members",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -109,7 +111,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -130,6 +132,38 @@ object Schema {
                 to_inbox BLOB NOT NULL,
                 sealed BLOB NOT NULL,
                 created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
+     * Added in VERSION 4 (groups, Phase 1 B.7). `chat_groups` holds a group's metadata and the
+     * admin's hybrid signature over its roster; `group_members` holds that roster (uuid + the epoch
+     * each member joined at). No message content ever lives here -- member identity KEYS are not
+     * duplicated, they are looked up by uuid in `identities`/`contacts`. `group_id` is the 16-byte
+     * id stored as lower-case hex TEXT (a TEXT primary key binds reliably on this SQLCipher build,
+     * unlike a bound BLOB arg -- see the SqlStores note). The raw 16 bytes are what the admin signs.
+     */
+    private val V4_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE chat_groups (
+                group_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_by TEXT NOT NULL,
+                admin_uuid TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                admin_sig_c BLOB NOT NULL,
+                admin_sig_pq BLOB NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE group_members (
+                group_id TEXT NOT NULL,
+                uuid TEXT NOT NULL,
+                joined_epoch INTEGER NOT NULL,
+                PRIMARY KEY (group_id, uuid)
             )
             """.trimIndent(),
         )
@@ -167,6 +201,9 @@ object Schema {
         if (oldVersion < 3) {
             enableSecureDelete(db)
             for (sql in V3_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 4) {
+            for (sql in V4_STATEMENTS) db.execSQL(sql)
         }
     }
 }
