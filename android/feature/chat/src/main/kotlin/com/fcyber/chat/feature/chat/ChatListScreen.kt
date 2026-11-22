@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -28,24 +30,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fcyber.chat.feature.messaging.Preview
 
-data class ChatListItem(val peerUuid: String, val alias: String, val preview: Preview)
+/** [isGroup] marks a group thread (B.7 step 5); the UI shows a badge and offers the groups/direct filter. */
+data class ChatListItem(val peerUuid: String, val alias: String, val preview: Preview, val isGroup: Boolean = false)
+
+private enum class ChatFilter { ALL, GROUPS, DIRECT }
 
 /**
  * [onRenamePeer] is optional so a caller that doesn't support local nicknames yet (or a future
  * read-only view) can omit it. The search box filters [items] by [ChatListItem.alias] purely
  * in memory on the device -- nothing is sent anywhere, same as the alias itself already being
- * local-only (owner decision 2026-11-09: nicknames never leave the device).
+ * local-only (owner decision 2026-11-09: nicknames never leave the device). The All/Groups/Direct
+ * filter is also purely local and only appears once there is at least one group to filter by.
  */
 @Composable
 fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String) -> Unit, onRenamePeer: ((String) -> Unit)? = null) {
     var busqueda by remember { mutableStateOf("") }
-    val filtrados = if (busqueda.isBlank()) items else items.filter { it.alias.contains(busqueda, ignoreCase = true) }
+    var filtro by remember { mutableStateOf(ChatFilter.ALL) }
+
+    val hasGroups = items.any { it.isGroup }
+    val porTipo = when (filtro) {
+        ChatFilter.ALL -> items
+        ChatFilter.GROUPS -> items.filter { it.isGroup }
+        ChatFilter.DIRECT -> items.filter { !it.isGroup }
+    }
+    val filtrados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
+
+    if (hasGroups) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(selected = filtro == ChatFilter.ALL, onClick = { filtro = ChatFilter.ALL }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_ALL)) })
+            FilterChip(selected = filtro == ChatFilter.GROUPS, onClick = { filtro = ChatFilter.GROUPS }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_GROUPS)) })
+            FilterChip(selected = filtro == ChatFilter.DIRECT, onClick = { filtro = ChatFilter.DIRECT }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_DIRECT)) })
+        }
+    }
 
     if (items.size > 5) {
         OutlinedTextField(
             value = busqueda,
             onValueChange = { busqueda = it },
-            placeholder = { Text(if (lang == "es") "Buscar contacto" else "Search contact") },
+            placeholder = { Text(if (lang == "es") "Buscar" else "Search") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         )
@@ -68,8 +93,10 @@ fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String)
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = CircleShape,
+                            // A group gets a rounded-square avatar in a secondary tint so it reads
+                            // apart from the round, primary-tinted 1:1 avatars at a glance.
+                            color = if (item.isGroup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            shape = if (item.isGroup) RoundedCornerShape(10.dp) else CircleShape,
                             modifier = Modifier.size(40.dp),
                         ) {
                             Column(
@@ -80,20 +107,33 @@ fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String)
                                     item.alias.take(1).uppercase(),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = if (item.isGroup) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                             }
                         }
                         Column {
-                            Text(item.alias, style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(item.alias, style = MaterialTheme.typography.titleSmall)
+                                if (item.isGroup) {
+                                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            ChatStrings.t(lang, ChatKey.GROUP_BADGE),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
+                            }
                             val label = previewLabel(item.preview, lang)
                             if (label.isNotEmpty()) {
                                 Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                    if (onRenamePeer != null) {
+                    // A group has no local nickname to rename (owner decision: nicknames are a 1:1 concept).
+                    if (onRenamePeer != null && !item.isGroup) {
                         TextButton(onClick = { onRenamePeer(item.peerUuid) }) { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) }
                     }
                 }

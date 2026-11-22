@@ -85,6 +85,12 @@ fun ConversationScreen(
     onStopRecordingVoice: () -> Unit = {},
     onCancelRecordingVoice: () -> Unit = {},
     ttlSeconds: Int = 30,
+    /** Group only (B.7 step 5): maps a message's sender uuid to a display name, shown above each
+     * incoming message so a group thread tells who said what. Null in a 1:1 chat (no label). */
+    resolveSender: ((uuid: String) -> String)? = null,
+    /** Group photos/voice notes are a later step; a group conversation passes false to hide the
+     * attach menu and the mic, so those never misroute through the 1:1 sendImage/sendVoice path. */
+    allowMedia: Boolean = true,
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -130,6 +136,15 @@ fun ConversationScreen(
                     // before the generic "unopened message" one, or a voice note gets opened as
                     // text and never plays.
                     val msg = item as? ViewItem.Msg
+                    Column {
+                    val senderUuid = msg?.sender
+                    if (senderUuid != null && msg.dir == Dir.IN && resolveSender != null) {
+                        Text(
+                            resolveSender(senderUuid),
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     when (rowKind(item, msg != null && isImage(msg.mid), msg != null && isVoice(msg.mid))) {
                         RowKind.PLACEHOLDER -> Text(placeholderLabel(item, lang) ?: "")
                         RowKind.IMAGE_UNOPENED ->
@@ -160,6 +175,7 @@ fun ConversationScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -186,19 +202,21 @@ fun ConversationScreen(
             // always-visible icons competing with the field for width.
             var showAttachMenu by remember { mutableStateOf(false) }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
-                Box {
-                    IconButton(onClick = { showAttachMenu = true }) { Icon(Icons.Filled.Add, contentDescription = null) }
-                    DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(t(ChatKey.TAKE_PHOTO_BUTTON)) },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = null) },
-                            onClick = { showAttachMenu = false; onTakePhoto() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(t(ChatKey.PICK_PHOTO_BUTTON)) },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_photo), contentDescription = null) },
-                            onClick = { showAttachMenu = false; onPickImage() },
-                        )
+                if (allowMedia) {
+                    Box {
+                        IconButton(onClick = { showAttachMenu = true }) { Icon(Icons.Filled.Add, contentDescription = null) }
+                        DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(t(ChatKey.TAKE_PHOTO_BUTTON)) },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = null) },
+                                onClick = { showAttachMenu = false; onTakePhoto() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(ChatKey.PICK_PHOTO_BUTTON)) },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_photo), contentDescription = null) },
+                                onClick = { showAttachMenu = false; onPickImage() },
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -209,7 +227,9 @@ fun ConversationScreen(
                     maxLines = 4,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
-                if (draft.isBlank()) {
+                // Without media (a group, for now), the trailing button is always Send; onSend
+                // itself ignores a blank draft, so there is no mic path to misroute.
+                if (allowMedia && draft.isBlank()) {
                     IconButton(onClick = onStartRecordingVoice) { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) }
                 } else {
                     IconButton(onClick = onSend) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) }

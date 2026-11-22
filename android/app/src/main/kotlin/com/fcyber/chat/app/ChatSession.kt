@@ -10,6 +10,7 @@ import com.fcyber.chat.core.crypto.addressOf
 import com.fcyber.chat.core.crypto.pqIdentityFromSeed
 import com.fcyber.chat.core.crypto.seal
 import com.fcyber.chat.core.crypto.signHybridBundle
+import com.fcyber.chat.core.crypto.signRoster
 import com.fcyber.chat.core.crypto.startSession
 import com.fcyber.chat.core.crypto.unseal
 import com.fcyber.chat.core.crypto.verifyHybridBundle
@@ -17,10 +18,13 @@ import com.fcyber.chat.core.net.RelayClient
 import com.fcyber.chat.core.net.RelayState
 import com.fcyber.chat.core.store.ChatStorage
 import com.fcyber.chat.core.store.Contact
+import com.fcyber.chat.core.store.Group
+import com.fcyber.chat.core.store.GroupMember
 import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.store.OutboxRow
 import com.fcyber.chat.core.store.UnopenedRow
 import com.fcyber.chat.core.wire.BundleWire
+import com.fcyber.chat.core.wire.GroupWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
 import com.fcyber.chat.core.wire.Primitives.b64u
@@ -64,6 +68,10 @@ fun groupThreadKey(groupId: ByteArray): String = "grp:" + b64u(groupId)
 
 /** True if [threadKey] names a group thread (not a 1:1 peer). */
 fun isGroupThread(threadKey: String): Boolean = threadKey.startsWith("grp:")
+
+/** Reverses [groupThreadKey]: the 16-byte group id a group thread key refers to, or null if it is not one. */
+fun groupIdFromThreadKey(threadKey: String): ByteArray? =
+    if (threadKey.startsWith("grp:")) com.fcyber.chat.core.wire.Primitives.fromB64u(threadKey.substring(4), 16) else null
 
 /** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). */
 const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
@@ -416,6 +424,28 @@ class ChatSession(context: Context) {
     /** Sends real text to a group via fan-out (B.7). Returns the one logical message id. */
     suspend fun sendGroupText(groupId: ByteArray, text: ByteArray, quote: ByteArray? = null): String =
         sendGroupKind(groupId, InnerWire.Meta.Kind.TEXT, text, quote)
+
+    /**
+     * Creates a group with this user as admin (B.7 step 5): a random 16-byte id, the epoch-1 roster
+     * (self + [memberUuids], de-duplicated), signed with this user's own hybrid identity, saved
+     * locally. Returns the new group id. NOTE: getting this signed roster to the OTHER members (so
+     * their receive-side validation accepts the group's messages) is a separate step -- until then
+     * only this creator holds the roster, so only the creator's own sent copies are visible.
+     * Not suspend: the caller already dispatches store/crypto work to Dispatchers.IO.
+     */
+    fun createGroup(name: String, memberUuids: List<String>): ByteArray {
+        val groupId = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val epoch = 1L
+        val allUuids = (listOf(uuid) + memberUuids).distinct() // the admin is always a member too
+        val gwMembers = allUuids.map { GroupWire.Member(it, epoch) }
+        val sig = signRoster(identity, groupId, name, uuid, epoch, gwMembers)
+        val group = Group(
+            groupId = groupId, name = name, createdBy = uuid, adminUuid = uuid, epoch = epoch,
+            adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = System.currentTimeMillis(),
+        )
+        stores.groups.save(group, allUuids.map { GroupMember(it, epoch) })
+        return groupId
+    }
 
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {

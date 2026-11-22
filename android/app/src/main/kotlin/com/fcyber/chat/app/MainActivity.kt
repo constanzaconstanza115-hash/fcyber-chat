@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +57,8 @@ import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.feature.chat.ChatListItem
 import com.fcyber.chat.feature.chat.ChatListScreen
 import com.fcyber.chat.feature.chat.ConversationScreen
+import com.fcyber.chat.feature.chat.CreateGroupScreen
+import com.fcyber.chat.feature.chat.GroupMemberOption
 import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
 import com.fcyber.chat.feature.onboarding.OnboardingScreen
@@ -294,9 +297,15 @@ class MainActivity : ComponentActivity() {
             }
 
             fun reloadContacts(s: ChatSession) {
-                contacts = s.stores.contacts.all()
+                val direct = s.stores.contacts.all()
                     .filter { it.isContact }
                     .map { ChatListItem(it.uuid, it.displayName, s.disappear.preview(it.uuid)) }
+                // Groups thread under their reserved key (B.7 step 5); they sort above direct chats here.
+                val groups = s.stores.groups.list().map { g ->
+                    val tk = groupThreadKey(g.groupId)
+                    ChatListItem(tk, g.name, s.disappear.preview(tk), isGroup = true)
+                }
+                contacts = groups + direct
             }
 
             /** If [newUuid]'s display name matches an already-known contact, prompts to rename the new one so the two can be told apart. */
@@ -497,6 +506,7 @@ class MainActivity : ComponentActivity() {
                                                 "qr" -> "Mi QR"
                                                 "settings" -> "Ajustes"
                                                 "scan" -> "Agregar contacto"
+                                                "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
                                                 "conversation" -> contacts.firstOrNull { it.peerUuid == currentPeer }?.alias ?: "Chat"
                                                 else -> "FCyber Chat"
                                             },
@@ -548,11 +558,19 @@ class MainActivity : ComponentActivity() {
                         },
                         floatingActionButton = {
                             if (screen == "home") {
-                                FloatingActionButton(onClick = {
-                                    scanError = null
-                                    scanAttempt += 1
-                                    screen = "scan"
-                                }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
+                                Column(
+                                    horizontalAlignment = androidx.compose.ui.Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    ExtendedFloatingActionButton(onClick = { screen = "newgroup" }) {
+                                        Text(if (lang == "es") "Nuevo grupo" else "New group")
+                                    }
+                                    FloatingActionButton(onClick = {
+                                        scanError = null
+                                        scanAttempt += 1
+                                        screen = "scan"
+                                    }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
+                                }
                             }
                         },
                     ) { innerPadding ->
@@ -692,6 +710,27 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            "newgroup" -> {
+                                val s = session
+                                if (s == null) {
+                                    Text("Error: todavía no hay conexión", modifier = Modifier.padding(24.dp))
+                                } else {
+                                    val options = contacts.filter { !it.isGroup }.map { GroupMemberOption(it.peerUuid, it.alias) }
+                                    CreateGroupScreen(
+                                        contacts = options,
+                                        lang = lang,
+                                        onCreate = { name, memberUuids ->
+                                            coroutineScope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    s.createGroup(name, memberUuids)
+                                                    reloadContacts(s)
+                                                }
+                                                screen = "home"
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                             "conversation" -> {
                                 val peer = currentPeer
                                 val s = session
@@ -780,7 +819,10 @@ class MainActivity : ComponentActivity() {
                                                         // Activity being torn down mid-send (see ChatForegroundService.launchDurable).
                                                         ChatForegroundService.launchDurable {
                                                             try {
-                                                                s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
+                                                                // A group thread fans out (B.7); a 1:1 thread sends over its single session.
+                                                                val gid = groupIdFromThreadKey(peer)
+                                                                if (gid != null) s.sendGroupText(gid, text.toByteArray(Charsets.UTF_8), quoteBytes)
+                                                                else s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
                                                             } catch (e: Throwable) {
                                                                 sendError = friendlySendError("No se pudo enviar", e)
                                                             }
@@ -788,6 +830,12 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 onDeleteChat = { s.wipePeer(peer) },
+                                                // In a group, label each incoming message with its sender's name, and hide
+                                                // photo/voice (group media is a later step); a 1:1 chat keeps both off/on as before.
+                                                resolveSender = if (isGroupThread(peer)) {
+                                                    { u -> contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias ?: u }
+                                                } else null,
+                                                allowMedia = !isGroupThread(peer),
                                             )
                                         }
                                     }

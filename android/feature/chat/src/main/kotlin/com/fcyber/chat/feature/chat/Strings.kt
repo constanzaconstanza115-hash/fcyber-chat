@@ -9,6 +9,8 @@ enum class ChatKey {
     TAP_TO_OPEN_IMAGE, IMAGE_SENT, IMAGE_VIEWED,
     TAP_TO_OPEN_VOICE, VOICE_SENT, VOICE_HEARD, RECORDING_LABEL, RECORD_BUTTON, STOP_RECORD_BUTTON, CANCEL_RECORD_BUTTON,
     TAKE_PHOTO_BUTTON, PICK_PHOTO_BUTTON,
+    FILTER_ALL, FILTER_GROUPS, FILTER_DIRECT,
+    NEW_GROUP_TITLE, GROUP_NAME_HINT, CREATE_GROUP_BUTTON, SELECT_MEMBERS, GROUP_NEEDS_CONTACTS, GROUP_BADGE,
 }
 
 /** Hand-rolled i18n, same reasoning as `feature.onboarding.OnboardingStrings`. */
@@ -47,6 +49,15 @@ object ChatStrings {
         ChatKey.CANCEL_RECORD_BUTTON to "Cancel",
         ChatKey.TAKE_PHOTO_BUTTON to "Take photo",
         ChatKey.PICK_PHOTO_BUTTON to "Choose from gallery",
+        ChatKey.FILTER_ALL to "All",
+        ChatKey.FILTER_GROUPS to "Groups",
+        ChatKey.FILTER_DIRECT to "Direct",
+        ChatKey.NEW_GROUP_TITLE to "New group",
+        ChatKey.GROUP_NAME_HINT to "Group name",
+        ChatKey.CREATE_GROUP_BUTTON to "Create group",
+        ChatKey.SELECT_MEMBERS to "Choose who is in the group",
+        ChatKey.GROUP_NEEDS_CONTACTS to "You need at least one contact to start a group. Add someone first.",
+        ChatKey.GROUP_BADGE to "Group",
     )
 
     val es: Map<ChatKey, String> = mapOf(
@@ -83,6 +94,15 @@ object ChatStrings {
         ChatKey.CANCEL_RECORD_BUTTON to "Cancelar",
         ChatKey.TAKE_PHOTO_BUTTON to "Tomar foto",
         ChatKey.PICK_PHOTO_BUTTON to "Elegir de galería",
+        ChatKey.FILTER_ALL to "Todos",
+        ChatKey.FILTER_GROUPS to "Grupos",
+        ChatKey.FILTER_DIRECT to "Directos",
+        ChatKey.NEW_GROUP_TITLE to "Nuevo grupo",
+        ChatKey.GROUP_NAME_HINT to "Nombre del grupo",
+        ChatKey.CREATE_GROUP_BUTTON to "Crear grupo",
+        ChatKey.SELECT_MEMBERS to "Elegí quiénes están en el grupo",
+        ChatKey.GROUP_NEEDS_CONTACTS to "Necesitás al menos un contacto para armar un grupo. Agregá a alguien primero.",
+        ChatKey.GROUP_BADGE to "Grupo",
     )
 
     fun t(lang: String, key: ChatKey): String = (if (lang == "es") es else en)[key]!!
