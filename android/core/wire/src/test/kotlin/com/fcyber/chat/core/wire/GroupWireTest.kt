@@ -5,8 +5,11 @@ import com.fcyber.chat.core.wire.Primitives.str
 import com.fcyber.chat.core.wire.Primitives.u32
 import com.fcyber.chat.core.wire.Primitives.u64
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class GroupWireTest {
@@ -51,5 +54,64 @@ class GroupWireTest {
         assertFalse(base.contentEquals(GroupWire.rosterSignedBytes(gid, "Team", admin, 2, listOf(GroupWire.Member(a, 1)))))
         assertFalse(base.contentEquals(GroupWire.rosterSignedBytes(gid, "Team", admin, 1, listOf(GroupWire.Member(a, 2)))))
         assertFalse(base.contentEquals(GroupWire.rosterSignedBytes(gid, "Team", admin, 1, listOf(GroupWire.Member(a, 1), GroupWire.Member(b, 1)))))
+    }
+
+    // ---- roster record (distribution) ----
+
+    private val sigC = ByteArray(64) { (it + 1).toByte() }
+    private val sigPQ = ByteArray(200) { (it + 3).toByte() }
+    private fun record(
+        name: String = "Team", epoch: Long = 1,
+        members: List<GroupWire.Member> = listOf(GroupWire.Member(a, 1), GroupWire.Member(b, 1)),
+    ) = GroupWire.encodeRosterRecord(gid, name, admin, epoch, members, sigC, sigPQ)
+
+    @Test
+    fun `roster record round-trips with every field intact`() {
+        val dec = GroupWire.decodeRosterRecord(record(name = "Léa", epoch = 9))!!
+        assertArrayEquals(gid, dec.groupId)
+        assertEquals("Léa", dec.name)
+        assertEquals(admin, dec.adminUuid)
+        assertEquals(9L, dec.epoch)
+        assertEquals(listOf(a, b), dec.members.map { it.uuid })
+        assertArrayEquals(sigC, dec.sigC)
+        assertArrayEquals(sigPQ, dec.sigPQ)
+    }
+
+    @Test
+    fun `isRosterRecord tells a control body from chat text`() {
+        assertTrue(GroupWire.isRosterRecord(record()))
+        assertFalse(GroupWire.isRosterRecord("hola".toByteArray(Charsets.UTF_8)))
+        assertFalse(GroupWire.isRosterRecord(ByteArray(0)))
+    }
+
+    @Test
+    fun `decode rejects non-magic, truncation and a trailing byte`() {
+        assertNull(GroupWire.decodeRosterRecord("not a record at all".toByteArray(Charsets.UTF_8)))
+        val rec = record()
+        assertNull(GroupWire.decodeRosterRecord(rec.copyOf(rec.size - 1)))
+        assertNull(GroupWire.decodeRosterRecord(rec + byteArrayOf(0)))
+    }
+
+    @Test
+    fun `decode rejects a wrong version`() {
+        val rec = record()
+        // version is the u32 right after the 8-byte magic; bump its low byte 1 -> 2.
+        rec[GroupWire.ROSTER_RECORD_MAGIC.size + 3] = 2.toByte()
+        assertNull(GroupWire.decodeRosterRecord(rec))
+    }
+
+    @Test
+    fun `decode rejects more than the member limit`() {
+        val many = (0..GroupWire.MAX_ROSTER_MEMBERS).map { GroupWire.Member("00000000-0000-0000-0000-%012d".format(it), 1) }
+        assertNull(GroupWire.decodeRosterRecord(record(members = many)))
+    }
+
+    @Test
+    fun `decode rejects unsorted members (non-canonical)`() {
+        // Hand-build a record with b before a (encode would have sorted them): decode must reject it
+        // because re-encoding sorts and no longer matches the bytes.
+        val body = GroupWire.ROSTER_RECORD_MAGIC + u32(1) + lp(gid) + str("Team") + str(admin) + u64(1) + u32(2) +
+            str(b) + u64(1) + str(a) + u64(1) + lp(sigC) + lp(sigPQ)
+        assertNull(GroupWire.decodeRosterRecord(body))
     }
 }

@@ -50,4 +50,144 @@ object GroupWire {
         for (m in sorted) out += str(m.uuid) + u64(m.joinedEpoch)
         return out
     }
+
+    // ---- roster record (B.7 step 6): the signed roster, SERIALISED for distribution ----
+    //
+    // [rosterSignedBytes] above is only what the admin SIGNS. To get a group onto the other members'
+    // phones (so their receive-side validation stops dropping it as "unknown group"), the admin fans
+    // the whole signed roster out to each member as an app-level CONTROL message -- this is its
+    // serialisation. It is NOT the frozen inner message frame: a control message is an ordinary 1:1
+    // message whose plaintext body is exactly these bytes, recognised by [ROSTER_RECORD_MAGIC] before
+    // the body is ever treated as chat text. Same canonical discipline as BundleWire: a strict decoder
+    // that re-serialises and compares, so there is exactly one byte layout per roster.
+
+    /** 50-member group limit (PRODUCTION_PLAN.md B: "50-member limit"); bounds the decoder's work. */
+    const val MAX_ROSTER_MEMBERS = 50
+
+    /** Comfortably over a full 50-member record (ML-DSA sig ~3.3 KB + 50x~50 B + names); caps allocation. */
+    const val MAX_ROSTER_RECORD_BYTES = 16 * 1024
+
+    /**
+     * Leading marker of a roster-control body. Starts with 0x00 so it can never be the start of a
+     * user's text message (chat text is non-empty UTF-8 that a user typed; a leading NUL is not
+     * something the composer can produce), letting the receiver tell control from chat in one check.
+     */
+    val ROSTER_RECORD_MAGIC: ByteArray = byteArrayOf(0, 'F'.code.toByte(), 'C'.code.toByte(), 'G'.code.toByte(), 'R'.code.toByte(), 'O'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte())
+
+    private const val ROSTER_RECORD_V = 1L
+
+    /** A full signed roster as it travels between phones: the signed fields plus both signatures. */
+    class RosterRecord(
+        val groupId: ByteArray,
+        val name: String,
+        val adminUuid: String,
+        val epoch: Long,
+        val members: List<Member>,
+        val sigC: ByteArray,
+        val sigPQ: ByteArray,
+    )
+
+    /**
+     * ```
+     * ROSTER_RECORD_MAGIC || u32(version=1) || lp(groupId) || str(name) || str(adminUuid) || u64(epoch)
+     *   || u32(memberCount) || for each member sorted by uuid ascending: str(uuid) || u64(joinedEpoch)
+     *   || lp(sigC) || lp(sigPQ)
+     * ```
+     * Members sorted and de-duplicated exactly as [rosterSignedBytes], so the signed bytes can be
+     * reconstructed from a decoded record and checked (`:core:crypto` `verifyRoster`).
+     */
+    fun encodeRosterRecord(
+        groupId: ByteArray,
+        name: String,
+        adminUuid: String,
+        epoch: Long,
+        members: List<Member>,
+        sigC: ByteArray,
+        sigPQ: ByteArray,
+    ): ByteArray {
+        require(groupId.size == GROUP_ID_LEN) { "bad_group_id" }
+        val sorted = members.sortedBy { it.uuid }
+        require(sorted.map { it.uuid }.toHashSet().size == sorted.size) { "duplicate_member" }
+        var out = ROSTER_RECORD_MAGIC + u32(ROSTER_RECORD_V) + lp(groupId) + str(name) + str(adminUuid) + u64(epoch) + u32(sorted.size.toLong())
+        for (m in sorted) out += str(m.uuid) + u64(m.joinedEpoch)
+        out += lp(sigC) + lp(sigPQ)
+        return out
+    }
+
+    /** True if [body] begins with [ROSTER_RECORD_MAGIC] -- a cheap check before a full [decodeRosterRecord]. */
+    fun isRosterRecord(body: ByteArray): Boolean {
+        if (body.size < ROSTER_RECORD_MAGIC.size) return false
+        for (i in ROSTER_RECORD_MAGIC.indices) if (body[i] != ROSTER_RECORD_MAGIC[i]) return false
+        return true
+    }
+
+    /** Strict inverse of [encodeRosterRecord]; null for anything not byte-exactly that layout. Never throws. */
+    fun decodeRosterRecord(bytes: ByteArray): RosterRecord? {
+        if (bytes.size > MAX_ROSTER_RECORD_BYTES || !isRosterRecord(bytes)) return null
+        val r = Reader(bytes, ROSTER_RECORD_MAGIC.size)
+        val version = r.u32() ?: return null
+        if (version != ROSTER_RECORD_V) return null
+        val groupId = r.lp() ?: return null
+        if (groupId.size != GROUP_ID_LEN) return null
+        val name = r.str() ?: return null
+        val adminUuid = r.str() ?: return null
+        val epoch = r.u64() ?: return null
+        val count = r.u32() ?: return null
+        if (count > MAX_ROSTER_MEMBERS) return null
+        val members = ArrayList<Member>(count.toInt())
+        for (i in 0 until count) {
+            val uuid = r.str() ?: return null
+            val joined = r.u64() ?: return null
+            members.add(Member(uuid, joined))
+        }
+        val sigC = r.lp() ?: return null
+        val sigPQ = r.lp() ?: return null
+        if (!r.atEnd()) return null
+        // Canonical: re-encoding the decoded fields must reproduce the input exactly (rejects
+        // unsorted/duplicate members, a wrong length prefix, or any trailing byte). encodeRosterRecord
+        // can throw on a duplicate member, so guard it.
+        val reser = try {
+            encodeRosterRecord(groupId, name, adminUuid, epoch, members, sigC, sigPQ)
+        } catch (_: Exception) {
+            return null
+        }
+        if (!reser.contentEquals(bytes)) return null
+        return RosterRecord(groupId, name, adminUuid, epoch, members, sigC, sigPQ)
+    }
+
+    /** Minimal big-endian reader over [b] from [off]; every accessor is bounds-checked and returns null past the end. */
+    private class Reader(private val b: ByteArray, private var off: Int) {
+        fun atEnd(): Boolean = off == b.size
+        fun u32(): Long? {
+            if (off + 4 > b.size) return null
+            var v = 0L
+            for (i in 0 until 4) v = (v shl 8) or (b[off + i].toLong() and 0xFF)
+            off += 4
+            return v
+        }
+        fun u64(): Long? {
+            if (off + 8 > b.size) return null
+            var v = 0L
+            for (i in 0 until 8) v = (v shl 8) or (b[off + i].toLong() and 0xFF)
+            off += 8
+            // Every u64 in this protocol is <= 2^53 - 1 (see Primitives.u64); reject anything larger.
+            if (v < 0 || v > 0x1F_FFFF_FFFF_FFFFL) return null
+            return v
+        }
+        fun lp(): ByteArray? {
+            val len = u32() ?: return null
+            if (off + len > b.size) return null
+            val out = b.copyOfRange(off, off + len.toInt())
+            off += len.toInt()
+            return out
+        }
+        fun str(): String? {
+            val raw = lp() ?: return null
+            return try {
+                raw.toString(Charsets.UTF_8)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 }

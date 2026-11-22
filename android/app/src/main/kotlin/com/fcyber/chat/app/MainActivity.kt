@@ -353,6 +353,7 @@ class MainActivity : ComponentActivity() {
                         reloadContacts(s)
                         checkNameCollision(s, uuid)
                     }
+                    s.onGroupsChanged = { reloadContacts(s) }
                     session = s
                     val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
                     if (profile != null) {
@@ -722,8 +723,14 @@ class MainActivity : ComponentActivity() {
                                         onCreate = { name, memberUuids ->
                                             coroutineScope.launch {
                                                 withContext(Dispatchers.IO) {
-                                                    s.createGroup(name, memberUuids)
+                                                    val gid = s.createGroup(name, memberUuids)
                                                     reloadContacts(s)
+                                                    // Hand the signed roster to the members so their phones accept the group.
+                                                    // Best-effort: the outbox retries anyone offline (see announceRoster).
+                                                    try {
+                                                        s.announceRoster(gid)
+                                                    } catch (_: Exception) {
+                                                    }
                                                 }
                                                 screen = "home"
                                             }

@@ -5,7 +5,9 @@ import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.Pinned
 import com.fcyber.chat.core.crypto.PrekeyParts
+import com.fcyber.chat.core.crypto.RosterSignature
 import com.fcyber.chat.core.crypto.VerifyResult
+import com.fcyber.chat.core.crypto.verifyRoster
 import com.fcyber.chat.core.crypto.addressOf
 import com.fcyber.chat.core.crypto.pqIdentityFromSeed
 import com.fcyber.chat.core.crypto.seal
@@ -150,6 +152,9 @@ class ChatSession(context: Context) {
      * "tienes un mensaje nuevo" notification, so it never fires for the owner's own actions.
      */
     var onIncomingMessage: (peerUuid: String) -> Unit = {}
+
+    /** Fires after a signed roster record is received and saved (B.7 step 6), so the UI can show the new/updated group. */
+    var onGroupsChanged: () -> Unit = {}
 
     /**
      * Real bug found 2026-11-10: libsignal's session state for a contact is one record that each
@@ -447,6 +452,30 @@ class ChatSession(context: Context) {
         return groupId
     }
 
+    /**
+     * Distributes the stored signed roster of [groupId] to every other member (B.7 step 6), so their
+     * receive-side validation stops dropping the group's messages as "unknown group". The record is
+     * sent as an app-level control message (an ordinary 1:1 TEXT whose body IS the roster record,
+     * recognised by its magic and never shown as chat) over each member's own 1:1 session. Best
+     * effort per member: [deliver] already queues each sealed copy to the on-disk outbox first, so an
+     * offline member is retried, not lost. Does nothing if the group is unknown locally.
+     */
+    suspend fun announceRoster(groupId: ByteArray) {
+        val group = stores.groups.get(groupId) ?: return
+        val members = stores.groups.members(groupId)
+        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val record = GroupWire.encodeRosterRecord(
+            group.groupId, group.name, group.adminUuid, group.epoch, gwMembers, group.adminSigC, group.adminSigPq,
+        )
+        for (r in members.map { it.uuid }.filter { it != uuid }) {
+            try {
+                sendKind(r, InnerWire.Meta.Kind.TEXT, record, null) // sendKind does not mutate the body, so the record is reused
+            } catch (_: Exception) {
+                // A member who is not reachable right now is retried by the outbox; a non-contact is skipped.
+            }
+        }
+    }
+
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
         val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)
@@ -560,6 +589,14 @@ class ChatSession(context: Context) {
         }
         val decoded = InnerWire.decodeInner(inner) ?: return true // malformed envelope -- permanent
 
+        // Roster control (B.7 step 6): a 1:1 TEXT whose body is a signed roster record. Handled before
+        // any chat routing -- it bootstraps/updates a group and is never shown as a chat bubble. Done
+        // with either way (valid -> saved; invalid/forged -> dropped), so ack it.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && GroupWire.isRosterRecord(decoded.text)) {
+            handleRosterRecord(senderUuid, decoded.text)
+            return true
+        }
+
         val group = decoded.meta.group
         if (group != null) {
             // Wire v3 group message (B.7 paso 4): authorize it by the admin-signed roster, NOT by
@@ -607,6 +644,37 @@ class ChatSession(context: Context) {
         disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, ageMin, sender = if (group != null) senderUuid else null)
         onIncomingMessage(threadKey)
         return true
+    }
+
+    /**
+     * Receives a signed roster record (B.7 step 6) and, only if it is genuine, saves the group so
+     * this phone can take part. Fail-closed at every check (silently drops on any mismatch):
+     *  - the sender MUST be the admin named in the record (you can't be slipped a group by a third party);
+     *  - WE must actually be on the member list (no one adds us to a group we aren't in);
+     *  - both of the admin's hybrid signatures MUST verify against the admin's PINNED keys
+     *    (`verifyRoster`), so a tampered or server-forged roster is rejected on the client;
+     *  - a strictly OLDER epoch never overwrites a newer roster we already hold (replay protection).
+     */
+    private suspend fun handleRosterRecord(senderUuid: String, body: ByteArray) {
+        val rec = GroupWire.decodeRosterRecord(body) ?: return
+        if (rec.adminUuid != senderUuid) return
+        if (rec.members.none { it.uuid == uuid }) return
+        val contact = stores.contacts.get(senderUuid)?.takeIf { it.isContact } ?: autoAddContactFrom(senderUuid) ?: return
+        val ik = contact.pinnedIk ?: return
+        val pqik = contact.pinnedPqik ?: return
+        val ok = verifyRoster(
+            RosterSignature(rec.sigC, rec.sigPQ), ik, pqik,
+            rec.groupId, rec.name, rec.adminUuid, rec.epoch, rec.members,
+        )
+        if (!ok) return
+        val existing = stores.groups.get(rec.groupId)
+        if (existing != null && rec.epoch < existing.epoch) return
+        stores.groups.save(
+            Group(rec.groupId, rec.name, createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
+                adminSigC = rec.sigC, adminSigPq = rec.sigPQ, createdAt = System.currentTimeMillis()),
+            rec.members.map { GroupMember(it.uuid, it.joinedEpoch) },
+        )
+        onGroupsChanged()
     }
 
     /**
