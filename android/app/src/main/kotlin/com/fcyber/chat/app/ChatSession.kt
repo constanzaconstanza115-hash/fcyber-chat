@@ -55,6 +55,16 @@ sealed class AddContactResult {
     data class Error(val reason: String) : AddContactResult()
 }
 
+/**
+ * The Disappear/notification thread key for a group (B.7 step 5). Disappear keys every thread by a
+ * `peer` string; a group reuses that machinery under a reserved `grp:` namespace so it can never
+ * collide with a 1:1 peer uuid (uuids contain no ':'). The group id is rendered as canonical b64u.
+ */
+fun groupThreadKey(groupId: ByteArray): String = "grp:" + b64u(groupId)
+
+/** True if [threadKey] names a group thread (not a 1:1 peer). */
+fun isGroupThread(threadKey: String): Boolean = threadKey.startsWith("grp:")
+
 /** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). */
 const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
 
@@ -396,7 +406,11 @@ class ChatSession(context: Context) {
         } finally {
             padded.fill(0)
         }
-        return b64u(mid)
+        // Our own copy, shown in the group thread (step 5). Reached only if at least one member was
+        // sent to (an all-members failure threw above) -- same place sendText adds its 1:1 copy.
+        val midB64 = b64u(mid)
+        disappear.addOutgoing(groupThreadKey(groupId), midB64, body, quote)
+        return midB64
     }
 
     /** Sends real text to a group via fan-out (B.7). Returns the one logical message id. */
@@ -541,8 +555,11 @@ class ChatSession(context: Context) {
 
         val midB64 = b64u(decoded.meta.mid)
         val queuedAt = System.currentTimeMillis() - maxOf(0L, ageMin) * 60_000L
+        // A group message threads under the group (step 5), attributed to its real sender; a 1:1
+        // message threads under the sender, where the thread already IS the sender (no label).
+        val threadKey = if (group != null) groupThreadKey(group.id) else senderUuid
         when (decoded.meta.kind) {
-            InnerWire.Meta.Kind.WIPE -> {
+            InnerWire.Meta.Kind.WIPE -> { // a group WIPE was already dropped above, so this is always a 1:1 "borrar chat"
                 disappear.wipePeer(senderUuid, byPeer = true)
                 stores.unopened.deletePeer(senderUuid)
                 return true
@@ -553,9 +570,12 @@ class ChatSession(context: Context) {
         }
         // Stored BEFORE the relay is told it was delivered (the caller acks after this returns),
         // so a killed app still has it on the next start. Copies: Disappear zero-fills its own.
-        stores.unopened.put(UnopenedRow(midB64, senderUuid, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
-        disappear.addIncoming(senderUuid, midB64, decoded.text, decoded.quote, ageMin)
-        onIncomingMessage(senderUuid)
+        // (The row keeps only the thread key, not the group sender -- an unopened group message
+        // restored after an app restart shows without its sender label until opened; it expires
+        // within the hour regardless. Persisting the sender is a later refinement, not a schema bump now.)
+        stores.unopened.put(UnopenedRow(midB64, threadKey, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
+        disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, ageMin, sender = if (group != null) senderUuid else null)
+        onIncomingMessage(threadKey)
         return true
     }
 

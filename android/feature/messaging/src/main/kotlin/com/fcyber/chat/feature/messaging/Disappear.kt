@@ -15,13 +15,14 @@ enum class EntryState { UNOPENED, OPENED, SENT }
 
 private class Entry(
     val mid: String,
-    val peer: String,
+    val peer: String, // the THREAD this message belongs to: a 1:1 peer uuid, or a group thread key
     val dir: Dir,
     val text: ByteArray,
     val quote: ByteArray?,
     var state: EntryState,
     var opened: Boolean, // text already handed to the UI by open()
     var timer: Any?,
+    val sender: String? = null, // group only: who actually sent an incoming message (for per-sender labels); null in a 1:1 thread, where the thread IS the sender
 )
 
 sealed class LogItem {
@@ -34,7 +35,7 @@ sealed class LogItem {
 enum class ViewStatus { NEW, OPENED, SENT }
 
 sealed class ViewItem {
-    data class Msg(val mid: String, val dir: Dir, val status: ViewStatus, val text: ByteArray? = null, val quote: ByteArray? = null) : ViewItem()
+    data class Msg(val mid: String, val dir: Dir, val status: ViewStatus, val text: ByteArray? = null, val quote: ByteArray? = null, val sender: String? = null) : ViewItem()
     data class Gone(val count: Int) : ViewItem()
     data class Expired(val count: Int) : ViewItem()
     data object PeerWiped : ViewItem()
@@ -75,14 +76,14 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
     private fun log(peer: String): MutableList<LogItem> = logs.getOrPut(peer) { mutableListOf() }
 
     /** Takes ownership of `text` and `quote` (they are zero-filled on deletion; the caller must not keep copies). */
-    @Synchronized fun addIncoming(peer: String, mid: String, text: ByteArray, quote: ByteArray?, ageMin: Long) {
+    @Synchronized fun addIncoming(peer: String, mid: String, text: ByteArray, quote: ByteArray?, ageMin: Long, sender: String? = null) {
         if (entries.containsKey(mid)) {
             text.fill(0)
             quote?.fill(0)
             return
         }
         val remaining = UNOPENED_TTL_MS - maxOf(0L, ageMin) * 60_000L
-        val e = Entry(mid, peer, Dir.IN, text, quote, EntryState.UNOPENED, false, null)
+        val e = Entry(mid, peer, Dir.IN, text, quote, EntryState.UNOPENED, false, null, sender)
         entries[mid] = e
         log(peer).add(LogItem.Msg(mid))
         if (remaining <= 0) {
@@ -158,10 +159,10 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
             is LogItem.Msg -> {
                 val e = entries[x.mid]!!
                 if (e.state == EntryState.UNOPENED) {
-                    ViewItem.Msg(e.mid, Dir.IN, ViewStatus.NEW)
+                    ViewItem.Msg(e.mid, Dir.IN, ViewStatus.NEW, sender = e.sender)
                 } else {
                     val status = if (e.state == EntryState.SENT) ViewStatus.SENT else ViewStatus.OPENED
-                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote)
+                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote, e.sender)
                 }
             }
         }
