@@ -39,6 +39,16 @@ object InnerWire {
     enum class Lang(val code: String) { EN("en"), ES("es") }
 
     /**
+     * Wire v3 group envelope (docs/PRODUCTION_PLAN.md B.7, mirrors packages/protocol/src/inner.ts):
+     * a 16-byte group id plus the group epoch. Appears together or not at all; a message with no
+     * group is an ordinary 1:1 message that encodes byte-identically to wire v2. Orthogonal to
+     * [Meta.Kind] -- a group carries text/image/voice/wipe like a 1:1 chat. Membership is NOT
+     * checked here: a higher layer drops a group message whose sender or epoch is not in the
+     * admin-signed roster (`:core:store` `GroupStore`); this layer only parses the bytes.
+     */
+    data class GroupRef(val id: ByteArray, val epoch: Long) // id is 16 bytes
+
+    /**
      * `qmid` is NOT the id of the quoted message -- it is a fresh random id that only marks "this
      * message carries a quote" (the quote text is copied in, self-contained, so the receiver
      * learns nothing linking the reply to an earlier message id; spec issue 1).
@@ -51,6 +61,7 @@ object InnerWire {
         val qmid: ByteArray?, // 16 bytes, null iff ql == 0
         val tl: Int,
         val ql: Int,
+        val group: GroupRef? = null, // wire v3 group envelope (gid+gep); null for a 1:1 message
     ) {
         /**
          * `IMAGE` is always view-once (owner decision 2026-11-09: no persistent photo message
@@ -75,6 +86,11 @@ object InnerWire {
         sb.append(",\"qmid\":").append(if (meta.qmid != null) FlatJson.writeString(Primitives.b64u(meta.qmid)) else "null")
         sb.append(",\"tl\":").append(meta.tl)
         sb.append(",\"ql\":").append(meta.ql)
+        // Wire v3 group envelope, appended after ql (additive: a 1:1 message is byte-identical to wire v2).
+        meta.group?.let { g ->
+            sb.append(",\"gid\":").append(FlatJson.writeString(Primitives.b64u(g.id)))
+            sb.append(",\"gep\":").append(g.epoch)
+        }
         sb.append('}')
         val m = sb.toString().toByteArray(Charsets.UTF_8)
         val head = Primitives.u32(m.size.toLong())
@@ -94,7 +110,12 @@ object InnerWire {
             return null
         }
         val o = FlatJson.parseObject(text4) ?: return null
-        if (o.size != META_KEYS.size || !META_KEYS.all { o.containsKey(it) }) return null
+        // exact key set (spec issue 2); wire v3 (B.7) allows one optional group envelope: gid+gep,
+        // present together or not at all. Any other extra key, or a lone gid/gep, is rejected.
+        if (!META_KEYS.all { o.containsKey(it) }) return null
+        if (!o.keys.all { it in META_KEYS || it == "gid" || it == "gep" }) return null
+        val hasGid = o.containsKey("gid"); val hasGep = o.containsKey("gep")
+        if (hasGid != hasGep) return null
 
         fun num(key: String): Long? = (o[key] as? FlatJson.Value.Num)?.value
         fun strField(key: String): String? = (o[key] as? FlatJson.Value.Str)?.value
@@ -125,6 +146,12 @@ object InnerWire {
             is FlatJson.Value.Str -> fromB64u(qmidValue.value, 16) ?: return null
             else -> return null
         }
+        val group: GroupRef? = if (hasGid) {
+            val gid = fromB64u(strField("gid"), 16) ?: return null // group id is 16 bytes
+            val gep = num("gep") ?: return null // epoch must be a numeric token...
+            if (!Primitives.isSafeNonNegative(gep)) return null // ...and a safe non-negative integer (a float token's sentinel value fails here)
+            GroupRef(gid, gep)
+        } else null
         if (4L + ml + tl + ql != buf.size.toLong()) return null
         val maxTl = when (kind) {
             Meta.Kind.IMAGE -> MAX_IMAGE_BYTES.toLong()
@@ -140,7 +167,7 @@ object InnerWire {
         val tlInt = tl.toInt(); val qlInt = ql.toInt()
         val text = buf.copyOfRange(4 + mlInt, 4 + mlInt + tlInt)
         val quote = if (qlInt > 0) buf.copyOfRange(4 + mlInt + tlInt, buf.size) else null
-        val meta = Meta(mid = mid, kind = kind, lang = lang, sent = sent, qmid = qmid, tl = tlInt, ql = qlInt)
+        val meta = Meta(mid = mid, kind = kind, lang = lang, sent = sent, qmid = qmid, tl = tlInt, ql = qlInt, group = group)
         return Decoded(meta, text, quote)
     }
 

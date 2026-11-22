@@ -362,12 +362,17 @@ let mainBundle!: HybridBundle;
   const qm = b64u(sha('qmid1').subarray(0, 16));
   const img1 = Buffer.from('fake-jpeg-bytes');
   const voice1 = Buffer.from('fake-aac-bytes');
+  const gid1 = b64u(sha('gid1').subarray(0, 16)); // deterministic 16-byte group id for the wire v3 (B.7) group envelope
   const valid = [
     { name: 'text only', ...enc(meta({ tl: t1.length }), t1, null) },
     { name: 'text with quote (qmid is random, not the quoted message id)', ...enc(meta({ tl: t2.length, ql: q1.length, qmid: qm, lang: 'es' }), t2, q1) },
     { name: 'wipe request', ...enc(meta({ kind: 'wipe' }), Buffer.alloc(0), null) },
     { name: 'image, view-once (owner decision 2026-11-09, no quote allowed)', ...enc(meta({ kind: 'image', tl: img1.length }), img1, null) },
     { name: 'voice note, listen-once (owner decision 2026-11-09, no quote allowed)', ...enc(meta({ kind: 'voice', tl: voice1.length }), voice1, null) },
+    { name: 'group text (wire v3 group envelope gid+gep, B.7)', ...enc(meta({ tl: t1.length, gid: gid1, gep: 3 }), t1, null) },
+    { name: 'group epoch 0 (the first epoch is valid)', ...enc(meta({ tl: t1.length, gid: gid1, gep: 0 }), t1, null) },
+    { name: 'group message with a quote (group envelope is orthogonal to quoting)', ...enc(meta({ tl: t2.length, ql: q1.length, qmid: qm, gid: gid1, gep: 7, lang: 'es' }), t2, q1) },
+    { name: 'group image (the envelope is orthogonal to kind)', ...enc(meta({ kind: 'image', tl: img1.length, gid: gid1, gep: 2 }), img1, null) },
   ];
   const mkRaw = (metaObj: unknown, text: Buffer = Buffer.alloc(0), quote: Buffer = Buffer.alloc(0), metaLenOverride?: number) => {
     const m = Buffer.from(typeof metaObj === 'string' ? metaObj : JSON.stringify(metaObj));
@@ -394,6 +399,13 @@ let mainBundle!: HybridBundle;
     { name: 'wipe carrying text', inner_hex: mkRaw({ ...good, kind: 'wipe' }, t1) },
     { name: 'sent is negative', inner_hex: mkRaw({ ...good, sent: -1 }, t1) }, { name: 'sent is a float', inner_hex: mkRaw({ ...good, sent: 1.5 }, t1) },
     { name: 'tl is a string', inner_hex: mkRaw({ ...good, tl: '5' }, t1) },
+    { name: 'gid without gep (the group envelope is all-or-nothing)', inner_hex: mkRaw({ ...good, gid: gid1 }, t1) },
+    { name: 'gep without gid (the group envelope is all-or-nothing)', inner_hex: mkRaw({ ...good, gep: 1 }, t1) },
+    { name: 'group id is 15 bytes', inner_hex: mkRaw({ ...good, gid: b64u(Buffer.alloc(15)), gep: 1 }, t1) },
+    { name: 'group id is not canonical b64u', inner_hex: mkRaw({ ...good, gid: 'not*b64u', gep: 1 }, t1) },
+    { name: 'group epoch is negative', inner_hex: mkRaw({ ...good, gid: gid1, gep: -1 }, t1) },
+    { name: 'group epoch is a float', inner_hex: mkRaw({ ...good, gid: gid1, gep: 1.5 }, t1) },
+    { name: 'extra key alongside a group envelope', inner_hex: mkRaw({ ...good, gid: gid1, gep: 1, extra: 1 }, t1) },
   ];
   const padCases = [0, 1, 158, 159, 160, 161, 319, 320].map((n) => { const p = Buffer.alloc(n, 0x41); return { plain_len: n, plain_hex: hex(p), padded_hex: hex(pad(p)), padded_len: pad(p).length }; });
   const unpadInvalid = [
@@ -402,7 +414,7 @@ let mainBundle!: HybridBundle;
     { name: 'marker 0x81', padded_hex: '4181' + '00'.repeat(158) },
   ];
   files['inner.json'] = {
-    description: 'W10. Encoding is deterministic (key order of meta fixed: v, mid, kind, lang, sent, qmid, tl, ql). `valid`: implementations must reproduce inner_hex from meta+text+quote, pad it to padded_hex, and decode inner_hex back. `invalid`: decode must return null. Padding: append 0x80 then zeros up to the next multiple of 160 (159 plain bytes fit one block exactly, 160 gain a whole extra block). unpad must reject `unpad_invalid`.',
+    description: 'W10 + wire v3 group envelope (B.7). Encoding is deterministic (key order of meta fixed: v, mid, kind, lang, sent, qmid, tl, ql, then the optional group envelope gid, gep appended together after ql). `valid`: implementations must reproduce inner_hex from meta+text+quote, pad it to padded_hex, and decode inner_hex back. `invalid`: decode must return null. Padding: append 0x80 then zeros up to the next multiple of 160 (159 plain bytes fit one block exactly, 160 gain a whole extra block). unpad must reject `unpad_invalid`.',
     max_text_chars: 4000, max_bytes_per_field: 16000, max_meta_bytes: 1024, pad_block: 160,
     valid, invalid, padding: padCases, unpad_invalid: unpadInvalid,
   };

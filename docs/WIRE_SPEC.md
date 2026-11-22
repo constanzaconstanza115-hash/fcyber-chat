@@ -253,6 +253,17 @@ padded = inner || 0x80 || 0x00*  up to the next multiple of 160 bytes
 
 Vectors: `inner.json`.
 
+### W10.1 Wire v3 group envelope (added after the v2 freeze; PRODUCTION_PLAN B.7)
+
+A group message (client-side fan-out over the 1:1 sessions, B.7) is an ordinary message whose `meta` carries one extra, optional envelope: two keys `gid` and `gep`, **appended after `ql`** in the fixed key order. They are present together or not at all; a message with neither is an ordinary 1:1 message whose bytes are **identical to wire v2** (the addition is strictly additive, exactly like the `image`/`voice` kinds). The implementations keep this format flat (`gid`,`gep` as two scalar keys, not a nested `g` object) because every wire structure here is a flat `{string: scalar}` JSON (`FlatJson` / `JSON.parse`); the B.7 shorthand `g:{id,epoch}` is realised as these two keys.
+
+* `gid`: b64u of exactly 16 bytes — the group id (the raw 16 bytes are what the admin signs in the roster, W-group / `GroupWire`).
+* `gep`: the group epoch, a safe non-negative integer.
+
+The envelope is **orthogonal to `kind`**: a group carries `text`/`image`/`voice`/`wipe` under the same rules as a 1:1 chat. This layer does **not** check membership — a higher layer drops a group message whose sender or epoch is not in the current admin-signed member list (B.7). `decodeInner` additionally returns null when: exactly one of `gid`/`gep` is present; any key other than the eight meta keys plus `gid`/`gep` appears; `gid` is not b64u of 16 bytes; or `gep` is not a safe non-negative integer. The meta key order is therefore `v, mid, kind, lang, sent, qmid, tl, ql` and then, when present, `gid, gep`.
+
+Vectors: `inner.json` (`valid` includes group text, group epoch 0, group+quote, group image; `invalid` covers a lone `gid`/`gep`, a 15-byte id, a non-canonical id, a negative or fractional epoch, and an extra key beside the envelope).
+
 ## W11 Sealed sender and sessions
 
 All session cryptography is libsignal 0.106.1 (Node `@signalapp/libsignal-client` 0.106.1; Android `org.signal:libsignal-android:0.106.1`, to be confirmed byte-compatible by the interop harness). This document does not restate libsignal formats.
@@ -319,7 +330,7 @@ produce its own signed bundles/rotations/requests that the TypeScript side verif
 
 ## What this specification does not cover
 
-* Group messaging, membership records and admin signatures (PRODUCTION_PLAN B.5, B.7): later wire versions.
+* Group messaging: the inner-frame group envelope is now W10.1 (`gid`/`gep`). The membership records and admin roster signatures (PRODUCTION_PLAN B.5, B.7) live in `:core:crypto`/`:core:store` and are not yet restated here.
 * The production relay protocol v2 (challenge-signature auth, membership gate, persistence): server work.
 * Local storage formats, the push channel, and UI behaviour (disappearing timers: 30 s / 20 s after opening, 3 h unopened).
 * Any claim of independent review. None has been done.

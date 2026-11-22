@@ -31,6 +31,7 @@ class InnerWireTest {
                     sent = m.get("sent").asLong,
                     qmid = if (m.get("qmid").isJsonNull) null else Primitives.fromB64u(m.get("qmid").asString, 16),
                     tl = m.get("tl").asInt, ql = m.get("ql").asInt,
+                    group = if (m.has("gid")) InnerWire.GroupRef(Primitives.fromB64u(m.get("gid").asString, 16)!!, m.get("gep").asLong) else null,
                 )
                 val text = if (o.get("text_hex").isJsonNull) ByteArray(0) else hexToBytes(o.get("text_hex").asString)
                 val quote = if (o.get("quote_hex").isJsonNull) null else hexToBytes(o.get("quote_hex").asString)
@@ -46,6 +47,8 @@ class InnerWireTest {
                 assertArrayEquals(meta.mid, decoded.meta.mid)
                 assertEquals(meta.kind, decoded.meta.kind)
                 assertEquals(meta.lang, decoded.meta.lang)
+                assertEquals(meta.group?.epoch, decoded.meta.group?.epoch)
+                assertArrayEquals(meta.group?.id, decoded.meta.group?.id)
             }
         }
     }
