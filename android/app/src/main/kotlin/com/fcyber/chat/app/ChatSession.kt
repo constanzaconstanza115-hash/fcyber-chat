@@ -516,9 +516,27 @@ class ChatSession(context: Context) {
         }
         val decoded = InnerWire.decodeInner(inner) ?: return true // malformed envelope -- permanent
 
-        val existing = stores.contacts.get(senderUuid)
-        if (existing == null || !existing.isContact) {
-            if (autoAddContactFrom(senderUuid) == null) return false
+        val group = decoded.meta.group
+        if (group != null) {
+            // Wire v3 group message (B.7 paso 4): authorize it by the admin-signed roster, NOT by
+            // 1:1 contact status. The stored roster was verified (GroupRoster.verifyRoster) before it
+            // was saved, so membership in it is the admin's own signed statement of who may post.
+            // Fail-closed: anything we can't positively validate is dropped and acked (return true) so
+            // a forged, stale, or out-of-group message never loops on the relay nor surfaces to the user.
+            val g = stores.groups.get(group.id) ?: return true                          // we hold no signed roster for this group
+            if (group.epoch != g.epoch) return true                                     // epoch is stale, or ahead of the roster we have
+            if (stores.groups.members(group.id).none { it.uuid == senderUuid }) return true // sender is not on the current roster
+            // A group WIPE is not a Phase-1 feature; drop it so a group control message can never
+            // wipe the separate 1:1 thread with the sender (fan-out only ever sends group TEXT).
+            if (decoded.meta.kind == InnerWire.Meta.Kind.WIPE) return true
+            // Authorized. Group-conversation threading (storing/showing it under the group instead of
+            // under the sender) is step 5; for now it flows through the path below, attributed to the
+            // sender -- still correct, just not yet grouped in the UI.
+        } else {
+            val existing = stores.contacts.get(senderUuid)
+            if (existing == null || !existing.isContact) {
+                if (autoAddContactFrom(senderUuid) == null) return false
+            }
         }
 
         val midB64 = b64u(decoded.meta.mid)
