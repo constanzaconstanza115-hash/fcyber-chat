@@ -350,6 +350,59 @@ class ChatSession(context: Context) {
         return b64u(mid)
     }
 
+    /**
+     * Group send = client-side fan-out over the existing 1:1 sessions (PRODUCTION_PLAN B.7): the
+     * one inner frame -- same `mid`, same `sent`, carrying the group envelope `g:{id,epoch}` -- is
+     * sealed-sender encrypted separately to every current member (except us) and delivered as an
+     * ordinary relay message. One logical message, one `mid`, N ciphertexts.
+     *
+     * The roster read here was admin-signed and verified before it was stored ([GroupStore.save]
+     * is only reached after `verifyRoster`), and the epoch comes from that stored roster, so the
+     * receiver can drop any copy whose sender/epoch is not in the member list it also holds
+     * (receive-side validation is a later step). Each recipient is independent: [deliver] queues
+     * every copy in the on-disk outbox first (so an offline member is retried, never lost), and a
+     * single member that can't be prepared (unknown/unverified) is skipped without aborting the
+     * rest. Only an all-members failure surfaces an error.
+     */
+    private suspend fun sendGroupKind(groupId: ByteArray, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        val recipients = stores.groups.members(groupId).map { it.uuid }.filter { it != uuid }
+        if (recipients.isEmpty()) throw ChatError("empty_group")
+        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val qmid = if (quote != null) ByteArray(16).also { SecureRandom().nextBytes(it) } else null
+        val meta = InnerWire.Meta(
+            mid = mid, kind = kind, lang = InnerWire.Lang.ES,
+            sent = System.currentTimeMillis(), qmid = qmid, tl = body.size, ql = quote?.size ?: 0,
+            group = InnerWire.GroupRef(id = groupId, epoch = group.epoch),
+        )
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, body, quote))
+        try {
+            val cert = ensureCert()
+            var failures = 0
+            var lastErr: ChatError? = null
+            for (r in recipients) {
+                try {
+                    val contact = stores.contacts.get(r)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
+                    ensureSessionWith(contact)
+                    val blob = synchronized(cryptoLock) { seal(stores, uuid, r, cert, padded) }
+                    val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                    deliver(sha256(contact.pinnedIk!!), wireMid, blob)
+                } catch (e: Exception) {
+                    failures++
+                    lastErr = e as? ChatError ?: ChatError("group_member_failed")
+                }
+            }
+            if (failures == recipients.size) throw lastErr ?: ChatError("group_send_failed")
+        } finally {
+            padded.fill(0)
+        }
+        return b64u(mid)
+    }
+
+    /** Sends real text to a group via fan-out (B.7). Returns the one logical message id. */
+    suspend fun sendGroupText(groupId: ByteArray, text: ByteArray, quote: ByteArray? = null): String =
+        sendGroupKind(groupId, InnerWire.Meta.Kind.TEXT, text, quote)
+
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
         val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)
