@@ -20,12 +20,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,8 +58,11 @@ import com.fcyber.chat.core.store.ConsentStore
 import com.fcyber.chat.core.store.ProfileStore
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.QrWire
+import com.fcyber.chat.feature.chat.ChatFilter
+import com.fcyber.chat.feature.chat.ChatKey
 import com.fcyber.chat.feature.chat.ChatListItem
 import com.fcyber.chat.feature.chat.ChatListScreen
+import com.fcyber.chat.feature.chat.ChatStrings
 import com.fcyber.chat.feature.chat.ConversationScreen
 import com.fcyber.chat.feature.chat.CreateGroupScreen
 import com.fcyber.chat.feature.chat.GroupMemberOption
@@ -115,6 +123,10 @@ class MainActivity : ComponentActivity() {
             // reasoning applies to voice notes (`isRecordingVoice`/`recordingSecondsLeft` don't
             // need this -- recording never leaves this Activity to another one).
             var screen by rememberSaveable { mutableStateOf("home") }
+            // All/Groups/Direct filter + its three-dot overflow menu for the chat list (owner
+            // feedback 2026-11-23: the chip row distorted the screen; moved into the ⋮ menu).
+            var chatFilter by rememberSaveable { mutableStateOf(ChatFilter.ALL) }
+            var chatMenuOpen by remember { mutableStateOf(false) }
 
             // Owner decision 2026-11-10: replaces the old permanent "los mensajes se borran..."
             // notice that used to repeat on every single conversation screen -- a small, temporary
@@ -534,6 +546,36 @@ class MainActivity : ComponentActivity() {
                                                 Icon(Icons.Filled.Info, contentDescription = if (lang == "es") "Administrar grupo" else "Manage group")
                                             }
                                         }
+                                        // Chat-list three-dot menu (WhatsApp-style): All/Groups/Direct
+                                        // filter + New group, so they do not crowd the screen.
+                                        if (screen == "home") {
+                                            IconButton(onClick = { chatMenuOpen = true }) {
+                                                Icon(Icons.Filled.MoreVert, contentDescription = if (lang == "es") "Opciones" else "Options")
+                                            }
+                                            DropdownMenu(expanded = chatMenuOpen, onDismissRequest = { chatMenuOpen = false }) {
+                                                DropdownMenuItem(
+                                                    leadingIcon = { if (chatFilter == ChatFilter.ALL) Icon(Icons.Filled.Check, contentDescription = null) },
+                                                    text = { Text(ChatStrings.t(lang, ChatKey.FILTER_ALL)) },
+                                                    onClick = { chatFilter = ChatFilter.ALL; chatMenuOpen = false },
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { if (chatFilter == ChatFilter.GROUPS) Icon(Icons.Filled.Check, contentDescription = null) },
+                                                    text = { Text(ChatStrings.t(lang, ChatKey.FILTER_GROUPS)) },
+                                                    onClick = { chatFilter = ChatFilter.GROUPS; chatMenuOpen = false },
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { if (chatFilter == ChatFilter.DIRECT) Icon(Icons.Filled.Check, contentDescription = null) },
+                                                    text = { Text(ChatStrings.t(lang, ChatKey.FILTER_DIRECT)) },
+                                                    onClick = { chatFilter = ChatFilter.DIRECT; chatMenuOpen = false },
+                                                )
+                                                HorizontalDivider()
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                                    text = { Text(ChatStrings.t(lang, ChatKey.NEW_GROUP_TITLE)) },
+                                                    onClick = { chatMenuOpen = false; screen = "newgroup" },
+                                                )
+                                            }
+                                        }
                                         // Owner asked 2026-11-09: swap the big red "versión de
                                         // prueba" banner for just a small, unobtrusive version number.
                                         Text(
@@ -572,9 +614,9 @@ class MainActivity : ComponentActivity() {
                         },
                         floatingActionButton = {
                             if (screen == "home") {
-                                // Just the add-contact FAB now; "New group" moved up next to the
-                                // filters in ChatListScreen (owner feedback: the big floating button
-                                // crowded the add-contact one and ate space).
+                                // Just the add-contact FAB now; "New group" lives in the top-bar
+                                // three-dot menu (owner feedback: the big floating button, and later
+                                // the chip row, crowded the screen).
                                 FloatingActionButton(onClick = {
                                     scanError = null
                                     scanAttempt += 1
@@ -948,7 +990,7 @@ class MainActivity : ComponentActivity() {
                                                 renameDraft = contacts.firstOrNull { it.peerUuid == uuid }?.alias ?: ""
                                                 renamingPeer = uuid
                                             },
-                                            onNewGroup = { screen = "newgroup" },
+                                            filter = chatFilter,
                                         )
                                     }
                                 }

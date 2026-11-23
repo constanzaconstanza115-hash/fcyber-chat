@@ -11,10 +11,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -34,14 +32,18 @@ import com.fcyber.chat.feature.messaging.Preview
 /** [isGroup] marks a group thread (B.7 step 5); the UI shows a badge and offers the groups/direct filter. */
 data class ChatListItem(val peerUuid: String, val alias: String, val preview: Preview, val isGroup: Boolean = false)
 
-private enum class ChatFilter { ALL, GROUPS, DIRECT }
+/** All/Groups/Direct filter for the chat list. The selected value is held by the caller
+ * (MainActivity) so it can be chosen from the three-dot overflow menu in the top bar
+ * (owner feedback 2026-11-23: the chip row distorted the screen; it lives in the ⋮ menu now,
+ * WhatsApp-style). */
+enum class ChatFilter { ALL, GROUPS, DIRECT }
 
 /**
  * [onRenamePeer] is optional so a caller that doesn't support local nicknames yet (or a future
  * read-only view) can omit it. The search box filters [items] by [ChatListItem.alias] purely
  * in memory on the device -- nothing is sent anywhere, same as the alias itself already being
- * local-only (owner decision 2026-11-09: nicknames never leave the device). The All/Groups/Direct
- * filter is also purely local and only appears once there is at least one group to filter by.
+ * local-only (owner decision 2026-11-09: nicknames never leave the device). [filter] is the
+ * current All/Groups/Direct selection, driven from the caller's three-dot overflow menu.
  */
 @Composable
 fun ChatListScreen(
@@ -49,38 +51,16 @@ fun ChatListScreen(
     lang: String,
     onOpenPeer: (String) -> Unit,
     onRenamePeer: ((String) -> Unit)? = null,
-    /** Starts the create-group flow. Shown as a compact chip up by the filters (WhatsApp-style),
-     * not a big floating button, so it does not crowd the add-contact FAB. Null hides it. */
-    onNewGroup: (() -> Unit)? = null,
+    filter: ChatFilter = ChatFilter.ALL,
 ) {
     var busqueda by remember { mutableStateOf("") }
-    var filtro by remember { mutableStateOf(ChatFilter.ALL) }
 
-    val hasGroups = items.any { it.isGroup }
-    val porTipo = when (filtro) {
+    val porTipo = when (filter) {
         ChatFilter.ALL -> items
         ChatFilter.GROUPS -> items.filter { it.isGroup }
         ChatFilter.DIRECT -> items.filter { !it.isGroup }
     }
     val filtrados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
-
-    // Top bar: the All/Groups/Direct filter (only once there is a group to filter) on the left, and a
-    // compact "New group" chip on the right -- always available, since you need it to make the first group.
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (hasGroups) {
-            FilterChip(selected = filtro == ChatFilter.ALL, onClick = { filtro = ChatFilter.ALL }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_ALL)) })
-            FilterChip(selected = filtro == ChatFilter.GROUPS, onClick = { filtro = ChatFilter.GROUPS }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_GROUPS)) })
-            FilterChip(selected = filtro == ChatFilter.DIRECT, onClick = { filtro = ChatFilter.DIRECT }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_DIRECT)) })
-        }
-        if (onNewGroup != null) {
-            if (hasGroups) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            AssistChip(onClick = onNewGroup, label = { Text("＋ " + ChatStrings.t(lang, ChatKey.NEW_GROUP_TITLE)) })
-        }
-    }
 
     if (items.size > 5) {
         OutlinedTextField(
