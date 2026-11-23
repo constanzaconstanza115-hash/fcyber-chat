@@ -11,6 +11,8 @@ enum class ChatKey {
     TAKE_PHOTO_BUTTON, PICK_PHOTO_BUTTON,
     FILTER_ALL, FILTER_GROUPS, FILTER_DIRECT,
     NEW_GROUP_TITLE, GROUP_NAME_HINT, CREATE_GROUP_BUTTON, SELECT_MEMBERS, GROUP_NEEDS_CONTACTS, GROUP_BADGE,
+    MANAGE_GROUP_TITLE, GROUP_MEMBERS, GROUP_ADMIN_BADGE, GROUP_YOU_BADGE, REMOVE_MEMBER_BUTTON,
+    ADD_MEMBERS_TITLE, ADD_MEMBERS_BUTTON, NO_MEMBERS_TO_ADD, MANAGE_GROUP_BUTTON,
 }
 
 /** Hand-rolled i18n, same reasoning as `feature.onboarding.OnboardingStrings`. */
@@ -58,6 +60,15 @@ object ChatStrings {
         ChatKey.SELECT_MEMBERS to "Choose who is in the group",
         ChatKey.GROUP_NEEDS_CONTACTS to "You need at least one contact to start a group. Add someone first.",
         ChatKey.GROUP_BADGE to "Group",
+        ChatKey.MANAGE_GROUP_TITLE to "Manage group",
+        ChatKey.GROUP_MEMBERS to "Members",
+        ChatKey.GROUP_ADMIN_BADGE to "admin",
+        ChatKey.GROUP_YOU_BADGE to "you",
+        ChatKey.REMOVE_MEMBER_BUTTON to "Remove",
+        ChatKey.ADD_MEMBERS_TITLE to "Add members",
+        ChatKey.ADD_MEMBERS_BUTTON to "Add",
+        ChatKey.NO_MEMBERS_TO_ADD to "No contacts left to add",
+        ChatKey.MANAGE_GROUP_BUTTON to "Manage group",
     )
 
     val es: Map<ChatKey, String> = mapOf(
@@ -103,6 +114,15 @@ object ChatStrings {
         ChatKey.SELECT_MEMBERS to "Elegí quiénes están en el grupo",
         ChatKey.GROUP_NEEDS_CONTACTS to "Necesitás al menos un contacto para armar un grupo. Agregá a alguien primero.",
         ChatKey.GROUP_BADGE to "Grupo",
+        ChatKey.MANAGE_GROUP_TITLE to "Administrar grupo",
+        ChatKey.GROUP_MEMBERS to "Miembros",
+        ChatKey.GROUP_ADMIN_BADGE to "admin",
+        ChatKey.GROUP_YOU_BADGE to "tú",
+        ChatKey.REMOVE_MEMBER_BUTTON to "Quitar",
+        ChatKey.ADD_MEMBERS_TITLE to "Agregar miembros",
+        ChatKey.ADD_MEMBERS_BUTTON to "Agregar",
+        ChatKey.NO_MEMBERS_TO_ADD to "No quedan contactos para agregar",
+        ChatKey.MANAGE_GROUP_BUTTON to "Administrar grupo",
     )
 
     fun t(lang: String, key: ChatKey): String = (if (lang == "es") es else en)[key]!!

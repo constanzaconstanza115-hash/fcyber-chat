@@ -59,6 +59,8 @@ import com.fcyber.chat.feature.chat.ChatListScreen
 import com.fcyber.chat.feature.chat.ConversationScreen
 import com.fcyber.chat.feature.chat.CreateGroupScreen
 import com.fcyber.chat.feature.chat.GroupMemberOption
+import com.fcyber.chat.feature.chat.GroupMemberRow
+import com.fcyber.chat.feature.chat.ManageGroupScreen
 import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
 import com.fcyber.chat.feature.onboarding.OnboardingScreen
@@ -508,6 +510,7 @@ class MainActivity : ComponentActivity() {
                                                 "settings" -> "Ajustes"
                                                 "scan" -> "Agregar contacto"
                                                 "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
+                                                "managegroup" -> if (lang == "es") "Administrar grupo" else "Manage group"
                                                 "conversation" -> contacts.firstOrNull { it.peerUuid == currentPeer }?.alias ?: "Chat"
                                                 else -> "FCyber Chat"
                                             },
@@ -515,12 +518,19 @@ class MainActivity : ComponentActivity() {
                                     },
                                     navigationIcon = {
                                         if (screen != "home") {
-                                            IconButton(onClick = { screen = "home" }) {
+                                            // Managing a group backs out to its conversation, not all the way home.
+                                            IconButton(onClick = { screen = if (screen == "managegroup") "conversation" else "home" }) {
                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
                                             }
                                         }
                                     },
                                     actions = {
+                                        // In a group conversation, offer the manage-group screen (B.7 step 6).
+                                        if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == true) {
+                                            IconButton(onClick = { screen = "managegroup" }) {
+                                                Icon(Icons.Filled.Info, contentDescription = if (lang == "es") "Administrar grupo" else "Manage group")
+                                            }
+                                        }
                                         // Owner asked 2026-11-09: swap the big red "versión de
                                         // prueba" banner for just a small, unobtrusive version number.
                                         Text(
@@ -733,6 +743,54 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 screen = "home"
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            "managegroup" -> {
+                                val peer = currentPeer
+                                val s = session
+                                val gid = peer?.let { groupIdFromThreadKey(it) }
+                                val group = gid?.let { s?.stores?.groups?.get(it) }
+                                if (s == null || gid == null || group == null) {
+                                    Text("Error: no hay grupo abierto", modifier = Modifier.padding(24.dp))
+                                } else {
+                                    // Recomputed on every reloadContacts (onGroupsChanged fires after add/remove),
+                                    // since `contacts` is read below and is Compose state.
+                                    val roster = s.stores.groups.members(gid)
+                                    val inGroup = roster.map { it.uuid }.toHashSet()
+                                    val memberRows = roster.map { m ->
+                                        val name = contacts.firstOrNull { !it.isGroup && it.peerUuid == m.uuid }?.alias
+                                            ?: if (m.uuid == s.uuid) alias else m.uuid
+                                        GroupMemberRow(m.uuid, name, isAdmin = m.uuid == group.adminUuid, isSelf = m.uuid == s.uuid)
+                                    }
+                                    val addable = contacts.filter { !it.isGroup && it.peerUuid !in inGroup }
+                                        .map { GroupMemberOption(it.peerUuid, it.alias) }
+                                    ManageGroupScreen(
+                                        groupName = group.name,
+                                        isAdmin = group.adminUuid == s.uuid,
+                                        members = memberRows,
+                                        addable = addable,
+                                        lang = lang,
+                                        onAdd = { uuids ->
+                                            // Durable scope + roster fan-out retried by the outbox: survives the
+                                            // Activity being torn down mid-announce (same as a group send).
+                                            ChatForegroundService.launchDurable {
+                                                try {
+                                                    s.addMembers(gid, uuids)
+                                                } catch (e: Throwable) {
+                                                    sendError = friendlySendError("No se pudo agregar al grupo", e)
+                                                }
+                                            }
+                                        },
+                                        onRemove = { uuid ->
+                                            ChatForegroundService.launchDurable {
+                                                try {
+                                                    s.removeMembers(gid, listOf(uuid))
+                                                } catch (e: Throwable) {
+                                                    sendError = friendlySendError("No se pudo quitar del grupo", e)
+                                                }
                                             }
                                         },
                                     )
