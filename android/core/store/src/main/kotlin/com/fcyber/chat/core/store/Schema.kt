@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 4
+    const val VERSION = 5
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -20,6 +20,9 @@ object Schema {
         "unopened", "outbox",
         // VERSION 4 (groups, Phase 1 B.7): group metadata + its members. No message content.
         "chat_groups", "group_members",
+        // VERSION 5 (member-initiated leave): tombstone of groups the user voluntarily left, so a
+        // stale/in-flight roster that still lists them does not resurrect the group. No message content.
+        "left_groups",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -111,7 +114,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -169,6 +172,25 @@ object Schema {
         )
 
     /**
+     * Added in VERSION 5 (member-initiated leave). When a non-admin voluntarily leaves a group it
+     * cannot edit the admin-signed roster itself, so it deletes the group locally and records the
+     * leave here. This tombstone stops a stale or in-flight roster (one the admin sent before it
+     * processed the leave) from resurrecting the group: while a row exists, a roster that still lists
+     * the user is ignored. The row is cleared once the admin's newer roster (at [left_epoch] or later)
+     * drops the user, so a deliberate later re-add by the admin is still accepted. No message content.
+     */
+    private val V5_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE left_groups (
+                group_id TEXT PRIMARY KEY,
+                left_epoch INTEGER NOT NULL,
+                left_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
      * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
      * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
      * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
@@ -204,6 +226,9 @@ object Schema {
         }
         if (oldVersion < 4) {
             for (sql in V4_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 5) {
+            for (sql in V5_STATEMENTS) db.execSQL(sql)
         }
     }
 }

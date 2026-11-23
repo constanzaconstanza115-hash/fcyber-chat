@@ -155,6 +155,47 @@ object GroupWire {
         return RosterRecord(groupId, name, adminUuid, epoch, members, sigC, sigPQ)
     }
 
+    // ---- leave record (member-initiated leave): a non-admin member tells the admin it is leaving ----
+    //
+    // In the fan-out model the member list is signed only by the admin, so a member cannot drop itself
+    // from the roster. Instead it sends the admin this tiny control message; the admin's app then runs
+    // the ordinary remove (re-sign roster without them, fan out). The LEAVER'S identity is NOT carried
+    // in the body -- it is the authenticated sender of the 1:1 session the admin received it over, so a
+    // forged leave for someone else is impossible. The body only names WHICH group.
+
+    /** Leading marker of a leave-control body. Starts with 0x00 (never a user's text) and differs from [ROSTER_RECORD_MAGIC]. */
+    val LEAVE_RECORD_MAGIC: ByteArray = byteArrayOf(0, 'F'.code.toByte(), 'C'.code.toByte(), 'G'.code.toByte(), 'L'.code.toByte(), 'E'.code.toByte(), 'A'.code.toByte(), 'V'.code.toByte())
+
+    private const val LEAVE_RECORD_V = 1L
+
+    /** Bounds the decoder: magic + u32 version + lp(16-byte groupId) is ~32 bytes; 128 is slack. */
+    const val MAX_LEAVE_RECORD_BYTES = 128
+
+    /** `LEAVE_RECORD_MAGIC || u32(version=1) || lp(groupId)`. */
+    fun encodeLeaveRecord(groupId: ByteArray): ByteArray {
+        require(groupId.size == GROUP_ID_LEN) { "bad_group_id" }
+        return LEAVE_RECORD_MAGIC + u32(LEAVE_RECORD_V) + lp(groupId)
+    }
+
+    /** True if [body] begins with [LEAVE_RECORD_MAGIC] -- a cheap check before [decodeLeaveRecord]. */
+    fun isLeaveRecord(body: ByteArray): Boolean {
+        if (body.size < LEAVE_RECORD_MAGIC.size) return false
+        for (i in LEAVE_RECORD_MAGIC.indices) if (body[i] != LEAVE_RECORD_MAGIC[i]) return false
+        return true
+    }
+
+    /** Strict inverse of [encodeLeaveRecord]; returns the 16-byte groupId, or null for anything else. Never throws. */
+    fun decodeLeaveRecord(bytes: ByteArray): ByteArray? {
+        if (bytes.size > MAX_LEAVE_RECORD_BYTES || !isLeaveRecord(bytes)) return null
+        val r = Reader(bytes, LEAVE_RECORD_MAGIC.size)
+        val version = r.u32() ?: return null
+        if (version != LEAVE_RECORD_V) return null
+        val groupId = r.lp() ?: return null
+        if (groupId.size != GROUP_ID_LEN) return null
+        if (!r.atEnd()) return null
+        return groupId
+    }
+
     /** Minimal big-endian reader over [b] from [off]; every accessor is bounds-checked and returns null past the end. */
     private class Reader(private val b: ByteArray, private var off: Int) {
         fun atEnd(): Boolean = off == b.size

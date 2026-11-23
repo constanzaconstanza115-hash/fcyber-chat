@@ -95,6 +95,29 @@ class GroupStore(private val db: SQLiteDatabase) {
         }
     }
 
+    /**
+     * Tombstone a group the user voluntarily left at [epoch] (VERSION 5). Separate from [delete]:
+     * the caller deletes the group row too, but this row outlives it so a stale/in-flight roster that
+     * still lists the user cannot resurrect the group. Idempotent (INSERT OR REPLACE).
+     */
+    fun markLeft(groupId: ByteArray, epoch: Long, at: Long = System.currentTimeMillis()) {
+        db.execSQL(
+            "INSERT OR REPLACE INTO left_groups (group_id, left_epoch, left_at) VALUES (?, ?, ?)",
+            arrayOf<Any?>(hex(groupId), epoch, at),
+        )
+    }
+
+    /** The epoch the user left [groupId] at, or null if there is no leave tombstone for it. */
+    fun leftEpoch(groupId: ByteArray): Long? =
+        db.query("SELECT left_epoch FROM left_groups WHERE group_id = ?", arrayOf<Any?>(hex(groupId))).use { c ->
+            if (!c.moveToFirst()) null else c.getLong(0)
+        }
+
+    /** Clears the leave tombstone for [groupId] (the admin's newer roster has acknowledged the leave). */
+    fun clearLeft(groupId: ByteArray) {
+        db.execSQL("DELETE FROM left_groups WHERE group_id = ?", arrayOf<Any?>(hex(groupId)))
+    }
+
     private fun rowToGroup(c: android.database.Cursor) = Group(
         groupId = unhex(c.getString(0)),
         name = c.getString(1),

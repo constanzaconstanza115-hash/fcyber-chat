@@ -856,6 +856,19 @@ class MainActivity : ComponentActivity() {
                                             currentPeer = null
                                             screen = "home"
                                         },
+                                        onLeave = {
+                                            // Durable: the leave notice to the admin is retried by the outbox.
+                                            // The group is gone locally as soon as leaveGroup runs, so go home.
+                                            ChatForegroundService.launchDurable {
+                                                try {
+                                                    s.leaveGroup(gid)
+                                                } catch (e: Throwable) {
+                                                    sendError = friendlySendError("No se pudo salir del grupo", e)
+                                                }
+                                            }
+                                            currentPeer = null
+                                            screen = "home"
+                                        },
                                     )
                                 }
                             }

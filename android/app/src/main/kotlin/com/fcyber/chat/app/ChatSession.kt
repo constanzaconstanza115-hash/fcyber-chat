@@ -627,6 +627,31 @@ class ChatSession(context: Context) {
         onGroupsChanged()
     }
 
+    /**
+     * Member-initiated leave (non-admin): a member cannot edit the admin-signed roster, so it asks the
+     * admin to drop it -- it sends the admin a tiny [GroupWire.encodeLeaveRecord] control message (an
+     * ordinary 1:1 TEXT, recognised before chat routing) and deletes the group locally. The admin's app
+     * runs the ordinary remove on receipt (re-signs the roster without them and fans it out). We tombstone
+     * the group ([GroupStore.markLeft]) so a stale or in-flight roster that still lists us cannot resurrect
+     * it before the admin processes the leave; the tombstone clears when the admin's newer roster drops us
+     * ([handleRosterRecord]). The admin cannot "leave" its own group -- it uses [deleteGroup]. If the admin
+     * is offline the leave request is retried by the outbox; meanwhile the group is already gone for us.
+     */
+    suspend fun leaveGroup(groupId: ByteArray) {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        if (group.adminUuid == uuid) throw ChatError("admin_cannot_leave")
+        val record = GroupWire.encodeLeaveRecord(group.groupId)
+        try {
+            sendKind(group.adminUuid, InnerWire.Meta.Kind.TEXT, record, null)
+        } catch (_: Exception) {
+            // Admin unreachable right now -> retried by the outbox; we still leave locally below.
+        }
+        stores.groups.markLeft(groupId, group.epoch)
+        stores.groups.delete(groupId)
+        wipePeer(groupThreadKey(groupId))
+        onGroupsChanged()
+    }
+
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
         val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)
@@ -748,6 +773,13 @@ class ChatSession(context: Context) {
             return true
         }
 
+        // Leave control (member-initiated leave): a 1:1 TEXT whose body is a leave record. Only the
+        // admin acts on it (drops the authenticated sender from the roster). Done with either way, so ack.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && GroupWire.isLeaveRecord(decoded.text)) {
+            handleLeaveRecord(senderUuid, decoded.text)
+            return true
+        }
+
         val group = decoded.meta.group
         if (group != null) {
             // Wire v3 group message (B.7 paso 4): authorize it by the admin-signed roster, NOT by
@@ -821,12 +853,19 @@ class ChatSession(context: Context) {
         if (!ok) return
         val existing = stores.groups.get(rec.groupId)
         if (existing != null && rec.epoch < existing.epoch) return // stale: never moves us backwards
+        // If we voluntarily left this group, we hold a leave tombstone (VERSION 5). It guards against a
+        // stale or in-flight roster resurrecting the group before the admin processes our leave.
+        val leftEpoch = stores.groups.leftEpoch(rec.groupId)
 
         if (rec.members.none { it.uuid == uuid }) {
-            // We are not on this verified roster. If it is a NEWER roster from the SAME admin for a
-            // group we currently hold, we were removed: drop the group and wipe its local thread.
-            // (No group key to rotate -- per-member fan-out already stops reaching us.) Otherwise it is
-            // a group we were never in, or a stale/forged removal: ignore it.
+            // We are not on this verified roster. If we had left, the admin's roster (at or past the
+            // epoch we left at) that no longer lists us acknowledges the leave: clear the tombstone so
+            // a deliberate later re-add by the admin is accepted normally.
+            if (leftEpoch != null && rec.epoch >= leftEpoch) stores.groups.clearLeft(rec.groupId)
+            // If it is a NEWER roster from the SAME admin for a group we currently hold, we were
+            // removed: drop the group and wipe its local thread. (No group key to rotate -- per-member
+            // fan-out already stops reaching us.) Otherwise it is a group we were never in, or a
+            // stale/forged removal: ignore it.
             if (existing != null && existing.adminUuid == senderUuid && rec.epoch > existing.epoch) {
                 stores.groups.delete(rec.groupId)
                 wipePeer(groupThreadKey(rec.groupId))
@@ -834,8 +873,12 @@ class ChatSession(context: Context) {
             }
             return
         }
-        // We are a member. A re-announce at the epoch we already hold is a no-op (every roster change
-        // bumps the epoch, so equal epoch means an identical roster).
+        // We ARE on this roster. If we voluntarily left, the admin has not processed it yet (or this is
+        // a stale/in-flight roster that still lists us) -- do NOT resurrect the group; wait for the
+        // admin's roster that drops us (handled above, which also clears the tombstone).
+        if (leftEpoch != null) return
+        // A re-announce at the epoch we already hold is a no-op (every roster change bumps the epoch,
+        // so equal epoch means an identical roster).
         if (existing != null && rec.epoch == existing.epoch) return
         stores.groups.save(
             Group(rec.groupId, rec.name, createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
@@ -843,6 +886,25 @@ class ChatSession(context: Context) {
             rec.members.map { GroupMember(it.uuid, it.joinedEpoch) },
         )
         onGroupsChanged()
+    }
+
+    /**
+     * Receives a member-initiated leave record. Only the admin acts: if [senderUuid] (authenticated by
+     * the 1:1 session this arrived over -- the leaver's identity is NOT taken from the body) is actually
+     * on the current roster of the named group that WE admin, we run the ordinary remove, which bumps
+     * the epoch, re-signs the roster without them and fans it out (to them too, so their local delete is
+     * confirmed). Fail-closed: a leave for a group we don't admin, or from a non-member, is ignored.
+     */
+    private suspend fun handleLeaveRecord(senderUuid: String, body: ByteArray) {
+        val groupId = GroupWire.decodeLeaveRecord(body) ?: return
+        val group = stores.groups.get(groupId) ?: return
+        if (group.adminUuid != uuid) return // only the admin drops members from the signed roster
+        if (stores.groups.members(groupId).none { it.uuid == senderUuid }) return // already gone / never a member
+        try {
+            removeMembers(groupId, listOf(senderUuid))
+        } catch (_: Exception) {
+            // no_such_member race etc. -- nothing to do; the leaver has already deleted locally.
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ enum class ChatKey {
     MANAGE_GROUP_TITLE, GROUP_MEMBERS, GROUP_ADMIN_BADGE, GROUP_YOU_BADGE, REMOVE_MEMBER_BUTTON,
     ADD_MEMBERS_TITLE, ADD_MEMBERS_BUTTON, NO_MEMBERS_TO_ADD, MANAGE_GROUP_BUTTON,
     DELETE_GROUP_BUTTON, DELETE_GROUP_CONFIRM_PROMPT, DELETE_GROUP_CONFIRM_YES, DELETE_GROUP_CONFIRM_NO,
+    LEAVE_GROUP_BUTTON, LEAVE_GROUP_CONFIRM_PROMPT, LEAVE_GROUP_CONFIRM_YES, LEAVE_GROUP_CONFIRM_NO,
 }
 
 /** Hand-rolled i18n, same reasoning as `feature.onboarding.OnboardingStrings`. */
@@ -74,6 +75,10 @@ object ChatStrings {
         ChatKey.DELETE_GROUP_CONFIRM_PROMPT to "Delete this group for everyone? All members will lose it. This cannot be undone.",
         ChatKey.DELETE_GROUP_CONFIRM_YES to "Delete group",
         ChatKey.DELETE_GROUP_CONFIRM_NO to "Cancel",
+        ChatKey.LEAVE_GROUP_BUTTON to "Leave group",
+        ChatKey.LEAVE_GROUP_CONFIRM_PROMPT to "Leave this group? You will stop receiving its messages. The admin is told so you are removed from the member list.",
+        ChatKey.LEAVE_GROUP_CONFIRM_YES to "Leave group",
+        ChatKey.LEAVE_GROUP_CONFIRM_NO to "Cancel",
     )
 
     val es: Map<ChatKey, String> = mapOf(
@@ -132,6 +137,10 @@ object ChatStrings {
         ChatKey.DELETE_GROUP_CONFIRM_PROMPT to "¿Eliminar este grupo para todos? Todos los miembros lo perderán. No se puede deshacer.",
         ChatKey.DELETE_GROUP_CONFIRM_YES to "Eliminar grupo",
         ChatKey.DELETE_GROUP_CONFIRM_NO to "Cancelar",
+        ChatKey.LEAVE_GROUP_BUTTON to "Salir del grupo",
+        ChatKey.LEAVE_GROUP_CONFIRM_PROMPT to "¿Salir de este grupo? Dejarás de recibir sus mensajes. Se le avisa al admin para que te quite de la lista de miembros.",
+        ChatKey.LEAVE_GROUP_CONFIRM_YES to "Salir del grupo",
+        ChatKey.LEAVE_GROUP_CONFIRM_NO to "Cancelar",
     )
 
     fun t(lang: String, key: ChatKey): String = (if (lang == "es") es else en)[key]!!

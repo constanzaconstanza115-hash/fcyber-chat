@@ -51,10 +51,12 @@ fun ManageGroupScreen(
     onRemove: (uuid: String) -> Unit,
     onRename: (String) -> Unit = {},
     onDelete: () -> Unit = {},
+    onLeave: () -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmingDelete by remember { mutableStateOf(false) }
+    var confirmingLeave by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (isAdmin) {
@@ -160,6 +162,36 @@ fun ManageGroupScreen(
                 Text(t(ChatKey.DELETE_GROUP_BUTTON))
             }
         }
+        if (!isAdmin) {
+            // A non-admin can leave the group (ChatSession.leaveGroup: tells the admin, deletes locally).
+            // Behind a confirm dialog -- it removes the group from this phone.
+            Button(
+                onClick = { confirmingLeave = true },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 16.dp),
+            ) {
+                Text(t(ChatKey.LEAVE_GROUP_BUTTON))
+            }
+        }
+    }
+
+    if (confirmingLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmingLeave = false },
+            title = { Text(t(ChatKey.LEAVE_GROUP_BUTTON)) },
+            text = { Text(t(ChatKey.LEAVE_GROUP_CONFIRM_PROMPT)) },
+            confirmButton = {
+                TextButton(onClick = { confirmingLeave = false; onLeave() }) {
+                    Text(t(ChatKey.LEAVE_GROUP_CONFIRM_YES), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingLeave = false }) { Text(t(ChatKey.LEAVE_GROUP_CONFIRM_NO)) }
+            },
+        )
     }
 
     if (confirmingDelete) {

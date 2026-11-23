@@ -114,4 +114,26 @@ class GroupWireTest {
             str(b) + u64(1) + str(a) + u64(1) + lp(sigC) + lp(sigPQ)
         assertNull(GroupWire.decodeRosterRecord(body))
     }
+
+    @Test
+    fun `leave record round-trips and its magic differs from a roster record`() {
+        val enc = GroupWire.encodeLeaveRecord(gid)
+        assertArrayEquals(GroupWire.LEAVE_RECORD_MAGIC + u32(1) + lp(gid), enc)
+        assertArrayEquals(gid, GroupWire.decodeLeaveRecord(enc))
+        assertTrue(GroupWire.isLeaveRecord(enc))
+        // A leave record is not a roster record and vice versa (distinct magics, both starting 0x00).
+        assertFalse(GroupWire.isRosterRecord(enc))
+        assertFalse(GroupWire.isLeaveRecord(record()))
+    }
+
+    @Test
+    fun `decodeLeaveRecord rejects non-magic, chat text, wrong version, a trailing byte and a bad group id`() {
+        assertNull(GroupWire.decodeLeaveRecord("salir del grupo".toByteArray(Charsets.UTF_8)))
+        assertNull(GroupWire.decodeLeaveRecord(ByteArray(0)))
+        val enc = GroupWire.encodeLeaveRecord(gid)
+        assertNull(GroupWire.decodeLeaveRecord(enc + byteArrayOf(0)))         // trailing byte
+        assertNull(GroupWire.decodeLeaveRecord(enc.copyOf(enc.size - 1)))     // truncated
+        assertNull(GroupWire.decodeLeaveRecord(GroupWire.LEAVE_RECORD_MAGIC + u32(2) + lp(gid)))       // wrong version
+        assertNull(GroupWire.decodeLeaveRecord(GroupWire.LEAVE_RECORD_MAGIC + u32(1) + lp(ByteArray(8)))) // bad group id length
+    }
 }
