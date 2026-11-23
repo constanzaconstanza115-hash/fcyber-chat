@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -573,19 +572,14 @@ class MainActivity : ComponentActivity() {
                         },
                         floatingActionButton = {
                             if (screen == "home") {
-                                Column(
-                                    horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    ExtendedFloatingActionButton(onClick = { screen = "newgroup" }) {
-                                        Text(if (lang == "es") "Nuevo grupo" else "New group")
-                                    }
-                                    FloatingActionButton(onClick = {
-                                        scanError = null
-                                        scanAttempt += 1
-                                        screen = "scan"
-                                    }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
-                                }
+                                // Just the add-contact FAB now; "New group" moved up next to the
+                                // filters in ChatListScreen (owner feedback: the big floating button
+                                // crowded the add-contact one and ate space).
+                                FloatingActionButton(onClick = {
+                                    scanError = null
+                                    scanAttempt += 1
+                                    screen = "scan"
+                                }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
                             }
                         },
                     ) { innerPadding ->
@@ -797,6 +791,15 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         },
+                                        onRename = { newName ->
+                                            ChatForegroundService.launchDurable {
+                                                try {
+                                                    s.renameGroup(gid, newName)
+                                                } catch (e: Throwable) {
+                                                    sendError = friendlySendError("No se pudo renombrar el grupo", e)
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -945,6 +948,7 @@ class MainActivity : ComponentActivity() {
                                                 renameDraft = contacts.firstOrNull { it.peerUuid == uuid }?.alias ?: ""
                                                 renamingPeer = uuid
                                             },
+                                            onNewGroup = { screen = "newgroup" },
                                         )
                                     }
                                 }

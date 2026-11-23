@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -43,7 +44,15 @@ private enum class ChatFilter { ALL, GROUPS, DIRECT }
  * filter is also purely local and only appears once there is at least one group to filter by.
  */
 @Composable
-fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String) -> Unit, onRenamePeer: ((String) -> Unit)? = null) {
+fun ChatListScreen(
+    items: List<ChatListItem>,
+    lang: String,
+    onOpenPeer: (String) -> Unit,
+    onRenamePeer: ((String) -> Unit)? = null,
+    /** Starts the create-group flow. Shown as a compact chip up by the filters (WhatsApp-style),
+     * not a big floating button, so it does not crowd the add-contact FAB. Null hides it. */
+    onNewGroup: (() -> Unit)? = null,
+) {
     var busqueda by remember { mutableStateOf("") }
     var filtro by remember { mutableStateOf(ChatFilter.ALL) }
 
@@ -55,14 +64,21 @@ fun ChatListScreen(items: List<ChatListItem>, lang: String, onOpenPeer: (String)
     }
     val filtrados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
 
-    if (hasGroups) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    // Top bar: the All/Groups/Direct filter (only once there is a group to filter) on the left, and a
+    // compact "New group" chip on the right -- always available, since you need it to make the first group.
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasGroups) {
             FilterChip(selected = filtro == ChatFilter.ALL, onClick = { filtro = ChatFilter.ALL }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_ALL)) })
             FilterChip(selected = filtro == ChatFilter.GROUPS, onClick = { filtro = ChatFilter.GROUPS }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_GROUPS)) })
             FilterChip(selected = filtro == ChatFilter.DIRECT, onClick = { filtro = ChatFilter.DIRECT }, label = { Text(ChatStrings.t(lang, ChatKey.FILTER_DIRECT)) })
+        }
+        if (onNewGroup != null) {
+            if (hasGroups) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            AssistChip(onClick = onNewGroup, label = { Text("＋ " + ChatStrings.t(lang, ChatKey.NEW_GROUP_TITLE)) })
         }
     }
 

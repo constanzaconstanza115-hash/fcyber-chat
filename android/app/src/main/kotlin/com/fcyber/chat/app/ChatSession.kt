@@ -571,6 +571,32 @@ class ChatSession(context: Context) {
         return updated
     }
 
+    /**
+     * Admin-only (B.7 step 6): renames the group. The name is part of the admin-signed roster, so a
+     * rename bumps the epoch, re-signs with the new name over the SAME members and re-announces it;
+     * receivers accept it like any other newer roster (verifyRoster covers the name). A no-op if the
+     * name is unchanged. Throws if this user is not the admin or the name is blank.
+     */
+    suspend fun renameGroup(groupId: ByteArray, newName: String): Group {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        if (group.adminUuid != uuid) throw ChatError("not_group_admin")
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) throw ChatError("empty_group_name")
+        if (trimmed == group.name) return group
+        val members = stores.groups.members(groupId)
+        val newEpoch = group.epoch + 1
+        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val sig = signRoster(identity, group.groupId, trimmed, uuid, newEpoch, gwMembers)
+        val updated = Group(
+            groupId = group.groupId, name = trimmed, createdBy = group.createdBy, adminUuid = uuid,
+            epoch = newEpoch, adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = group.createdAt,
+        )
+        stores.groups.save(updated, members)
+        fanOutRoster(updated, members, extraRecipients = emptyList())
+        onGroupsChanged()
+        return updated
+    }
+
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
         val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)

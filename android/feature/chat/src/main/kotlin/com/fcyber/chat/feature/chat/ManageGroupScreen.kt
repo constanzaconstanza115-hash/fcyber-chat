@@ -11,11 +11,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -43,16 +47,40 @@ fun ManageGroupScreen(
     lang: String,
     onAdd: (List<String>) -> Unit,
     onRemove: (uuid: String) -> Unit,
+    onRename: (String) -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     val selected = remember { mutableStateMapOf<String, Boolean>() }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Text(
-            groupName,
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-        )
+        if (isAdmin) {
+            // Admin can rename the group. The name is part of the signed roster, so saving it bumps
+            // the epoch and re-announces (handled by the caller's ChatSession.renameGroup).
+            var nameDraft by remember(groupName) { mutableStateOf(groupName) }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text(t(ChatKey.GROUP_NAME_HINT)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = nameDraft.isNotBlank() && nameDraft.trim() != groupName,
+                    onClick = { onRename(nameDraft.trim()) },
+                ) { Text(t(ChatKey.RENAME_BUTTON)) }
+            }
+        } else {
+            Text(
+                groupName,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
         Text(
             t(ChatKey.GROUP_MEMBERS) + " (${members.size})",
             style = MaterialTheme.typography.labelLarge,
