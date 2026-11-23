@@ -205,7 +205,9 @@ class MainActivity : ComponentActivity() {
                             if (compressed == null) {
                                 imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
                             } else {
-                                s.sendImage(peer, compressed)
+                                // A group thread fans the photo out (B.7); a 1:1 thread sends over its single session.
+                                val gid = groupIdFromThreadKey(peer)
+                                if (gid != null) s.sendGroupImage(gid, compressed) else s.sendImage(peer, compressed)
                                 // Owner decision 2026-11-10: the "✓ Foto enviada" diagnostic text
                                 // was only ever meant to tell success from silent failure while
                                 // chasing the real bug (found and fixed) -- it had no way to clear
@@ -260,7 +262,9 @@ class MainActivity : ComponentActivity() {
                 // torn down mid-send.
                 ChatForegroundService.launchDurable {
                     try {
-                        s.sendVoice(peer, bytes)
+                        // A group thread fans the voice note out (B.7); a 1:1 thread sends over its single session.
+                        val gid = groupIdFromThreadKey(peer)
+                        if (gid != null) s.sendGroupVoice(gid, bytes) else s.sendVoice(peer, bytes)
                         // Same reasoning as the photo path: no more leftover "✓ enviada" text
                         // with no way to clear itself, now that this is confirmed working.
                     } catch (e: Throwable) {
@@ -900,7 +904,8 @@ class MainActivity : ComponentActivity() {
                                                 resolveSender = if (isGroupThread(peer)) {
                                                     { u -> contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias ?: u }
                                                 } else null,
-                                                allowMedia = !isGroupThread(peer),
+                                                // Group photos/voice notes now fan out (B.7); media is enabled for groups too.
+                                                allowMedia = true,
                                             )
                                         }
                                     }

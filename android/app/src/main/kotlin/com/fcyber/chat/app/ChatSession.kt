@@ -431,6 +431,28 @@ class ChatSession(context: Context) {
         sendGroupKind(groupId, InnerWire.Meta.Kind.TEXT, text, quote)
 
     /**
+     * Sends a view-once photo to a group via fan-out (same owner rule as the 1:1 [sendImage]:
+     * photos are always view-once). [imageBytes] must already be compressed under the wire cap.
+     * The receive side already handles a group IMAGE (handleDelivery routes any kind under the
+     * group thread); this is the missing send half. Registers the own copy as an image so this
+     * phone shows it as a sent photo, not text.
+     */
+    suspend fun sendGroupImage(groupId: ByteArray, imageBytes: ByteArray): String {
+        if (imageBytes.size > InnerWire.MAX_IMAGE_BYTES) throw ChatError("image_too_big")
+        val mid = sendGroupKind(groupId, InnerWire.Meta.Kind.IMAGE, imageBytes, null)
+        imageMids.add(mid)
+        return mid
+    }
+
+    /** Sends a listen-once voice note to a group via fan-out (same owner rule as the 1:1 [sendVoice]). */
+    suspend fun sendGroupVoice(groupId: ByteArray, voiceBytes: ByteArray): String {
+        if (voiceBytes.size > InnerWire.MAX_VOICE_BYTES) throw ChatError("voice_too_big")
+        val mid = sendGroupKind(groupId, InnerWire.Meta.Kind.VOICE, voiceBytes, null)
+        voiceMids.add(mid)
+        return mid
+    }
+
+    /**
      * Creates a group with this user as admin (B.7 step 5): a random 16-byte id, the epoch-1 roster
      * (self + [memberUuids], de-duplicated), signed with this user's own hybrid identity, saved
      * locally. Returns the new group id. NOTE: getting this signed roster to the OTHER members (so
