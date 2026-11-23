@@ -462,18 +462,91 @@ class ChatSession(context: Context) {
      */
     suspend fun announceRoster(groupId: ByteArray) {
         val group = stores.groups.get(groupId) ?: return
-        val members = stores.groups.members(groupId)
+        fanOutRoster(group, stores.groups.members(groupId), extraRecipients = emptyList())
+    }
+
+    /**
+     * Serialises [group]'s signed roster once and fans it out as an app-level control message to
+     * every member (minus self) plus [extraRecipients]. [extraRecipients] is how a REMOVAL reaches
+     * the people just dropped: the new signed roster that no longer lists them is their cue to delete
+     * the group locally (see [handleRosterRecord]). Best effort per recipient -- [deliver] queues each
+     * sealed copy to the on-disk outbox first, so someone offline is retried, not lost.
+     */
+    private suspend fun fanOutRoster(group: Group, members: List<GroupMember>, extraRecipients: List<String>) {
         val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
         val record = GroupWire.encodeRosterRecord(
             group.groupId, group.name, group.adminUuid, group.epoch, gwMembers, group.adminSigC, group.adminSigPq,
         )
-        for (r in members.map { it.uuid }.filter { it != uuid }) {
+        val recipients = (members.map { it.uuid } + extraRecipients).distinct().filter { it != uuid }
+        for (r in recipients) {
             try {
                 sendKind(r, InnerWire.Meta.Kind.TEXT, record, null) // sendKind does not mutate the body, so the record is reused
             } catch (_: Exception) {
-                // A member who is not reachable right now is retried by the outbox; a non-contact is skipped.
+                // Unreachable right now -> retried by the outbox; a non-contact is skipped.
             }
         }
+    }
+
+    /**
+     * Re-signs [group]'s roster at [newEpoch] over exactly [members] (this user signs as admin) and
+     * writes the whole group+roster atomically. Returns the updated [Group]. Shared by add/remove.
+     */
+    private fun resignRosterAtEpoch(group: Group, members: List<GroupMember>, newEpoch: Long): Group {
+        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val sig = signRoster(identity, group.groupId, group.name, uuid, newEpoch, gwMembers)
+        val updated = Group(
+            groupId = group.groupId, name = group.name, createdBy = group.createdBy, adminUuid = uuid,
+            epoch = newEpoch, adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = group.createdAt,
+        )
+        stores.groups.save(updated, members)
+        return updated
+    }
+
+    /**
+     * Admin-only (B.7 step 6): adds [newUuids] to the group, bumps the epoch, re-signs the roster and
+     * announces it to every member (the new ones included, so they bootstrap the group on receipt).
+     * New members join AT the new epoch. Throws if this user is not the group's admin, if nothing new
+     * would be added, or if it would exceed the member cap. The added uuids must already be 1:1
+     * contacts (the roster is sealed to them over their own session); the UI only offers contacts.
+     */
+    suspend fun addMembers(groupId: ByteArray, newUuids: List<String>): Group {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        if (group.adminUuid != uuid) throw ChatError("not_group_admin")
+        val current = stores.groups.members(groupId)
+        val have = current.map { it.uuid }.toHashSet()
+        val newEpoch = group.epoch + 1
+        val toAdd = newUuids.distinct().filter { it != uuid && it !in have }
+        if (toAdd.isEmpty()) throw ChatError("no_new_members")
+        if (current.size + toAdd.size > GroupWire.MAX_ROSTER_MEMBERS) throw ChatError("group_full")
+        val members = current + toAdd.map { GroupMember(it, newEpoch) }
+        val updated = resignRosterAtEpoch(group, members, newEpoch)
+        fanOutRoster(updated, members, extraRecipients = emptyList())
+        onGroupsChanged()
+        return updated
+    }
+
+    /**
+     * Admin-only (B.7 step 6): removes [removedUuids] from the group, bumps the epoch, re-signs the
+     * roster and fans it out to the REMAINING members AND to the removed ones. Per-member fan-out has
+     * no group key to rotate -- dropping them from the signed roster IS the revocation: at the new
+     * epoch their own messages fail the receiver's roster check, and the roster that no longer lists
+     * them makes their phone delete the group locally. The admin cannot remove self (no admin transfer
+     * in Phase-1). Throws if this user is not the admin or no listed member was actually present.
+     */
+    suspend fun removeMembers(groupId: ByteArray, removedUuids: List<String>): Group {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        if (group.adminUuid != uuid) throw ChatError("not_group_admin")
+        val removeSet = removedUuids.toHashSet()
+        if (uuid in removeSet) throw ChatError("admin_cannot_leave")
+        val current = stores.groups.members(groupId)
+        val removed = current.map { it.uuid }.filter { it in removeSet }
+        if (removed.isEmpty()) throw ChatError("no_such_member")
+        val remaining = current.filter { it.uuid !in removeSet }
+        val newEpoch = group.epoch + 1
+        val updated = resignRosterAtEpoch(group, remaining, newEpoch)
+        fanOutRoster(updated, remaining, extraRecipients = removed)
+        onGroupsChanged()
+        return updated
     }
 
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
@@ -650,15 +723,16 @@ class ChatSession(context: Context) {
      * Receives a signed roster record (B.7 step 6) and, only if it is genuine, saves the group so
      * this phone can take part. Fail-closed at every check (silently drops on any mismatch):
      *  - the sender MUST be the admin named in the record (you can't be slipped a group by a third party);
-     *  - WE must actually be on the member list (no one adds us to a group we aren't in);
      *  - both of the admin's hybrid signatures MUST verify against the admin's PINNED keys
      *    (`verifyRoster`), so a tampered or server-forged roster is rejected on the client;
-     *  - a strictly OLDER epoch never overwrites a newer roster we already hold (replay protection).
+     *  - a strictly OLDER epoch never changes anything we hold (replay protection);
+     *  - then, on the VERIFIED roster: if we are on it we bootstrap/update the group; if we are NOT on
+     *    it and the admin's NEWER roster drops a group we held, that is a removal -> we delete the
+     *    group and its thread locally. A roster for a group we were never in is ignored.
      */
     private suspend fun handleRosterRecord(senderUuid: String, body: ByteArray) {
         val rec = GroupWire.decodeRosterRecord(body) ?: return
         if (rec.adminUuid != senderUuid) return
-        if (rec.members.none { it.uuid == uuid }) return
         val contact = stores.contacts.get(senderUuid)?.takeIf { it.isContact } ?: autoAddContactFrom(senderUuid) ?: return
         val ik = contact.pinnedIk ?: return
         val pqik = contact.pinnedPqik ?: return
@@ -668,7 +742,23 @@ class ChatSession(context: Context) {
         )
         if (!ok) return
         val existing = stores.groups.get(rec.groupId)
-        if (existing != null && rec.epoch < existing.epoch) return
+        if (existing != null && rec.epoch < existing.epoch) return // stale: never moves us backwards
+
+        if (rec.members.none { it.uuid == uuid }) {
+            // We are not on this verified roster. If it is a NEWER roster from the SAME admin for a
+            // group we currently hold, we were removed: drop the group and wipe its local thread.
+            // (No group key to rotate -- per-member fan-out already stops reaching us.) Otherwise it is
+            // a group we were never in, or a stale/forged removal: ignore it.
+            if (existing != null && existing.adminUuid == senderUuid && rec.epoch > existing.epoch) {
+                stores.groups.delete(rec.groupId)
+                wipePeer(groupThreadKey(rec.groupId))
+                onGroupsChanged()
+            }
+            return
+        }
+        // We are a member. A re-announce at the epoch we already hold is a no-op (every roster change
+        // bumps the epoch, so equal epoch means an identical roster).
+        if (existing != null && rec.epoch == existing.epoch) return
         stores.groups.save(
             Group(rec.groupId, rec.name, createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
                 adminSigC = rec.sigC, adminSigPq = rec.sigPQ, createdAt = System.currentTimeMillis()),
