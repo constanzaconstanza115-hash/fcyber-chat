@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,9 +50,11 @@ fun ManageGroupScreen(
     onAdd: (List<String>) -> Unit,
     onRemove: (uuid: String) -> Unit,
     onRename: (String) -> Unit = {},
+    onDelete: () -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     val selected = remember { mutableStateMapOf<String, Boolean>() }
+    var confirmingDelete by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (isAdmin) {
@@ -143,6 +147,34 @@ fun ManageGroupScreen(
                     Text(t(ChatKey.ADD_MEMBERS_BUTTON))
                 }
             }
+            // Destructive, admin-only: deletes the group for everyone. Behind a confirm dialog
+            // because it is irreversible (ChatSession.deleteGroup revokes all members).
+            Button(
+                onClick = { confirmingDelete = true },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+            ) {
+                Text(t(ChatKey.DELETE_GROUP_BUTTON))
+            }
         }
+    }
+
+    if (confirmingDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text(t(ChatKey.DELETE_GROUP_BUTTON)) },
+            text = { Text(t(ChatKey.DELETE_GROUP_CONFIRM_PROMPT)) },
+            confirmButton = {
+                TextButton(onClick = { confirmingDelete = false; onDelete() }) {
+                    Text(t(ChatKey.DELETE_GROUP_CONFIRM_YES), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = false }) { Text(t(ChatKey.DELETE_GROUP_CONFIRM_NO)) }
+            },
+        )
     }
 }

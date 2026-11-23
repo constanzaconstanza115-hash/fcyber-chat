@@ -597,6 +597,36 @@ class ChatSession(context: Context) {
         return updated
     }
 
+    /**
+     * Admin-only: deletes the group for EVERYONE. Signs a roster at a new epoch that lists only the
+     * admin and fans it out to every other member; each of them sees itself dropped from a newer
+     * roster by the same admin and deletes the group locally (the exact "we were removed" path in
+     * [handleRosterRecord]). Then the admin wipes it on this device. There is no group key to destroy
+     * -- dropping members from the signed roster is the revocation. The admin's own local store is
+     * never left in the admin-only state: we sign without saving, fan out, then delete. Throws if this
+     * user is not the group's admin. A member who is offline gets the final roster from the outbox
+     * retry; one who never comes back simply keeps a dead group locally (it can no longer reach anyone).
+     */
+    suspend fun deleteGroup(groupId: ByteArray) {
+        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
+        if (group.adminUuid != uuid) throw ChatError("not_group_admin")
+        val others = stores.groups.members(groupId).map { it.uuid }.filter { it != uuid }
+        val newEpoch = group.epoch + 1
+        // Roster listing only the admin: everyone else is absent -> their phones delete locally.
+        val adminOnly = listOf(GroupMember(uuid, group.epoch))
+        val gwMembers = adminOnly.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val sig = signRoster(identity, group.groupId, group.name, uuid, newEpoch, gwMembers)
+        val revoked = Group(
+            groupId = group.groupId, name = group.name, createdBy = group.createdBy, adminUuid = uuid,
+            epoch = newEpoch, adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = group.createdAt,
+        )
+        fanOutRoster(revoked, adminOnly, extraRecipients = others)
+        // Wipe it on the admin's own device.
+        stores.groups.delete(groupId)
+        wipePeer(groupThreadKey(groupId))
+        onGroupsChanged()
+    }
+
     /** Sends real text (and an optional reply quote): hybrid double-ratchet E2EE plus sealed sender. Returns the Disappear-visible message id. */
     suspend fun sendText(toUuid: String, text: ByteArray, quote: ByteArray? = null): String {
         val mid = sendKind(toUuid, InnerWire.Meta.Kind.TEXT, text, quote)

@@ -842,6 +842,20 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         },
+                                        onDelete = {
+                                            // Durable: the revocation roster to every member is retried by the
+                                            // outbox even if the Activity is torn down. Leave the group screen
+                                            // right away -- it is gone locally once deleteGroup runs.
+                                            ChatForegroundService.launchDurable {
+                                                try {
+                                                    s.deleteGroup(gid)
+                                                } catch (e: Throwable) {
+                                                    sendError = friendlySendError("No se pudo eliminar el grupo", e)
+                                                }
+                                            }
+                                            currentPeer = null
+                                            screen = "home"
+                                        },
                                     )
                                 }
                             }
