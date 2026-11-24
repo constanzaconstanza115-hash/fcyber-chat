@@ -8,8 +8,12 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- Owner decision 2026-11-09: listen-once voice notes, recorded with the device mic. -->
+    <!-- Owner decision 2026-11-09: listen-once voice notes, recorded with the device mic.
+         RECORD_AUDIO is also what the live voice call (owner 2026-11-23) needs for the mic;
+         MODIFY_AUDIO_SETTINGS (a normal, install-time permission) lets the call set the in-call
+         audio mode and toggle the speakerphone. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Owner decision 2026-11-09: keep the relay connected with the app closed (ChatForegroundService),
          accepting the always-visible notification Android requires for this. There is no

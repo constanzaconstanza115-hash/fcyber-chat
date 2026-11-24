@@ -1,0 +1,298 @@
+package com.fcyber.chat.app
+
+import android.content.Context
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import com.fcyber.chat.core.wire.CallWire
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpReceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.security.SecureRandom
+
+/** What the call UI shows. */
+enum class CallState { IDLE, OUTGOING, INCOMING, CONNECTING, CONNECTED, ENDED }
+
+/**
+ * First-version 1:1 live VOICE call engine (owner 2026-11-23: works only with the app open on both
+ * sides -- there is no wake/ring-while-closed yet, that needs push or an always-on service, which
+ * conflicts with the app's no-Google-services design). WebRTC does the real-time media; this class
+ * drives one audio-only `PeerConnection` and turns WebRTC's setup into [CallWire] signals that travel
+ * over the existing E2EE 1:1 channel (via [sendSignal], wired to `ChatSession.sendCallSignal`).
+ *
+ * The media itself is encrypted by WebRTC (DTLS-SRTP); the relay/TURN only ever sees ciphertext.
+ * [sendSignal] runs on a WebRTC thread, so the caller marshals it onto a coroutine. [onState] and
+ * [onError] are always delivered on the main thread.
+ *
+ * [iceServers] defaults to a public STUN server (enough on the same Wi-Fi). A real mobile-to-mobile
+ * call usually also needs a TURN relay -- add the owner's own TURN here once it exists.
+ */
+class CallManager(
+    private val appContext: Context,
+    private val sendSignal: (toUuid: String, kind: CallWire.Kind, callId: ByteArray, payload: String) -> Unit,
+    private val onState: (CallState, peerUuid: String?) -> Unit,
+    private val onError: (String) -> Unit = {},
+    private val iceServers: List<PeerConnection.IceServer> = listOf(
+        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+    ),
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private var factory: PeerConnectionFactory? = null
+    private var pc: PeerConnection? = null
+    private var localAudio: AudioTrack? = null
+    private var audioSource: AudioSource? = null
+
+    // The one call in flight. callId ties offer/answer/candidates/hangup together; peer is who we talk to.
+    private var callId: ByteArray? = null
+    private var peer: String? = null
+    private var state: CallState = CallState.IDLE
+    // An incoming offer waiting for the user to Accept (we only build the PeerConnection on accept).
+    private var pendingOfferSdp: String? = null
+    // Remote ICE candidates that arrived before the remote description was set: applied once it is.
+    private val pendingRemoteIce = ArrayList<IceCandidate>()
+    private var remoteDescSet = false
+
+    val currentState: CallState get() = state
+    val currentPeer: String? get() = peer
+
+    private fun ensureFactory(): PeerConnectionFactory {
+        factory?.let { return it }
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions(),
+        )
+        val adm = JavaAudioDeviceModule.builder(appContext)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .createAudioDeviceModule()
+        val egl = EglBase.create()
+        val f = PeerConnectionFactory.builder()
+            .setOptions(PeerConnectionFactory.Options())
+            .setAudioDeviceModule(adm)
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .createPeerConnectionFactory()
+        factory = f
+        return f
+    }
+
+    private fun post(s: CallState) {
+        state = s
+        main.post { onState(s, peer) }
+    }
+
+    private fun fail(msg: String) {
+        main.post { onError(msg) }
+        end(notifyPeer = true)
+    }
+
+    // ---- outgoing ----------------------------------------------------------------------------
+
+    /** Starts calling [toUuid]: builds the PeerConnection, makes an offer and sends it. */
+    fun startCall(toUuid: String) {
+        if (state != CallState.IDLE) return
+        peer = toUuid
+        callId = ByteArray(CallWire.CALL_ID_LEN).also { SecureRandom().nextBytes(it) }
+        post(CallState.OUTGOING)
+        createPeerConnection()
+        val pc = this.pc ?: return
+        pc.createOffer(object : SdpAdapter() {
+            override fun onCreateSuccess(sdp: SessionDescription) {
+                pc.setLocalDescription(SdpAdapter(), sdp)
+                sendSignal(peer!!, CallWire.Kind.OFFER, callId!!, sdp.description)
+            }
+            override fun onCreateFailure(error: String?) = fail("offer_failed")
+        }, audioOnlyConstraints())
+    }
+
+    // ---- incoming ----------------------------------------------------------------------------
+
+    /** An offer arrived. If we are busy with a different call, reply BUSY; otherwise ring (await Accept). */
+    fun onRemoteOffer(fromUuid: String, id: ByteArray, sdp: String) {
+        if (state != CallState.IDLE) {
+            if (!id.contentEquals(callId)) sendSignal(fromUuid, CallWire.Kind.BUSY, id, "")
+            return
+        }
+        peer = fromUuid
+        callId = id
+        pendingOfferSdp = sdp
+        post(CallState.INCOMING)
+    }
+
+    /** User accepted the incoming call: build the PeerConnection, set the offer, answer it. */
+    fun accept() {
+        val sdp = pendingOfferSdp ?: return
+        if (state != CallState.INCOMING) return
+        pendingOfferSdp = null
+        post(CallState.CONNECTING)
+        createPeerConnection()
+        val pc = this.pc ?: return
+        pc.setRemoteDescription(object : SdpAdapter() {
+            override fun onSetSuccess() {
+                remoteDescSet = true
+                drainRemoteIce()
+                pc.createAnswer(object : SdpAdapter() {
+                    override fun onCreateSuccess(answer: SessionDescription) {
+                        pc.setLocalDescription(SdpAdapter(), answer)
+                        sendSignal(peer!!, CallWire.Kind.ANSWER, callId!!, answer.description)
+                    }
+                    override fun onCreateFailure(error: String?) = fail("answer_failed")
+                }, audioOnlyConstraints())
+            }
+            override fun onSetFailure(error: String?) = fail("set_offer_failed")
+        }, SessionDescription(SessionDescription.Type.OFFER, sdp))
+    }
+
+    /** An answer to our outgoing offer arrived: apply it. */
+    fun onRemoteAnswer(id: ByteArray, sdp: String) {
+        if (!id.contentEquals(callId)) return
+        val pc = this.pc ?: return
+        post(CallState.CONNECTING)
+        pc.setRemoteDescription(object : SdpAdapter() {
+            override fun onSetSuccess() { remoteDescSet = true; drainRemoteIce() }
+            override fun onSetFailure(error: String?) = fail("set_answer_failed")
+        }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+    }
+
+    /** A remote ICE candidate arrived: add it now, or buffer it until the remote description is set. */
+    fun onRemoteIce(id: ByteArray, payload: String) {
+        if (!id.contentEquals(callId)) return
+        val c = decodeCandidate(payload) ?: return
+        if (remoteDescSet) pc?.addIceCandidate(c) else pendingRemoteIce.add(c)
+    }
+
+    /** The peer hung up / declined, or is busy: end the call locally. */
+    fun onRemoteHangup(id: ByteArray) {
+        if (callId != null && !id.contentEquals(callId)) return
+        end(notifyPeer = false)
+    }
+
+    // ---- user actions ------------------------------------------------------------------------
+
+    /** Declines an incoming call (tells the caller) or hangs up an active/outgoing one. */
+    fun hangup() {
+        end(notifyPeer = true)
+    }
+
+    fun setMuted(muted: Boolean) { localAudio?.setEnabled(!muted) }
+
+    fun setSpeaker(on: Boolean) {
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = on
+    }
+
+    // ---- internals ---------------------------------------------------------------------------
+
+    private fun createPeerConnection() {
+        val factory = ensureFactory()
+        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+        }
+        val observer = object : PcObserver() {
+            override fun onIceCandidate(candidate: IceCandidate) {
+                val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.ICE, id, encodeCandidate(candidate))
+            }
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+                when (newState) {
+                    PeerConnection.PeerConnectionState.CONNECTED -> post(CallState.CONNECTED)
+                    PeerConnection.PeerConnectionState.DISCONNECTED,
+                    PeerConnection.PeerConnectionState.FAILED,
+                    PeerConnection.PeerConnectionState.CLOSED -> end(notifyPeer = false)
+                    else -> {}
+                }
+            }
+        }
+        val pc = factory.createPeerConnection(config, observer) ?: run { fail("pc_failed"); return }
+        this.pc = pc
+        // Set up communication audio routing (earpiece by default) and add the mic track.
+        @Suppress("DEPRECATION")
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        val src = factory.createAudioSource(MediaConstraints())
+        val track = factory.createAudioTrack("audio0", src)
+        track.setEnabled(true)
+        pc.addTrack(track, listOf("stream0"))
+        audioSource = src
+        localAudio = track
+    }
+
+    private fun drainRemoteIce() {
+        if (!remoteDescSet) return
+        for (c in pendingRemoteIce) pc?.addIceCandidate(c)
+        pendingRemoteIce.clear()
+    }
+
+    /** Tears everything down and returns to IDLE, optionally telling the peer we hung up. */
+    fun end(notifyPeer: Boolean) {
+        if (state == CallState.IDLE) return
+        if (notifyPeer) { val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.HANGUP, id, "") }
+        try { pc?.close() } catch (_: Exception) {}
+        try { pc?.dispose() } catch (_: Exception) {}
+        try { localAudio?.dispose() } catch (_: Exception) {}
+        try { audioSource?.dispose() } catch (_: Exception) {}
+        pc = null
+        localAudio = null
+        audioSource = null
+        pendingRemoteIce.clear()
+        remoteDescSet = false
+        pendingOfferSdp = null
+        @Suppress("DEPRECATION")
+        audioManager.mode = AudioManager.MODE_NORMAL
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = false
+        post(CallState.ENDED)
+        callId = null
+        peer = null
+        state = CallState.IDLE
+    }
+
+    private fun audioOnlyConstraints() = MediaConstraints().apply {
+        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+    }
+
+    // ICE candidate <-> payload: three newline-separated fields (sdpMid, sdpMLineIndex, candidate).
+    private fun encodeCandidate(c: IceCandidate) = "${c.sdpMid}\n${c.sdpMLineIndex}\n${c.sdp}"
+    private fun decodeCandidate(payload: String): IceCandidate? {
+        val parts = payload.split("\n", limit = 3)
+        if (parts.size != 3) return null
+        val idx = parts[1].toIntOrNull() ?: return null
+        return IceCandidate(parts[0], idx, parts[2])
+    }
+}
+
+/** SdpObserver with no-op defaults so each call site overrides only what it needs. */
+private open class SdpAdapter : SdpObserver {
+    override fun onCreateSuccess(sdp: SessionDescription) {}
+    override fun onSetSuccess() {}
+    override fun onCreateFailure(error: String?) {}
+    override fun onSetFailure(error: String?) {}
+}
+
+/** PeerConnection.Observer with no-op defaults so each call site overrides only what it needs. */
+private open class PcObserver : PeerConnection.Observer {
+    override fun onSignalingChange(newState: PeerConnection.SignalingState?) {}
+    override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) {}
+    override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+    override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) {}
+    override fun onIceCandidate(candidate: IceCandidate) {}
+    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+    override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {}
+    override fun onAddStream(stream: MediaStream?) {}
+    override fun onRemoveStream(stream: MediaStream?) {}
+    override fun onDataChannel(dataChannel: org.webrtc.DataChannel?) {}
+    override fun onRenegotiationNeeded() {}
+    override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
+}

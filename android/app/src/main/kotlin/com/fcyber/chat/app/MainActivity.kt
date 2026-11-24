@@ -176,6 +176,47 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
 
+            // ---- live voice call (first version: app open on both sides) --------------------------
+            var callState by remember { mutableStateOf(CallState.IDLE) }
+            var callPeer by remember { mutableStateOf<String?>(null) }
+            var callMuted by remember { mutableStateOf(false) }
+            var callSpeaker by remember { mutableStateOf(false) }
+            var pendingCallPeer by remember { mutableStateOf<String?>(null) }
+            val callManager = remember {
+                CallManager(
+                    appContext = context.applicationContext,
+                    sendSignal = { to, kind, id, payload ->
+                        // Durable like the other sends: survives the Activity being torn down mid-call-setup.
+                        ChatForegroundService.launchDurable { session?.sendCallSignal(to, kind, id, payload) }
+                    },
+                    onState = { st, p ->
+                        // Collapse ENDED to IDLE for the UI: the overlay hides and the call button
+                        // reappears. callPeer is kept only while a call is live.
+                        callState = if (st == CallState.ENDED) CallState.IDLE else st
+                        if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else { callPeer = p }
+                    },
+                    onError = { msg -> sendError = if (lang == "es") "Error en la llamada: $msg" else "Call error: $msg" },
+                )
+            }
+            val callPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                val p = pendingCallPeer
+                pendingCallPeer = null
+                if (granted && p != null) callManager.startCall(p)
+                else if (!granted) sendError = if (lang == "es") "Se necesita permiso del micrófono para llamar" else "Microphone permission is needed to call"
+            }
+            fun startCallWithPermission(peerUuid: String) {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    callManager.startCall(peerUuid)
+                } else {
+                    pendingCallPeer = peerUuid
+                    callPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
+
             // Same reasoning as scanErrorLabel's "network_error" case further down: never show a
             // raw exception's own .message (technical, often long) -- ChatSession already
             // normalizes a connectivity failure to ChatError("network_error") before it gets here.
@@ -381,6 +422,19 @@ class MainActivity : ComponentActivity() {
                         checkNameCollision(s, uuid)
                     }
                     s.onGroupsChanged = { reloadContacts(s) }
+                    // Voice-call signalling arrives on a background coroutine; hop to the main thread
+                    // before touching the CallManager (its state is read/written by the UI there too).
+                    s.onCallSignal = { sender, signal ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            when (signal.kind) {
+                                com.fcyber.chat.core.wire.CallWire.Kind.OFFER -> callManager.onRemoteOffer(sender, signal.callId, signal.payload)
+                                com.fcyber.chat.core.wire.CallWire.Kind.ANSWER -> callManager.onRemoteAnswer(signal.callId, signal.payload)
+                                com.fcyber.chat.core.wire.CallWire.Kind.ICE -> callManager.onRemoteIce(signal.callId, signal.payload)
+                                com.fcyber.chat.core.wire.CallWire.Kind.HANGUP,
+                                com.fcyber.chat.core.wire.CallWire.Kind.BUSY -> callManager.onRemoteHangup(signal.callId)
+                            }
+                        }
+                    }
                     session = s
                     val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
                     if (profile != null) {
@@ -454,6 +508,31 @@ class MainActivity : ComponentActivity() {
 
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                    // Live-call overlay: a full-screen dialog on top of whatever is below. Shown only
+                    // while a call exists; back/outside taps are ignored so a tap can't drop a call.
+                    if (callState != CallState.IDLE) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { },
+                            properties = androidx.compose.ui.window.DialogProperties(
+                                usePlatformDefaultWidth = false,
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false,
+                            ),
+                        ) {
+                            val callName = contacts.firstOrNull { it.peerUuid == callPeer }?.alias ?: (callPeer ?: "")
+                            CallScreen(
+                                state = callState,
+                                peerName = callName,
+                                lang = lang,
+                                muted = callMuted,
+                                speaker = callSpeaker,
+                                onAccept = { callManager.accept() },
+                                onHangup = { callManager.hangup() },
+                                onToggleMute = { callMuted = !callMuted; callManager.setMuted(callMuted) },
+                                onToggleSpeaker = { callSpeaker = !callSpeaker; callManager.setSpeaker(callSpeaker) },
+                            )
+                        }
+                    }
                     if (!profileLoaded) {
                         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                             Text("Cargando...")
@@ -554,6 +633,15 @@ class MainActivity : ComponentActivity() {
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == true) {
                                             IconButton(onClick = { screen = "managegroup" }) {
                                                 Icon(Icons.Filled.Info, contentDescription = if (lang == "es") "Administrar grupo" else "Manage group")
+                                            }
+                                        }
+                                        // In a 1:1 conversation, offer a voice call (first version: both apps open).
+                                        // Uses a phone emoji to avoid pulling in material-icons-extended (~33 MB).
+                                        if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == false && callState == CallState.IDLE) {
+                                            currentPeer?.let { p ->
+                                                IconButton(onClick = { startCallWithPermission(p) }) {
+                                                    Text("📞", style = MaterialTheme.typography.titleLarge)
+                                                }
                                             }
                                         }
                                         // Chat-list three-dot menu (WhatsApp-style): All/Groups/Direct
