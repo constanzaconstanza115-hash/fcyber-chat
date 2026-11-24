@@ -13,6 +13,10 @@ sqlcipher = "4.19.1"
 androidx-sqlite = "2.5.1"
 okhttp = "5.5.1"
 zxing = "3.5.4"
+# WebRTC for the live voice call (GetStream's maintained build of the official webrtc-sdk, Maven
+# Central). 1.3.10 is the highest stable (2025-09-11), well past the 2-week aging rule. Ships native
+# .so for arm64-v8a (the one ABI this app filters to), so it does not multiply the APK's ABIs.
+webrtc = "1.3.10"
 composeBom = "2026.09.00"
 androidx-core-ktx = "1.17.0"
 androidx-lifecycle = "2.9.4"
@@ -34,6 +38,8 @@ sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version
 androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "androidx-sqlite" }
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+
+stream-webrtc = { group = "io.getstream", name = "stream-webrtc-android", version.ref = "webrtc" }
 
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 

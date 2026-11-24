@@ -26,6 +26,7 @@ import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.store.OutboxRow
 import com.fcyber.chat.core.store.UnopenedRow
 import com.fcyber.chat.core.wire.BundleWire
+import com.fcyber.chat.core.wire.CallWire
 import com.fcyber.chat.core.wire.GroupWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
@@ -155,6 +156,14 @@ class ChatSession(context: Context) {
 
     /** Fires after a signed roster record is received and saved (B.7 step 6), so the UI can show the new/updated group. */
     var onGroupsChanged: () -> Unit = {}
+
+    /**
+     * Fires when a voice-call signalling record arrives from [senderUuid] (an offer/answer/ICE/hangup/
+     * busy, [CallWire]). The call layer (`CallManager`, wired in `MainActivity`) drives WebRTC from it.
+     * Delivered on a background coroutine, same as [onIncomingMessage]; the handler must hop to its own
+     * thread as needed. First version: a live call only works with the app open on both sides.
+     */
+    var onCallSignal: (senderUuid: String, signal: CallWire.CallSignal) -> Unit = { _, _ -> }
 
     /**
      * Real bug found 2026-11-10: libsignal's session state for a contact is one record that each
@@ -746,6 +755,16 @@ class ChatSession(context: Context) {
         disappear.finishVoice(mid)
     }
 
+    /**
+     * Sends one voice-call signalling record ([CallWire]) to [toUuid] over the E2EE 1:1 channel: an
+     * offer/answer SDP, an ICE candidate, a hangup or a busy. It is NOT a chat message -- it rides the
+     * same sealed session but is intercepted on the far side before chat routing and handed to the call
+     * layer. These are not stored or shown anywhere; they only set up (or tear down) the live call.
+     */
+    suspend fun sendCallSignal(toUuid: String, kind: CallWire.Kind, callId: ByteArray, payload: String) {
+        sendKind(toUuid, InnerWire.Meta.Kind.TEXT, CallWire.encode(kind, callId, payload), null)
+    }
+
     /** "Borrar chat" on this phone: forgets everything from [peer], including unopened copies on disk. */
     fun wipePeer(peer: String) {
         disappear.wipePeer(peer, byPeer = false)
@@ -795,6 +814,13 @@ class ChatSession(context: Context) {
         // admin acts on it (drops the authenticated sender from the roster). Done with either way, so ack.
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && GroupWire.isLeaveRecord(decoded.text)) {
             handleLeaveRecord(senderUuid, decoded.text)
+            return true
+        }
+
+        // Voice-call signalling: a 1:1 TEXT whose body is a call record (offer/answer/ICE/hangup/busy).
+        // Handed to the call layer, never shown as a chat bubble. Done with either way, so ack.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && CallWire.isCallRecord(decoded.text)) {
+            CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
             return true
         }
 

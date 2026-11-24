@@ -84,6 +84,9 @@ dependencies {
     implementation(libs.libsignal.android)
     implementation(libs.sqlcipher.android)
 
+    // WebRTC engine for the live voice call (:app owns it -- it needs a real Context/audio device).
+    implementation(libs.stream.webrtc)
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
