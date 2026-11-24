@@ -127,6 +127,16 @@ class MainActivity : ComponentActivity() {
             // feedback 2026-11-23: the chip row distorted the screen; moved into the ⋮ menu).
             var chatFilter by rememberSaveable { mutableStateOf(ChatFilter.ALL) }
             var chatMenuOpen by remember { mutableStateOf(false) }
+            // Only "All" is sticky. Groups/Direct are temporary: 30 s after choosing one, snap back to
+            // All on its own (owner 2026-11-23). Otherwise a phone left filtered on Groups with no groups
+            // shows an empty list, as if there were no contacts at all. Any re-pick restarts the 30 s
+            // (the effect is keyed on chatFilter); going back to All cancels it (the branch does nothing).
+            LaunchedEffect(chatFilter) {
+                if (chatFilter != ChatFilter.ALL) {
+                    delay(30_000L)
+                    chatFilter = ChatFilter.ALL
+                }
+            }
 
             // Owner decision 2026-11-10: replaces the old permanent "los mensajes se borran..."
             // notice that used to repeat on every single conversation screen -- a small, temporary
