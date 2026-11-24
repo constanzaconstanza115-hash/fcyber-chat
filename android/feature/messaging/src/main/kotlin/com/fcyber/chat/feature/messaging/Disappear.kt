@@ -114,6 +114,32 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         return OpenedMessage(e.text, e.quote, e.peer)
     }
 
+    /**
+     * Opens a VOICE note WITHOUT starting the normal read-TTL countdown (owner 2026-11-23). A voice
+     * note's deletion is driven by playback instead: the caller removes it with [finishVoice] the
+     * moment the note finishes playing (or its viewer is closed). [safetyMs] is only a backstop so a
+     * note can never live forever if playback hangs or the viewer is left open; it is set well over
+     * the longest possible note. Returns null if unknown, expired, own, or already opened. Text and
+     * photos keep using [open] (deleted on the TTL from the instant they are opened) -- unchanged.
+     */
+    @Synchronized fun openVoice(mid: String, safetyMs: Long): OpenedMessage? {
+        val e = entries[mid] ?: return null
+        if (e.dir != Dir.IN || e.opened) return null
+        e.opened = true
+        e.state = EntryState.OPENED
+        clock.clearTimeout(e.timer)
+        e.timer = clock.setTimeout(safetyMs) { remove(e, expired = false) }
+        onChange(e.peer)
+        return OpenedMessage(e.text, e.quote, e.peer)
+    }
+
+    /** Deletes an opened voice note now -- its playback finished or its viewer was closed. No-op if already gone or not yet opened. */
+    @Synchronized fun finishVoice(mid: String) {
+        val e = entries[mid] ?: return
+        if (!e.opened) return
+        remove(e, expired = false)
+    }
+
     /** Alive text for a reply quote (opened or own messages only). */
     @Synchronized fun textOf(mid: String): ByteArray? {
         val e = entries[mid] ?: return null

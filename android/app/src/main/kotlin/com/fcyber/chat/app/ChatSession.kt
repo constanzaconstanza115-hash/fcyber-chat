@@ -728,6 +728,24 @@ class ChatSession(context: Context) {
         return m
     }
 
+    /**
+     * Opens a received VOICE note (owner 2026-11-23): memory-only afterwards like any opened message,
+     * but its deletion is NOT the read-TTL -- it is deferred to [finishVoiceMessage], called when the
+     * note finishes playing. A backstop well over the longest possible note guards against a hung
+     * player keeping it alive. Text and photos still use [openMessage] (TTL from the instant opened).
+     */
+    fun openVoiceMessage(mid: String): OpenedMessage? {
+        val safetyMs = (InnerWire.MAX_VOICE_SECONDS + 10) * 1000L
+        val m = disappear.openVoice(mid, safetyMs)
+        stores.unopened.delete(mid)
+        return m
+    }
+
+    /** A voice note finished playing (or its viewer was closed): delete it now. */
+    fun finishVoiceMessage(mid: String) {
+        disappear.finishVoice(mid)
+    }
+
     /** "Borrar chat" on this phone: forgets everything from [peer], including unopened copies on disk. */
     fun wipePeer(peer: String) {
         disappear.wipePeer(peer, byPeer = false)

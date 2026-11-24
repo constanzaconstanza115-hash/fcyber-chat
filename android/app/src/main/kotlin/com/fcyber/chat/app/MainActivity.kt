@@ -937,7 +937,9 @@ class MainActivity : ComponentActivity() {
                                                     takePhotoLauncher.launch(uri)
                                                 },
                                                 isVoice = { mid -> s.isVoice(mid) },
-                                                onOpenVoice = { mid -> s.openMessage(mid)?.text },
+                                                onOpenVoice = { mid -> s.openVoiceMessage(mid)?.text },
+                                                onVoiceFinished = { mid -> s.finishVoiceMessage(mid) },
+                                                maxVoiceSeconds = com.fcyber.chat.core.wire.InnerWire.MAX_VOICE_SECONDS,
                                                 isRecordingVoice = isRecordingVoice,
                                                 recordingSecondsLeft = recordingSecondsLeft,
                                                 onStartRecordingVoice = {

@@ -27,13 +27,14 @@ object InnerWire {
     const val MAX_VOICE_BYTES = 900 * 1024
 
     /**
-     * Owner decision 2026-11-09: kept well under the SMALLER of the two selectable TTLs (20s/30s
-     * in `:feature:messaging`'s `Disappear`) with real margin, not equal to it -- `Disappear`'s
-     * deletion timer starts the instant `open()` is called, not when playback finishes, so a
-     * voice note as long as the TTL itself could get cut off by UI lag between "opened" and
-     * "MediaPlayer actually started". 15s leaves five full seconds of slack under the 20s floor.
+     * Owner decision 2026-11-23: raised to 60s. It is NO LONGER bound by the 20s/30s read-TTL,
+     * because a voice note's deletion no longer starts when it is opened -- it starts when playback
+     * finishes (`Disappear.openVoice`/`finishVoice`, driven by the voice viewer). So a note can be
+     * as long as this without being cut off by the TTL; at the 32 kbps mono AAC the recorder uses
+     * (`:app`'s `VoiceRecorder.kt`) 60s is ~240 KB, well under [MAX_VOICE_BYTES]. Text and photos are
+     * unchanged -- they still delete on the read-TTL from the moment they are opened.
      */
-    const val MAX_VOICE_SECONDS = 15
+    const val MAX_VOICE_SECONDS = 60
 
     /** Wire v2 knows exactly these two languages; a new language needs a wire version bump. */
     enum class Lang(val code: String) { EN("en"), ES("es") }

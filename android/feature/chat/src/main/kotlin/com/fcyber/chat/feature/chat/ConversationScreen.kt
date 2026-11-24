@@ -77,6 +77,11 @@ fun ConversationScreen(
     isVoice: (mid: String) -> Boolean = { false },
     /** Same one-shot contract as [onOpenImage], for a listen-once voice note. */
     onOpenVoice: (mid: String) -> ByteArray? = { null },
+    /** A voice note finished playing (or its viewer was closed): the owner's model deletes it then,
+     * not on the read-TTL (owner 2026-11-23). Only voice uses this; photos delete on the TTL. */
+    onVoiceFinished: (mid: String) -> Unit = {},
+    /** Longest a voice note can be (seconds); the voice viewer uses it only as a backstop auto-close. */
+    maxVoiceSeconds: Int = 60,
     /** `:app` owns the actual `MediaRecorder` (needs a real `Context`) -- this screen only knows
      * "recording in progress" / "stopped, here are the bytes to send" / "cancelled, discard". */
     isRecordingVoice: Boolean = false,
@@ -98,14 +103,24 @@ fun ConversationScreen(
     // cleared (dismissed or the ttl countdown below runs out); the real deletion already happened
     // in `Disappear` the moment `onOpenImage` returned these bytes, this is just the visible timer.
     var viewingImage by remember { mutableStateOf<ByteArray?>(null) }
-    // Same, for a voice note already handed over by `onOpenVoice` -- played once, from memory.
+    // Same, for a voice note already handed over by `onOpenVoice` -- played once, from memory. We
+    // keep its mid too so we can tell `onVoiceFinished` which note to delete when playback ends.
     var viewingVoice by remember { mutableStateOf<ByteArray?>(null) }
+    var viewingVoiceMid by remember { mutableStateOf<String?>(null) }
 
     viewingImage?.let { bytes ->
         ImageViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingImage = null })
     }
     viewingVoice?.let { bytes ->
-        VoiceViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingVoice = null })
+        VoiceViewerDialog(
+            bytes = bytes,
+            maxSeconds = maxVoiceSeconds,
+            onDismiss = {
+                viewingVoiceMid?.let { onVoiceFinished(it) } // deletion starts now: playback ended (or closed)
+                viewingVoice = null
+                viewingVoiceMid = null
+            },
+        )
     }
 
     // Owner decision 2026-11-10: the fixed "los mensajes se borran..." notice repeated on every
@@ -161,7 +176,9 @@ fun ConversationScreen(
                         RowKind.VOICE_UNOPENED ->
                             Text(
                                 tapToOpenVoiceLabel(lang),
-                                modifier = Modifier.clickable { onOpenVoice(msg!!.mid)?.let { viewingVoice = it } },
+                                modifier = Modifier.clickable {
+                                    onOpenVoice(msg!!.mid)?.let { viewingVoice = it; viewingVoiceMid = msg.mid }
+                                },
                             )
                         // Same "label, never the bytes" rule as IMAGE_DONE above.
                         RowKind.VOICE_DONE -> Text(voiceOpenedLabel(msg!!.status, lang))
@@ -273,10 +290,13 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
 }
 
 /**
- * Listen-once voice note (owner decision 2026-11-09, same model as [ImageViewerDialog]). [bytes]
- * were already handed over by `Disappear.open()` -- the real deletion timer is already running;
- * this dialog plays the note once and dismisses itself the moment playback ends OR the ttl
- * countdown reaches zero, whichever comes first.
+ * Listen-once voice note (owner decision 2026-11-09; deletion model changed 2026-11-23). [bytes]
+ * were handed over by `Disappear.openVoice()`, which -- unlike text/photos -- does NOT start the
+ * read-TTL countdown. The note is deleted when it finishes playing: this dialog plays it once and,
+ * the moment playback ends (or an error, or the user dismisses it), calls [onDismiss], and the
+ * caller deletes the note then. So a note can be as long as [maxSeconds] without being cut off.
+ * [maxSeconds] is only a backstop: if playback never reports completion, the dialog still closes a
+ * few seconds past the longest possible note, so a note can never get stuck on screen forever.
  *
  * Real bug found 2026-11-09: the first version played straight from a `MediaDataSource` wrapping
  * the in-memory bytes -- reported on a real device as "arrives but never plays", confirmed to be
@@ -287,8 +307,8 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
  * already gives the file it records, just mirrored for playback.
  */
 @Composable
-private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -> Unit) {
-    var remaining by remember { mutableStateOf(ttlSeconds) }
+private fun VoiceViewerDialog(bytes: ByteArray, maxSeconds: Int, onDismiss: () -> Unit) {
+    var elapsed by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val player = remember { MediaPlayer() }
     val tempFile = remember { File.createTempFile("voice-play-", ".m4a", context.cacheDir) }
@@ -309,10 +329,12 @@ private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
             tempFile.delete()
         }
     }
+    // Count elapsed seconds for the on-screen "playing" indicator, and act as a backstop: a few
+    // seconds past the longest possible note, close anyway in case onCompletion never fired.
     LaunchedEffect(Unit) {
-        while (remaining > 0) {
+        while (elapsed < maxSeconds + 5) {
             delay(1000)
-            remaining--
+            elapsed++
         }
         onDismiss()
     }
@@ -320,7 +342,7 @@ private fun VoiceViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("🔊")
-                Text("$remaining s", modifier = Modifier.padding(16.dp))
+                Text("$elapsed s", modifier = Modifier.padding(16.dp))
             }
         }
     }
