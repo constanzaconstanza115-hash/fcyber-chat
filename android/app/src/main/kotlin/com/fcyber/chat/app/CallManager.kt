@@ -1,9 +1,15 @@
 package com.fcyber.chat.app
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.fcyber.chat.core.wire.CallWire
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -49,6 +55,13 @@ class CallManager(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val vibrator: Vibrator? = try {
+        (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    } catch (_: Exception) {
+        null
+    }
+    // The incoming-call ringtone, played while the state is INCOMING; stopped on accept/decline/end.
+    private var ringtone: Ringtone? = null
 
     private var factory: PeerConnectionFactory? = null
     private var pc: PeerConnection? = null
@@ -129,12 +142,51 @@ class CallManager(
         callId = id
         pendingOfferSdp = sdp
         post(CallState.INCOMING)
+        startRinging()
+    }
+
+    /**
+     * Rings for an incoming call (owner 2026-11-24: "se ve cuando entra la llamada pero no timbra").
+     * Only while the app is open on both sides -- there is still no wake-while-closed. Respects the
+     * phone's ringer switch: full tone only when NORMAL, vibration when NORMAL or VIBRATE, nothing on
+     * SILENT. Every call is wrapped so a missing ringtone / vibrator never crashes the incoming call.
+     */
+    private fun startRinging() {
+        val mode = audioManager.ringerMode
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            try {
+                val uri = RingtoneManager.getActualDefaultRingtoneUri(appContext, RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                RingtoneManager.getRingtone(appContext, uri)?.let { r ->
+                    r.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    r.isLooping = true
+                    r.play()
+                    ringtone = r
+                }
+            } catch (_: Exception) {}
+        }
+        if (mode != AudioManager.RINGER_MODE_SILENT) {
+            try {
+                // wait 0ms, buzz 800ms, pause 1000ms, repeating from index 0.
+                vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 1000), 0))
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopRinging() {
+        try { ringtone?.stop() } catch (_: Exception) {}
+        ringtone = null
+        try { vibrator?.cancel() } catch (_: Exception) {}
     }
 
     /** User accepted the incoming call: build the PeerConnection, set the offer, answer it. */
     fun accept() {
         val sdp = pendingOfferSdp ?: return
         if (state != CallState.INCOMING) return
+        stopRinging()
         pendingOfferSdp = null
         post(CallState.CONNECTING)
         createPeerConnection()
@@ -254,6 +306,7 @@ class CallManager(
         // Flip to IDLE first: closing the PeerConnection below re-fires onConnectionChange(CLOSED),
         // which calls end() again -- this guard makes that second pass (and a double hang-up) a no-op.
         state = CallState.IDLE
+        stopRinging()
         if (notifyPeer) { val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.HANGUP, id, "") }
         val oldPc = pc
         val oldAudio = localAudio

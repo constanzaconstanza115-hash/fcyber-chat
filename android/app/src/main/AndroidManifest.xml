@@ -14,6 +14,9 @@
          audio mode and toggle the speakerphone. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Owner 2026-11-24: the incoming voice call now rings and vibrates (the screen alone was not
+         enough). VIBRATE is a normal, install-time permission. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Owner decision 2026-11-09: keep the relay connected with the app closed (ChatForegroundService),
          accepting the always-visible notification Android requires for this. There is no
