@@ -234,17 +234,37 @@ class CallManager(
         pendingRemoteIce.clear()
     }
 
-    /** Tears everything down and returns to IDLE, optionally telling the peer we hung up. */
+    /**
+     * Tears everything down and returns to IDLE, optionally telling the peer we hung up.
+     *
+     * Real crash found on a 2-phone test (owner, 2026-11-24): WebRTC reports the connection closing
+     * from its OWN signalling thread ([PcObserver.onConnectionChange] -> here), and disposing a native
+     * `PeerConnection` from inside that callback -- or twice, because `pc.close()` below re-fires that
+     * same callback -- crashes the native layer ("FCyber Chat se cerró"). So this now (1) always runs
+     * on the main thread, hopping off any WebRTC thread first, and (2) is idempotent: it flips [state]
+     * to IDLE and detaches the native objects BEFORE closing them, so the re-entrant call (and any
+     * second hang-up) returns immediately instead of disposing a second time.
+     */
     fun end(notifyPeer: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { end(notifyPeer) }
+            return
+        }
         if (state == CallState.IDLE) return
+        // Flip to IDLE first: closing the PeerConnection below re-fires onConnectionChange(CLOSED),
+        // which calls end() again -- this guard makes that second pass (and a double hang-up) a no-op.
+        state = CallState.IDLE
         if (notifyPeer) { val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.HANGUP, id, "") }
-        try { pc?.close() } catch (_: Exception) {}
-        try { pc?.dispose() } catch (_: Exception) {}
-        try { localAudio?.dispose() } catch (_: Exception) {}
-        try { audioSource?.dispose() } catch (_: Exception) {}
+        val oldPc = pc
+        val oldAudio = localAudio
+        val oldSrc = audioSource
         pc = null
         localAudio = null
         audioSource = null
+        try { oldPc?.close() } catch (_: Exception) {}
+        try { oldPc?.dispose() } catch (_: Exception) {}
+        try { oldAudio?.dispose() } catch (_: Exception) {}
+        try { oldSrc?.dispose() } catch (_: Exception) {}
         pendingRemoteIce.clear()
         remoteDescSet = false
         pendingOfferSdp = null
@@ -252,10 +272,9 @@ class CallManager(
         audioManager.mode = AudioManager.MODE_NORMAL
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = false
-        post(CallState.ENDED)
         callId = null
         peer = null
-        state = CallState.IDLE
+        main.post { onState(CallState.ENDED, null) }
     }
 
     private fun audioOnlyConstraints() = MediaConstraints().apply {
