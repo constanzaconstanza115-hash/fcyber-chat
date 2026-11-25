@@ -1,6 +1,8 @@
 package com.fcyber.chat.app
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.Ringtone
@@ -10,6 +12,8 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.fcyber.chat.core.wire.CallWire
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -143,6 +147,7 @@ class CallManager(
         pendingOfferSdp = sdp
         post(CallState.INCOMING)
         startRinging()
+        postIncomingCallNotification()
     }
 
     /**
@@ -180,6 +185,51 @@ class CallManager(
         try { ringtone?.stop() } catch (_: Exception) {}
         ringtone = null
         try { vibrator?.cancel() } catch (_: Exception) {}
+        cancelIncomingCallNotification()
+    }
+
+    /**
+     * Posts a real incoming-call notification (owner 2026-11-24: "si estoy fuera de la app no se sabe
+     * que esta timbrando"). It is CATEGORY_CALL with a full-screen intent, so Android pops it up over
+     * whatever is on screen (and over the lock screen) like a normal/WhatsApp call, and tapping it
+     * opens the app on the call screen where the caller's name is shown and the call can be answered.
+     *
+     * Kept content-free on purpose -- it never names the caller -- matching this app's own
+     * notification privacy bar (`ChatForegroundService`'s message notification does the same). The
+     * name only appears inside the app, after the user opens it. The sound/vibration is handled by
+     * [startRinging], not this notification's channel.
+     */
+    private fun postIncomingCallNotification() {
+        val openCall = Intent(appContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            appContext, 100, openCall,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notif = NotificationCompat.Builder(appContext, ChatForegroundService.CALLS_CHANNEL_ID)
+            .setContentTitle("Llamada entrante")
+            .setContentText("FCyber Chat")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setSilent(true) // startRinging() plays the ringtone/vibration; avoid a double sound here
+            .setFullScreenIntent(pi, true)
+            .setContentIntent(pi)
+            .build()
+        try {
+            NotificationManagerCompat.from(appContext).notify(ChatForegroundService.CALL_NOTIFICATION_ID, notif)
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS not granted -- the in-app ring still happens; nothing to do here.
+        }
+    }
+
+    private fun cancelIncomingCallNotification() {
+        try {
+            NotificationManagerCompat.from(appContext).cancel(ChatForegroundService.CALL_NOTIFICATION_ID)
+        } catch (_: Exception) {}
     }
 
     /** User accepted the incoming call: build the PeerConnection, set the offer, answer it. */

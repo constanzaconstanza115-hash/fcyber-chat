@@ -40,9 +40,14 @@ class ChatForegroundService : Service() {
     companion object {
         const val CONNECTION_CHANNEL_ID = "fcyber_chat_connection"
         const val ALERTS_CHANNEL_ID = "fcyber_chat_alerts"
+        // High-importance channel just for an incoming voice call, so it heads-up / full-screens like
+        // a real call. It is kept SILENT (CallManager plays the ringtone + vibration itself, so it can
+        // honour the ringer switch); this channel only provides the pop-up + lock-screen visibility.
+        const val CALLS_CHANNEL_ID = "fcyber_chat_calls"
         const val CONNECTION_NOTIFICATION_ID = 1
         const val NEW_MESSAGE_NOTIFICATION_ID = 2
         const val UPDATE_NOTIFICATION_ID = 3
+        const val CALL_NOTIFICATION_ID = 4
 
         /** Owner decision (2026-11-09): piggyback the update check on this same always-on service so a stale install gets flagged even without opening the app. */
         private val UPDATE_CHECK_INTERVAL_MS = 2L * 3_600_000L
@@ -129,6 +134,14 @@ class ChatForegroundService : Service() {
         )
         nm.createNotificationChannel(
             NotificationChannel(ALERTS_CHANNEL_ID, "Mensajes y actualizaciones", NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CALLS_CHANNEL_ID, "Llamadas", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Avisa de una llamada de voz entrante"
+                setSound(null, null) // CallManager rings; this channel only pops the call up on screen
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
         )
     }
 

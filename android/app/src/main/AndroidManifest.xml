@@ -17,6 +17,11 @@
     <!-- Owner 2026-11-24: the incoming voice call now rings and vibrates (the screen alone was not
          enough). VIBRATE is a normal, install-time permission. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Owner 2026-11-24 ("si estoy fuera de la app no se sabe que esta timbrando"): show a proper
+         incoming-call notification that pops up / full-screens over the lock screen like a real call.
+         USE_FULL_SCREEN_INTENT is auto-granted to an app whose notification is CATEGORY_CALL; if the
+         OS withholds it, the notification still shows as a heads-up banner. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Owner decision 2026-11-09: keep the relay connected with the app closed (ChatForegroundService),
          accepting the always-visible notification Android requires for this. There is no
