@@ -4,6 +4,15 @@ enum class SettingsKey {
     TITLE, LANG_LABEL, LANG_EN, LANG_ES, TTL_LABEL, TTL_20, TTL_30,
     APPEARANCE_LABEL, THEME_DARK, THEME_LIGHT, THEME_AUTO, ACCENT_LABEL,
     ALIAS_LABEL, ALIAS_HINT,
+    // Legal & info section (owner 2026-11-30): original text, not copied from WhatsApp/Signal.
+    // Covers the same topics they cover (terms/consent, privacy, help, feedback) but written for
+    // THIS app's real traits (E2EE, disappearing messages, no record kept, no phone number, 18+).
+    // A lawyer must review before the app is ever sold -- see memory chat-legal-bis-y-consentimiento.
+    LEGAL_SECTION,
+    TERMS_TITLE, TERMS_BODY,
+    PRIVACY_TITLE, PRIVACY_BODY,
+    HELP_TITLE, HELP_BODY,
+    FEEDBACK_TITLE, FEEDBACK_BODY,
 }
 
 object SettingsStrings {
@@ -22,6 +31,51 @@ object SettingsStrings {
         SettingsKey.THEME_LIGHT to "Light",
         SettingsKey.THEME_AUTO to "Automatic",
         SettingsKey.ACCENT_LABEL to "Accent color",
+
+        SettingsKey.LEGAL_SECTION to "Legal & info",
+        SettingsKey.TERMS_TITLE to "Terms & consent",
+        SettingsKey.TERMS_BODY to
+            "By installing or using this app you accept these terms, and you confirm that you are " +
+                "18 years of age or older. This app is not intended for minors.\n\n" +
+                "The app deletes messages shortly after they are read and keeps no record of what " +
+                "was said. Because of that, FCyberSecurity LLC cannot see, recover, moderate, or " +
+                "provide as evidence anything sent or received through it, under any circumstance.\n\n" +
+                "You alone are responsible for everything you send, receive, and do with this app, " +
+                "and for who you choose to talk to. Do not use it for anything unlawful.\n\n" +
+                "The app is provided \"as is\", with no warranty that it is fit for any particular " +
+                "purpose. To the maximum extent the law allows, FCyberSecurity LLC accepts no " +
+                "liability for the use of the app or for any loss, damage, or legal consequence " +
+                "arising from that use.\n\n" +
+                "This app does not connect to emergency services (911 and similar). We may suspend " +
+                "or end the service; you may end it at any time by uninstalling the app.",
+
+        SettingsKey.PRIVACY_TITLE to "Privacy",
+        SettingsKey.PRIVACY_BODY to
+            "We do not ask for your phone number, your real name, or access to your contacts. You " +
+                "sign in with an alias and connect with people through a QR code or link.\n\n" +
+                "Messages and calls are end-to-end encrypted: we cannot read or listen to them. " +
+                "Messages are set to delete themselves and are not stored on any server.\n\n" +
+                "We do not sell, rent, or monetize your data -- we have no access to it. We do not " +
+                "use third-party advertising or tracking.\n\n" +
+                "If we ever change this policy, we will tell you inside the app.",
+
+        SettingsKey.HELP_TITLE to "Help",
+        SettingsKey.HELP_BODY to
+            "Add a contact: share your QR code or invite link, or scan someone else's.\n\n" +
+                "Disappearing messages: messages delete themselves a few seconds after they are " +
+                "opened. You can change the timer under \"Delete messages after opening\".\n\n" +
+                "Block someone: open the chat and choose Block; you will stop receiving their " +
+                "messages.\n\n" +
+                "Important -- there is no account recovery. If you lose or reset your phone, or " +
+                "uninstall the app, your identity and your contacts are gone and cannot be " +
+                "restored. This is on purpose, for your privacy.\n\n" +
+                "Need help? Write to soporte@fcybersecurity.com",
+
+        SettingsKey.FEEDBACK_TITLE to "Feedback & reporting",
+        SettingsKey.FEEDBACK_BODY to
+            "Ideas, questions, or something not working: soporte@fcybersecurity.com\n\n" +
+                "Found a security flaw? Please report it to security@fcybersecurity.com so we can " +
+                "fix it.",
     )
 
     val es: Map<SettingsKey, String> = mapOf(
@@ -39,6 +93,55 @@ object SettingsStrings {
         SettingsKey.THEME_LIGHT to "Claro",
         SettingsKey.THEME_AUTO to "Automático",
         SettingsKey.ACCENT_LABEL to "Color de acento",
+
+        SettingsKey.LEGAL_SECTION to "Legal e información",
+        SettingsKey.TERMS_TITLE to "Términos y consentimiento",
+        SettingsKey.TERMS_BODY to
+            "Al instalar o usar esta app aceptás estos términos, y confirmás que tenés 18 años o " +
+                "más. Esta app no está destinada a menores de edad.\n\n" +
+                "La app borra los mensajes poco después de leerlos y no guarda registro de lo que " +
+                "se dijo. Por eso, FCyberSecurity LLC no puede ver, recuperar, moderar, ni " +
+                "entregar como prueba nada de lo que se envíe o reciba por ella, bajo ninguna " +
+                "circunstancia.\n\n" +
+                "Vos, y solo vos, sos responsable de todo lo que envíes, recibas y hagas con esta " +
+                "app, y de con quién decidas hablar. No la uses para nada ilegal.\n\n" +
+                "La app se ofrece \"tal como está\", sin garantía de que sirva para ningún " +
+                "propósito en particular. Hasta el máximo que permita la ley, FCyberSecurity LLC " +
+                "no asume ninguna responsabilidad por el uso de la app ni por ninguna pérdida, " +
+                "daño o consecuencia legal que resulte de ese uso.\n\n" +
+                "Esta app no conecta con servicios de emergencia (911 y similares). Podemos " +
+                "suspender o terminar el servicio; vos podés terminarlo cuando quieras " +
+                "desinstalando la app.",
+
+        SettingsKey.PRIVACY_TITLE to "Privacidad",
+        SettingsKey.PRIVACY_BODY to
+            "No te pedimos número de teléfono, nombre real, ni acceso a tu agenda. Entrás con un " +
+                "alias y te conectás con la gente por un código QR o un link.\n\n" +
+                "Los mensajes y las llamadas van cifrados de extremo a extremo: no podemos leerlos " +
+                "ni escucharlos. Los mensajes se autodestruyen y no se guardan en ningún " +
+                "servidor.\n\n" +
+                "No vendemos, rentamos ni monetizamos tus datos -- no tenemos acceso a ellos. No " +
+                "usamos publicidad ni rastreo de terceros.\n\n" +
+                "Si alguna vez cambiamos esta política, te lo avisaremos dentro de la app.",
+
+        SettingsKey.HELP_TITLE to "Ayuda",
+        SettingsKey.HELP_BODY to
+            "Agregar un contacto: compartí tu código QR o tu link de invitación, o escaneá el de " +
+                "la otra persona.\n\n" +
+                "Mensajes que se borran: los mensajes se eliminan solos unos segundos después de " +
+                "abrirlos. Podés cambiar el tiempo en \"Borrar mensajes después de abrirlos\".\n\n" +
+                "Bloquear a alguien: abrí el chat y elegí Bloquear; dejarás de recibir sus " +
+                "mensajes.\n\n" +
+                "Importante -- no hay recuperación de cuenta. Si perdés o reseteás el teléfono, o " +
+                "desinstalás la app, tu identidad y tus contactos se pierden y no se pueden " +
+                "recuperar. Es así a propósito, por tu privacidad.\n\n" +
+                "¿Necesitás ayuda? Escribí a soporte@fcybersecurity.com",
+
+        SettingsKey.FEEDBACK_TITLE to "Comentarios y reportes",
+        SettingsKey.FEEDBACK_BODY to
+            "Ideas, dudas o algo que no funciona: soporte@fcybersecurity.com\n\n" +
+                "¿Encontraste una falla de seguridad? Reportala a security@fcybersecurity.com " +
+                "así la podemos corregir.",
     )
 
     fun t(lang: String, key: SettingsKey): String = (if (lang == "es") es else en)[key]!!

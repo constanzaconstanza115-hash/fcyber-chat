@@ -1,9 +1,26 @@
 // The nogms build ONLY (owner decision E3, 2026-11-07): no Google Play services, no FCM, no `play`
 // flavour. App Bundle output, targetSdk 36 / minSdk 31 (E7), 16 KB page alignment checked below.
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Release signing (owner 2026-11-29): the credentials live in `keystore.properties` at the android/
+// project root, which is git-ignored because it holds the keystore password -- it is NEVER committed
+// (see keystore.properties.example for the keys the owner fills in). When that file is absent -- a
+// fresh checkout, CI, another machine, or before the owner has created the key -- the release build
+// falls back to the debug key exactly as before, so the build never breaks for lack of the key.
+// WARNING: switching from the debug key to this release key makes every ALREADY-installed phone
+// refuse the update and need an uninstall+reinstall (losing that phone's identity and contacts), so
+// it is done once, now, while only the test phones exist. The App Links fingerprint in the server's
+// assetlinks.json must then be updated to this key's SHA-256, or tapped invite links stop opening.
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
+}
+val hasReleaseKeystore = keystorePropsFile.exists() && keystoreProps.getProperty("storeFile") != null
 
 android {
     namespace = "com.fcyber.chat.app"
@@ -13,8 +30,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 41
-        versionName = "0.41.0-dev"
+        versionCode = 55
+        versionName = "0.55.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -26,17 +43,33 @@ android {
         }
     }
 
+    signingConfigs {
+        // Only declared when the owner's keystore.properties is present; otherwise the release build
+        // falls back to the debug key below (see the top-of-file note).
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false // enable + add R8 rules once the app has real screens (task A9+)
             // Audit 2026-11-12: the distributed APK used to be the DEBUG build -- debuggable, so
             // anyone with the unlocked phone and a USB cable could read the app's private files
-            // (`run-as`). This release build is not debuggable. It is signed with the SAME key the
-            // debug builds used on this machine (~/.android/debug.keystore) on purpose: a new key
-            // would make every installed phone refuse the update and force an uninstall, which
-            // destroys the user's identity and contacts. Move to a dedicated release key (kept
-            // backed up) before any public release / Play Store -- that change needs one reinstall.
-            signingConfig = signingConfigs.getByName("debug")
+            // (`run-as`). This release build is not debuggable. Signing: the dedicated release key
+            // from keystore.properties when present, otherwise the debug key (so a checkout without
+            // the keystore still builds). The owner creates that key once -- see the top-of-file note
+            // for the uninstall/assetlinks consequences of the first switch away from the debug key.
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

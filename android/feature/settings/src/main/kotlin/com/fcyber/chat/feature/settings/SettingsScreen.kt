@@ -13,9 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -95,5 +100,26 @@ fun SettingsScreen(
             FilterChip(selected = ttlSeconds == 20, onClick = { onTtlChange(20) }, label = { Text(t(SettingsKey.TTL_20)) })
             FilterChip(selected = ttlSeconds == 30, onClick = { onTtlChange(30) }, label = { Text(t(SettingsKey.TTL_30)) })
         }
+
+        HorizontalDivider()
+        Text(t(SettingsKey.LEGAL_SECTION))
+        LegalRow(t(SettingsKey.TERMS_TITLE), t(SettingsKey.TERMS_BODY))
+        LegalRow(t(SettingsKey.PRIVACY_TITLE), t(SettingsKey.PRIVACY_BODY))
+        LegalRow(t(SettingsKey.HELP_TITLE), t(SettingsKey.HELP_BODY))
+        LegalRow(t(SettingsKey.FEEDBACK_TITLE), t(SettingsKey.FEEDBACK_BODY))
+    }
+}
+
+/** A tappable title that expands to show its body text -- keeps the long legal/help copy out of the
+ *  way until the user opens it, with no navigation plumbing needed in `:app`. */
+@Composable
+private fun LegalRow(title: String, body: String) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(if (expanded) "$title  –" else "$title  +")
+        if (expanded) Text(body)
     }
 }
