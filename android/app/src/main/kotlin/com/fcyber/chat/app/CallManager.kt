@@ -200,24 +200,42 @@ class CallManager(
      * [startRinging], not this notification's channel.
      */
     private fun postIncomingCallNotification() {
-        val openCall = Intent(appContext, MainActivity::class.java).apply {
+        val piFlags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        // Answer -> open the dedicated CallActivity (shows over the lock screen; accepting needs the
+        // mic in the foreground, which it has). Never a background service, never MainActivity.
+        val answerIntent = Intent(appContext, CallActivity::class.java).apply {
+            action = CallActionReceiver.ACTION_ANSWER
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        val pi = PendingIntent.getActivity(
-            appContext, 100, openCall,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val answerPi = PendingIntent.getActivity(appContext, 101, answerIntent, piFlags)
+        // Full-screen / tap -> open the dedicated call screen (over the lock screen for an incoming call).
+        val openIntent = Intent(appContext, CallActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val openPi = PendingIntent.getActivity(appContext, 100, openIntent, piFlags)
+        // Decline -> broadcast to CallActionReceiver; hangs up without opening any UI.
+        val declineIntent = Intent(appContext, CallActionReceiver::class.java).apply {
+            action = CallActionReceiver.ACTION_DECLINE
+        }
+        val declinePi = PendingIntent.getBroadcast(appContext, 102, declineIntent, piFlags)
+        // Generic caller name only -- never the real sender (the project's notification privacy bar).
+        val caller = androidx.core.app.Person.Builder().setName("Llamada entrante").build()
         val notif = NotificationCompat.Builder(appContext, ChatForegroundService.CALLS_CHANNEL_ID)
-            .setContentTitle("Llamada entrante")
-            .setContentText("FCyber Chat")
             .setSmallIcon(R.drawable.ic_notification)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true) // startRinging() plays the ringtone/vibration; avoid a double sound here
-            .setFullScreenIntent(pi, true)
-            .setContentIntent(pi)
+            // NOT setSilent: a notification flagged SILENT is non-alerting, and Android then SKIPS the
+            // full-screen intent entirely -- so with the screen off/locked it only vibrated and never
+            // woke the screen (confirmed by logcat on a real Samsung A33 / Android 16, 2026-11-30: the
+            // notify() posted but no activity launch, no wake, while SCREEN_STATE_OFF). The double
+            // sound this used to avoid is already prevented at the channel level (CALLS_CHANNEL_ID has
+            // setSound(null) + enableVibration(false)); startRinging() is what plays the ringtone.
+            .setFullScreenIntent(openPi, true)
+            // WhatsApp-style incoming call: Answer/Decline buttons, and the system shows it as a call
+            // on the lock screen (with USE_FULL_SCREEN_INTENT granted, it wakes the screen full-screen).
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePi, answerPi))
             .build()
         try {
             NotificationManagerCompat.from(appContext).notify(ChatForegroundService.CALL_NOTIFICATION_ID, notif)
