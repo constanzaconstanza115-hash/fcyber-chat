@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
@@ -33,6 +34,9 @@ import java.security.SecureRandom
 
 /** What the call UI shows. */
 enum class CallState { IDLE, OUTGOING, INCOMING, CONNECTING, CONNECTED, ENDED }
+
+/** How long a call rings unanswered before it gives up on its own (owner 2026-11-30, like WhatsApp). */
+private const val RING_TIMEOUT_MS = 45_000L
 
 /**
  * First-version 1:1 live VOICE call engine (owner 2026-11-23: works only with the app open on both
@@ -66,6 +70,37 @@ class CallManager(
     }
     // The incoming-call ringtone, played while the state is INCOMING; stopped on accept/decline/end.
     private var ringtone: Ringtone? = null
+
+    // Ringback tone for the CALLER (owner 2026-11-30: "no hay tono cuando llama"). The standard phone
+    // "ring ring" the caller hears while the other side is ringing; played from OUTGOING until the call
+    // connects or ends. ToneGenerator on the voice-call stream = exactly what the dialer uses.
+    private var ringback: ToneGenerator? = null
+    private fun startRingback() {
+        try {
+            val tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 75)
+            tg.startTone(ToneGenerator.TONE_SUP_RINGTONE) // loops until stopped
+            ringback = tg
+        } catch (_: Exception) {}
+    }
+    private fun stopRingback() {
+        try { ringback?.stopTone(); ringback?.release() } catch (_: Exception) {}
+        ringback = null
+    }
+
+    // No-answer timeout (owner 2026-11-30: "si nadie contesta sigue sonando sin parar; WhatsApp corta
+    // sola a ~1 min"). Armed when a call starts ringing (OUTGOING on the caller, INCOMING on the
+    // callee) and cancelled the moment it connects, is accepted, or ends. If it fires while the call
+    // is still just ringing, we hang up -- notifyPeer=true so the OTHER phone stops ringing too.
+    private val ringTimeout = Runnable {
+        if (state != CallState.IDLE && state != CallState.CONNECTED && state != CallState.CONNECTING) {
+            end(notifyPeer = true)
+        }
+    }
+    private fun armRingTimeout() {
+        main.removeCallbacks(ringTimeout)
+        main.postDelayed(ringTimeout, RING_TIMEOUT_MS)
+    }
+    private fun cancelRingTimeout() = main.removeCallbacks(ringTimeout)
 
     private var factory: PeerConnectionFactory? = null
     private var pc: PeerConnection? = null
@@ -123,7 +158,9 @@ class CallManager(
         peer = toUuid
         callId = ByteArray(CallWire.CALL_ID_LEN).also { SecureRandom().nextBytes(it) }
         post(CallState.OUTGOING)
+        armRingTimeout()
         createPeerConnection()
+        startRingback() // after createPeerConnection: audio mode is now MODE_IN_COMMUNICATION
         val pc = this.pc ?: return
         pc.createOffer(object : SdpAdapter() {
             override fun onCreateSuccess(sdp: SessionDescription) {
@@ -146,6 +183,7 @@ class CallManager(
         callId = id
         pendingOfferSdp = sdp
         post(CallState.INCOMING)
+        armRingTimeout()
         startRinging()
         postIncomingCallNotification()
     }
@@ -254,6 +292,7 @@ class CallManager(
     fun accept() {
         val sdp = pendingOfferSdp ?: return
         if (state != CallState.INCOMING) return
+        cancelRingTimeout()
         stopRinging()
         pendingOfferSdp = null
         post(CallState.CONNECTING)
@@ -327,7 +366,7 @@ class CallManager(
             }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 when (newState) {
-                    PeerConnection.PeerConnectionState.CONNECTED -> post(CallState.CONNECTED)
+                    PeerConnection.PeerConnectionState.CONNECTED -> { cancelRingTimeout(); stopRingback(); post(CallState.CONNECTED) }
                     PeerConnection.PeerConnectionState.DISCONNECTED,
                     PeerConnection.PeerConnectionState.FAILED,
                     PeerConnection.PeerConnectionState.CLOSED -> end(notifyPeer = false)
@@ -374,6 +413,8 @@ class CallManager(
         // Flip to IDLE first: closing the PeerConnection below re-fires onConnectionChange(CLOSED),
         // which calls end() again -- this guard makes that second pass (and a double hang-up) a no-op.
         state = CallState.IDLE
+        cancelRingTimeout()
+        stopRingback()
         stopRinging()
         if (notifyPeer) { val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.HANGUP, id, "") }
         val oldPc = pc
