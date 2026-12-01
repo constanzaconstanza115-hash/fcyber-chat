@@ -69,9 +69,8 @@ icacls "$base\*" /reset /T /C /Q | Out-Null   # inherit SYSTEM + Administrators 
 schtasks /create /tn FCyberMonitoreo /tr "`"$base\agente\FCyberMonitoreo.exe`" --servidor-privado" /sc onstart /ru SYSTEM /rl HIGHEST /f | Out-Null
 
 # ---- restart relay + both Tors + agent -----------------------------------------------------
-taskkill /im FCyberMonitoreo.exe /f 2>$null | Out-Null
-taskkill /im node.exe /f 2>$null | Out-Null
-taskkill /im tor.exe /f 2>$null | Out-Null
+# via cmd: a "process not found" from taskkill must not abort the script (ErrorActionPreference Stop)
+cmd /c "taskkill /im FCyberMonitoreo.exe /f & taskkill /im node.exe /f & taskkill /im tor.exe /f" 2>&1 | Out-Null
 Start-Sleep 3
 schtasks /run /tn FCyberRelay | Out-Null
 Start-Sleep 20

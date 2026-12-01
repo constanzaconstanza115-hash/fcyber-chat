@@ -1,8 +1,10 @@
 # Monitoring of the relay server (privacy-preserving)
 
-Status (2026-12-01): **implemented and tested locally; deployment to the server pending.**
-This document will be updated to "deployed" once it runs on the server, with no other change
-to the claims below unless the code changes.
+Status (2026-12-01): **deployed on the relay server.** Verified after install: relay, onion Tor
+and the agent's separate Tor running; the relay (8801), ControlPort (9051) and agent SOCKS (9150)
+listen on 127.0.0.1 only; all four onion DoS options below were accepted by the installed Tor.
+The server's SSH (admin access, LAN only) uses a hybrid post-quantum key exchange only
+(`mlkem768x25519-sha256` / `sntrup761x25519`), keys only, no passwords.
 
 ## Goal
 
@@ -15,7 +17,7 @@ Monitoring must not undo that.
 
 | Check | How | Alert |
 |---|---|---|
-| Network leak | any process LISTENING on an address other than 127.0.0.1/::1; `node.exe`/`tor.exe` doing so is always an alert | `SERVIDOR_FUGA_RED` |
+| Network leak | any process LISTENING on an address other than 127.0.0.1/::1: `node.exe`/`tor.exe` doing so is always an alert; for other programs, anything new compared with the set seen at agent start (Windows system services are the baseline) | `SERVIDOR_FUGA_RED` |
 | Relay down | TCP connect to 127.0.0.1:8801 | `SERVIDOR_SERVICIO_CAIDO` / `_RECUPERADO` |
 | Tor down | number of `tor.exe` processes (onion + agent channel) | same |
 | SSH down | Windows service state | same |
