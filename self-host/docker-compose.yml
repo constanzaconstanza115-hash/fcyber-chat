@@ -1,0 +1,51 @@
+# FCyber Chat -- self-hosted relay reachable ONLY as a Tor onion service (owner 2026-11-30).
+#
+# Why this shape: a Tor onion service makes OUTBOUND connections to the Tor network, so it needs
+# NO inbound ports and NO port-forwarding -- it works even behind T-Mobile Home, which blocks all
+# inbound (verified 28 Nov 2026). The relay container is never published to the host/LAN at all;
+# only the `tor` container can reach it, over the private compose network. Clients reach it through
+# Tor at the .onion address printed by `print-onion`.
+#
+# Bring it up:   docker compose up -d --build
+# See your .onion address:   docker compose run --rm print-onion     (or see README.md)
+# Stop:          docker compose down         (the .onion survives in the `onion` volume)
+
+services:
+  relay:
+    image: fcyber-relay          # built from the repo root Dockerfile: docker build -t fcyber-relay ..
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Deliberately NO `ports:` -- the relay is NEVER exposed to the host or the LAN. Only the tor
+    # service reaches it, by the name `relay` on the private compose network, on port 8800.
+    environment:
+      # Stable trust keys keep clients working across restarts. Without them the relay uses a fresh
+      # random trust on every boot, which makes every client reject messages after a restart. Fill
+      # these in .env for a permanent server (see README.md "Trust keys"). Empty = ephemeral (fine
+      # for a first test, NOT for the Dell/production).
+      TRUST_ROOT_PRIV: ${TRUST_ROOT_PRIV:-}
+      TRUST_SERVER_PRIV: ${TRUST_SERVER_PRIV:-}
+      TRUST_SERVER_CERT: ${TRUST_SERVER_CERT:-}
+
+  tor:
+    build:
+      context: ./tor
+    restart: unless-stopped
+    depends_on:
+      - relay
+    volumes:
+      - onion:/var/lib/tor/onion   # persists the .onion identity so the address stays the same
+
+  # One-shot helper: prints your .onion hostname and exits. `docker compose run --rm print-onion`.
+  print-onion:
+    build:
+      context: ./tor
+    entrypoint: ["sh", "-c", "cat /var/lib/tor/onion/relay/hostname 2>/dev/null || echo 'aun no generada -- arranca con: docker compose up -d --build y espera ~30s'"]
+    volumes:
+      - onion:/var/lib/tor/onion
+    profiles:
+      - tools
+
+volumes:
+  onion:

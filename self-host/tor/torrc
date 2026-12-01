@@ -1,0 +1,17 @@
+# FCyber Chat relay -- Tor onion service config.
+#
+# This Tor runs ONLY our hidden service. It is NOT a relay and NOT an exit node (so none of the
+# exit-node legal risk applies), and it runs NO SOCKS proxy for anyone.
+
+# No SOCKS proxy -- we only publish the hidden service, we don't proxy outbound traffic for anyone.
+SocksPort 0
+
+# The onion service: its keys (and therefore the stable .onion address) live under this dir, which
+# is on a Docker volume so the address survives restarts. Clients reaching <address>.onion on
+# port 80 are forwarded to the relay container's bridge on port 8800, over the private compose
+# network -- the relay itself is never exposed to the host or the internet.
+HiddenServiceDir /var/lib/tor/onion/relay
+HiddenServicePort 80 relay:8800
+
+# Keep this a v3 onion (default) and log to stdout so `docker compose logs tor` shows bootstrap.
+Log notice stdout
