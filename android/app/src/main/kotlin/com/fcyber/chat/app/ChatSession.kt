@@ -89,7 +89,7 @@ const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
  * encrypts the hop). NOTE: this is the PROTOTYPE onion running in Docker on the dev laptop; the Dell
  * (the permanent home) will generate its OWN address -- swap it here when it does.
  */
-const val ONION_RELAY_URL = "ws://qvczsmsshwhyb5iujlo2jeakncpjxfexobfrdi7x6eetbmjsiovr7nad.onion"
+const val ONION_RELAY_URL = "ws://uqxakr4ffpoftk6xoxh5j4utc77zwh4jvnesy2yk3qultnuopzhpcyqd.onion"
 
 /**
  * A10: the sealed-sender trust root's PUBLIC half (scripts/gen-trust.mjs; matches the
@@ -99,7 +99,11 @@ const val ONION_RELAY_URL = "ws://qvczsmsshwhyb5iujlo2jeakncpjxfexobfrdi7x6eetbm
  * sender," the same trust decision the relay itself already enforced before issuing a cert.
  * Regenerating `scripts/gen-trust.mjs` changes this and breaks every client build until updated.
  */
-private const val TRUST_ROOT_PUB_B64 = "BSE6KTOThAVls97RwnqNsZUtoyQ9fJFvyu8BJM0MwUkC"
+// Trust root of the SELF-HOSTED relay on the Dell (owner 2026-11-30, gen-trust.mjs on the Dell).
+// This is the public counterpart of the TRUST_ROOT_PRIV/SERVER_PRIV/SERVER_CERT set in the Dell's
+// C:\fcyber-relay\trust.bat. Replaced the old Railway staging root since the app now talks to the
+// Dell over Tor. (Railway's old root was BSE6KTOThAVls97RwnqNsZUtoyQ9fJFvyu8BJM0MwUkC.)
+private const val TRUST_ROOT_PUB_B64 = "BahuJVbTLjfx98GTfqq9kmKrUNvub2v4zqKag9kNntgq"
 private val trustRootPub: ECPublicKey by lazy { ECPublicKey(java.util.Base64.getDecoder().decode(TRUST_ROOT_PUB_B64)) }
 
 private const val HOUR_MS = 3_600_000L
