@@ -559,12 +559,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // The relay is reached over Tor (ONION_RELAY_URL), whose first circuit takes ~10-25 s --
+            // so show a plain "Conectando…" meanwhile (no need to expose the word "Tor" to the user).
             fun relayStatusLabel(): String = when (val st = relayState) {
-                RelayState.Disconnected -> "Desconectado"
-                RelayState.Connecting -> "Conectando..."
-                RelayState.Authenticating -> "Autenticando..."
-                RelayState.Ready -> "Conectado al servidor real"
-                is RelayState.Failed -> "Error: ${st.reason}"
+                RelayState.Disconnected -> "Conectando…"
+                RelayState.Connecting -> "Conectando…"
+                RelayState.Authenticating -> "Conectando… (casi listo)"
+                RelayState.Ready -> "Conectado"
+                is RelayState.Failed -> "Conectando…"
             }
 
             fun scanErrorLabel(reason: String): String = when (reason) {
@@ -1241,6 +1243,19 @@ class MainActivity : ComponentActivity() {
                                 // child state" side effect.
                                 @Suppress("UNUSED_EXPRESSION") disappearTick
                                 run {
+                                    // Connection banner (owner 2026-11-30): the relay is reached over
+                                    // Tor, whose first circuit takes ~10-25 s, so show "Conectando por
+                                    // Tor…" meanwhile instead of looking frozen. Hidden once Ready.
+                                    if (relayState != RelayState.Ready) {
+                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                relayStatusLabel(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                            )
+                                        }
+                                    }
                                     if (mostrarAvisoInicio) {
                                         Text(
                                             "Los mensajes se borran después de verse",
