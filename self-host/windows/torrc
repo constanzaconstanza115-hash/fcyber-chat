@@ -1,0 +1,5 @@
+SocksPort 0
+HiddenServiceDir C:/fcyber-relay/onion
+HiddenServicePort 80 127.0.0.1:8801
+GeoIPFile C:/fcyber-relay/tor-bundle/data/geoip
+GeoIPv6File C:/fcyber-relay/tor-bundle/data/geoip6
