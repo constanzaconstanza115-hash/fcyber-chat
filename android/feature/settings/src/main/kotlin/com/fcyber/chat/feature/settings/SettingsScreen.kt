@@ -20,7 +20,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -147,6 +149,11 @@ fun SettingsScreen(
         LegalRow(t(SettingsKey.PRIVACY_TITLE), t(SettingsKey.PRIVACY_BODY))
         LegalRow(t(SettingsKey.HELP_TITLE), t(SettingsKey.HELP_BODY))
         LegalRow(t(SettingsKey.FEEDBACK_TITLE), t(SettingsKey.FEEDBACK_BODY))
+        LegalRow(t(SettingsKey.SOURCE_TITLE), t(SettingsKey.SOURCE_BODY))
+        val uriHandler = LocalUriHandler.current
+        TextButton(onClick = { runCatching { uriHandler.openUri(SOURCE_CODE_URL) } }) {
+            Text(t(SettingsKey.SOURCE_OPEN))
+        }
     }
 }
 

@@ -13,7 +13,13 @@ enum class SettingsKey {
     PRIVACY_TITLE, PRIVACY_BODY,
     HELP_TITLE, HELP_BODY,
     FEEDBACK_TITLE, FEEDBACK_BODY,
+    // AGPL-3.0 compliance (owner 2026-12-01): the app is built on libsignal (AGPL), so every user must
+    // be offered the complete source. This row explains it and opens the public repository.
+    SOURCE_TITLE, SOURCE_BODY, SOURCE_OPEN,
 }
+
+/** Public repository with the complete source of this app and its server (AGPL-3.0). */
+const val SOURCE_CODE_URL = "https://github.com/constanzaconstanza115-hash/fcyber-chat"
 
 object SettingsStrings {
     val en: Map<SettingsKey, String> = mapOf(
@@ -76,6 +82,13 @@ object SettingsStrings {
             "Ideas, questions, or something not working: soporte@fcybersecurity.com\n\n" +
                 "Found a security flaw? Please report it to security@fcybersecurity.com so we can " +
                 "fix it.",
+
+        SettingsKey.SOURCE_TITLE to "Source code (AGPL)",
+        SettingsKey.SOURCE_BODY to
+            "This app is free software under the GNU Affero General Public License v3. You have " +
+                "the right to get, study, modify and share its complete source code, including the " +
+                "server. Anyone can check that it does what it says.",
+        SettingsKey.SOURCE_OPEN to "View source code",
     )
 
     val es: Map<SettingsKey, String> = mapOf(
@@ -142,6 +155,13 @@ object SettingsStrings {
             "Ideas, dudas o algo que no funciona: soporte@fcybersecurity.com\n\n" +
                 "¿Encontraste una falla de seguridad? Reportala a security@fcybersecurity.com " +
                 "así la podemos corregir.",
+
+        SettingsKey.SOURCE_TITLE to "Código fuente (AGPL)",
+        SettingsKey.SOURCE_BODY to
+            "Esta app es software libre bajo la Licencia Pública General Affero de GNU v3. Tenés " +
+                "derecho a obtener, estudiar, modificar y compartir su código fuente completo, " +
+                "incluido el del servidor. Cualquiera puede comprobar que hace lo que dice.",
+        SettingsKey.SOURCE_OPEN to "Ver código fuente",
     )
 
     fun t(lang: String, key: SettingsKey): String = (if (lang == "es") es else en)[key]!!
