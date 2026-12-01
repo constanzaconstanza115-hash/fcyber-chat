@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Owner 2026-11-30: everything stays TLS-only by default, EXCEPT Tor onion addresses. The app reaches
+  its self-hosted relay as ws://<addr>.onion over embedded Tor; that hop is plain ws:// on purpose,
+  because the Tor onion layer already authenticates and encrypts it end to end (the relay is never
+  on the open internet). Android would otherwise block the cleartext ws:// before it even reaches Tor
+  (UnknownServiceException: CLEARTEXT ... not permitted). This permits cleartext ONLY for *.onion.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">onion</domain>
+    </domain-config>
+</network-security-config>

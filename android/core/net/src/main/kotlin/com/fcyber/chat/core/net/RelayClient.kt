@@ -42,6 +42,10 @@ class RelayError(val reason: String) : Exception(reason)
 
 class OutgoingSend(val to: ByteArray, val mid: ByteArray, val body: ByteArray)
 
+/** True for a `ws://<host>.onion[:port][/...]` URL -- a Tor onion, where plain ws:// is allowed. */
+private fun isOnionWs(u: String): Boolean =
+    u.startsWith("ws://") && u.removePrefix("ws://").substringBefore('/').substringBefore(':').endsWith(".onion")
+
 /**
  * Two kinds of connection (audit 2026-11-12):
  *  - ONE authenticated connection, signed with the own identity key: `listen` (receive), `ack`,
@@ -67,9 +71,20 @@ class RelayClient(
      * `ws://` instance of the real A7 server running locally (no TLS cert to test against).
      */
     requireWss: Boolean = true,
+    /**
+     * Applied to the fresh per-request ANONYMOUS OkHttp client (and only it). The app uses it to
+     * route that client through embedded Tor (`.tor(tor)`) so a `send` never leaks the real IP; a
+     * JVM test leaves it empty. Kept as a plain lambda so `:core:net` never depends on the Tor lib.
+     */
+    private val anonClientConfig: (OkHttpClient.Builder) -> Unit = {},
 ) {
     init {
-        require(!requireWss || url.startsWith("wss://")) { "RelayClient only connects over wss:// (PRODUCTION_PLAN.md B.3 point 5)" }
+        // wss:// everywhere, EXCEPT a Tor onion address: over Tor the onion layer already
+        // authenticates and encrypts the hop end to end, so ws:// to a *.onion is safe (and onion
+        // services commonly speak plain ws). Everything else must still be wss://.
+        require(!requireWss || url.startsWith("wss://") || isOnionWs(url)) {
+            "RelayClient only connects over wss:// (or ws:// to a .onion over Tor)"
+        }
     }
 
     @Volatile var state: RelayState = RelayState.Disconnected
@@ -252,6 +267,7 @@ class RelayClient(
             val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
             b.sslSocketFactory(ctx.socketFactory, tm)
         }
+        anonClientConfig(b) // route through Tor when the app wired it (no-op in tests)
         return b.build()
     }
 

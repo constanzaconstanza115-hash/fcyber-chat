@@ -1,6 +1,7 @@
 package com.fcyber.chat.app
 
 import android.content.Context
+import io.github.androidpoet.tor.okhttp.tor
 import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.Pinned
@@ -24,10 +25,12 @@ import com.fcyber.chat.core.store.Group
 import com.fcyber.chat.core.store.GroupMember
 import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.store.OutboxRow
+import com.fcyber.chat.core.store.ProfileStore
 import com.fcyber.chat.core.store.UnopenedRow
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.CallWire
 import com.fcyber.chat.core.wire.GroupWire
+import com.fcyber.chat.core.wire.IntroWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
 import com.fcyber.chat.core.wire.Primitives.b64u
@@ -76,8 +79,17 @@ fun isGroupThread(threadKey: String): Boolean = threadKey.startsWith("grp:")
 fun groupIdFromThreadKey(threadKey: String): ByteArray? =
     if (threadKey.startsWith("grp:")) com.fcyber.chat.core.wire.Primitives.fromB64u(threadKey.substring(4), 16) else null
 
-/** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). */
+/** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). Clearnet (leaves IP/metadata
+ *  to the host) -- this is what the free tier would use. */
 const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
+
+/**
+ * The self-hosted relay reached over embedded Tor (owner 2026-11-30): no IP / no metadata to any
+ * third party -- what the paid tier sells. `ws://` is fine to a `.onion` (Tor authenticates and
+ * encrypts the hop). NOTE: this is the PROTOTYPE onion running in Docker on the dev laptop; the Dell
+ * (the permanent home) will generate its OWN address -- swap it here when it does.
+ */
+const val ONION_RELAY_URL = "ws://qvczsmsshwhyb5iujlo2jeakncpjxfexobfrdi7x6eetbmjsiovr7nad.onion"
 
 /**
  * A10: the sealed-sender trust root's PUBLIC half (scripts/gen-trust.mjs; matches the
@@ -137,7 +149,24 @@ class ChatSession(context: Context) {
 
     val inboxId: ByteArray = sha256(identity.classical.publicKey.serialize())
 
-    val relay: RelayClient = RelayClient(url = STAGING_RELAY_URL, identity = identity, uuid = uuid)
+    // Embedded-Tor relay connection (owner 2026-11-30): both the authenticated connection and the
+    // per-send anonymous connections route through Tor so no IP/metadata reaches any third party.
+    // Tor may still be bootstrapping when this is built -- RelayClient's own reconnect/backoff keeps
+    // retrying until Tor is Ready (a few seconds), then connects.
+    val relay: RelayClient = run {
+        val torInstance = TorManager.instance()
+        val authClient = okhttp3.OkHttpClient.Builder()
+            .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
+            .apply { if (torInstance != null) tor(torInstance) }
+            .build()
+        RelayClient(
+            url = ONION_RELAY_URL,
+            identity = identity,
+            uuid = uuid,
+            httpClient = authClient,
+            anonClientConfig = { b -> if (torInstance != null) b.tor(torInstance) },
+        )
+    }
 
     /** Real-time disappearing-message state (feature:messaging A9) -- opened messages live only here, in memory. */
     val disappear = Disappear(RealClock)
@@ -321,6 +350,9 @@ class ChatSession(context: Context) {
                 isContact = true,
             ),
         )
+        // Tell them our name so WE don't show up on their phone as a raw uuid (the asymmetry the
+        // owner hit 2026-11-29: they learn us only when we first reach them). Fire-and-forget.
+        bgScope.launch { runCatching { sendIntro(bundle.fields.uuid) } }
         return AddContactResult.Ok(bundle.fields.uuid, payload.alias)
     }
 
@@ -771,6 +803,28 @@ class ChatSession(context: Context) {
         stores.unopened.deletePeer(peer)
     }
 
+    /**
+     * Owner 2026-11-28: fully remove a 1:1 contact -- wipe the chat, forget the contact row, and drop
+     * its crypto sessions. The person is NOT silenced: they can re-add/re-message later and a fresh
+     * contact appears. Use [blockPeer] when you also want their future messages ignored.
+     */
+    fun removeContact(peer: String) {
+        wipePeer(peer)
+        stores.contacts.remove(peer)
+        synchronized(cryptoLock) { stores.session.deleteAllSessions(peer) }
+    }
+
+    /**
+     * Owner 2026-11-28: block a 1:1 contact. Removes them (as [removeContact]) and records the block,
+     * so every future delivery from them is dropped by [handleDelivery] before it is shown or stored.
+     * Enforced on THIS phone, not the server (the server is kept blind to who-talks-to-whom on purpose).
+     * Reversible through the blocklist store.
+     */
+    fun blockPeer(peer: String) {
+        stores.blocked.block(peer)
+        removeContact(peer)
+    }
+
     private fun restoreUnopened() {
         val now = System.currentTimeMillis()
         stores.unopened.deleteQueuedBefore(now - UNOPENED_TTL_MS)
@@ -795,6 +849,9 @@ class ChatSession(context: Context) {
             return true // genuinely undecryptable (wrong key, corrupt, expired cert, untrusted identity) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
+        // Owner 2026-11-28: drop everything from a blocked sender here -- before it is shown, stored,
+        // or allowed to touch group state -- and ack it (return true) so the relay stops redelivering.
+        if (stores.blocked.isBlocked(senderUuid)) return true
         val inner = try {
             InnerWire.unpad(u.message)
         } catch (_: Exception) {
@@ -821,6 +878,15 @@ class ChatSession(context: Context) {
         // Handed to the call layer, never shown as a chat bubble. Done with either way, so ack.
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && CallWire.isCallRecord(decoded.text)) {
             CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
+            return true
+        }
+
+        // Contact-intro: a 1:1 TEXT whose body carries the sender's self-chosen name (owner
+        // 2026-11-29). A contact auto-added from an incoming message has no name (the bundle carries
+        // none), so without this it showed as the raw uuid. Applied before chat routing, never shown
+        // as a bubble. Done with either way (added/updated or dropped), so ack it.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && IntroWire.isIntroRecord(decoded.text)) {
+            handleIntro(senderUuid, decoded.text)
             return true
         }
 
@@ -977,6 +1043,28 @@ class ChatSession(context: Context) {
         stores.contacts.upsert(contact)
         onContactAdded(senderUuid)
         return contact
+    }
+
+    /**
+     * Sends our own display name to [toUuid] over the E2EE 1:1 channel, as an [IntroWire] record, so
+     * their phone shows a name instead of our raw uuid. It is NOT a chat bubble (goes through
+     * [sendKind] directly, like a call signal), so neither side sees a message for it. Best-effort:
+     * a send failure is swallowed (the name just isn't learned until some later intro succeeds).
+     */
+    suspend fun sendIntro(toUuid: String) {
+        val myAlias = ProfileStore(stores.db).get()?.ownAlias?.trim()?.takeIf { it.isNotBlank() } ?: return
+        runCatching { sendKind(toUuid, InnerWire.Meta.Kind.TEXT, IntroWire.encode(myAlias), null) }
+    }
+
+    /** Fills a contact's self-declared name from a received [IntroWire] record, auto-adding them if needed. */
+    private suspend fun handleIntro(senderUuid: String, body: ByteArray) {
+        val alias = IntroWire.decode(body)?.replace(Regex("\\s+"), " ")?.trim()?.take(64)?.takeIf { it.isNotBlank() } ?: return
+        val existing = stores.contacts.get(senderUuid)
+        if (existing == null || !existing.isContact) {
+            if (autoAddContactFrom(senderUuid) == null) return
+        }
+        stores.contacts.setAlias(senderUuid, alias)
+        onContactAdded(senderUuid)
     }
 
     // ---- housekeeping -------------------------------------------------------------------------

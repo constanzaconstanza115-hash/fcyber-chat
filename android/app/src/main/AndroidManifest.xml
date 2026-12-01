@@ -43,25 +43,71 @@
         android:name=".ChatApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@style/Theme.FCyberChat"
-        android:usesCleartextTraffic="false">
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Owner 2026-11-28: invite link. Tapping https://chat-distrib-production.up.railway.app/add#CHAT1:...
+                 opens the app directly (Android App Links, android:autoVerify with the assetlinks.json
+                 served at that host). The CHAT1 token rides in the URL fragment, which the OS still
+                 hands to the app but which a browser never sends to the server. If verification is
+                 unavailable the link just opens the install page in a browser instead. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="chat-distrib-production.up.railway.app"
+                    android:pathPrefix="/add" />
+            </intent-filter>
+
+            <!-- Fallback scheme for an "open in app" tap that does not need domain verification. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fcyberchat" android:host="add" />
+            </intent-filter>
         </activity>
+
+        <!-- Owner 2026-11-30: the dedicated call screen. ALWAYS allowed over the lock screen
+             (showWhenLocked/turnScreenOn) so a call can be answered without unlocking, while
+             MainActivity stays behind the keyguard. Its own task, kept out of Recents. -->
+        <activity
+            android:name=".CallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".CallActivity"
+            android:theme="@style/Theme.FCyberChat" />
 
         <service
             android:name=".ChatForegroundService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- Owner 2026-11-29: the "Decline" button on the incoming-call notification. Not exported:
+             only this app's own notification PendingIntent fires it. -->
+        <receiver
+            android:name=".CallActionReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
