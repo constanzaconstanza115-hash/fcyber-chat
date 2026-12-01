@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 5
+    const val VERSION = 6
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -23,6 +23,10 @@ object Schema {
         // VERSION 5 (member-initiated leave): tombstone of groups the user voluntarily left, so a
         // stale/in-flight roster that still lists them does not resurrect the group. No message content.
         "left_groups",
+        // VERSION 6 (owner 2026-11-28): uuids the owner blocked. Incoming messages from a blocked
+        // sender are dropped client-side (the server is deliberately kept blind to who-talks-to-whom,
+        // so it cannot enforce a block -- the app does). No message content.
+        "blocked",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -114,7 +118,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -191,6 +195,20 @@ object Schema {
         )
 
     /**
+     * Added in VERSION 6 (owner 2026-11-28): the owner's blocklist. Just the blocked uuid and when
+     * it was blocked -- the receive path drops any delivery whose sender is in here. No message content.
+     */
+    private val V6_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE blocked (
+                uuid TEXT PRIMARY KEY,
+                blocked_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
      * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
      * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
      * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
@@ -229,6 +247,9 @@ object Schema {
         }
         if (oldVersion < 5) {
             for (sql in V5_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 6) {
+            for (sql in V6_STATEMENTS) db.execSQL(sql)
         }
     }
 }

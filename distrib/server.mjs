@@ -25,6 +25,55 @@ const SECURITY_HEADERS = {
 const server = http.createServer((req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const reqPath = decodeURIComponent(req.url.split('?')[0]);
+
+  // Owner 2026-11-28: Android App Links verification. The OS fetches this to confirm the app owns
+  // the domain, so a tapped invite link opens the app instead of the browser. Must be real JSON
+  // (not an octet-stream attachment like the APK), so it is special-cased here.
+  if (reqPath === '/.well-known/assetlinks.json') {
+    try {
+      const body = fs.readFileSync(path.join(PUBLIC_DIR, '.well-known', 'assetlinks.json'));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+    return;
+  }
+
+  // Owner 2026-11-29: security.txt (RFC 9116) so anyone who finds a vulnerability knows where to
+  // report it. Canonical location is /.well-known/security.txt; /security.txt is served too as a
+  // convenience redirect-free alias. Served as text/plain (not an octet-stream attachment), so the
+  // generic file handler below (which forces a download) must not catch it first.
+  if (reqPath === '/.well-known/security.txt' || reqPath === '/security.txt') {
+    try {
+      const body = fs.readFileSync(path.join(PUBLIC_DIR, '.well-known', 'security.txt'));
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': body.length });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+    return;
+  }
+
+  // The invite-link landing page (shown only when the app is NOT installed; when it is, App Links
+  // opens the app and this page is never seen). Served as real HTML, not a download. The CHAT1
+  // token travels in the URL fragment, which the browser never sends here, so this server never
+  // sees it. Inline styles are allowed; no scripts at all.
+  if (reqPath === '/add' || reqPath === '/add/') {
+    try {
+      const body = fs.readFileSync(path.join(PUBLIC_DIR, 'add.html'));
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:");
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': body.length });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+    return;
+  }
+
   if (reqPath === '/' || reqPath === '') {
     const files = fs.readdirSync(PUBLIC_DIR).filter((f) => !f.startsWith('.'));
     const links = files.map((f) => `<li><a href="/${encodeURIComponent(f)}">${f}</a></li>`).join('');

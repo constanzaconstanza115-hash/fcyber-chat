@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.fcyber.chat.app",
+      "sha256_cert_fingerprints": [
+        "3B:CD:B8:8C:CA:E7:EB:96:91:C8:B3:20:38:9E:3F:F0:46:4C:91:5D:90:79:5A:FD:DF:CC:75:8F:3D:B9:EF:47",
+        "56:22:1D:D7:AA:CE:34:FB:1D:8A:E2:E0:97:6B:96:67:DA:8D:83:69:26:EA:EB:BC:86:05:4B:6F:EE:78:46:DA"
+      ]
+    }
+  }
+]

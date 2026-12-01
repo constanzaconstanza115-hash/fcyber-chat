@@ -13,8 +13,14 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -24,8 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -59,7 +67,15 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // Owner-reported 2026-11-29 (2-phone test): this screen did not scroll, so the paste field and
+    // its "add" button fell off the bottom under the camera and could not be reached, and the camera
+    // filled everything. Now it scrolls, the camera is width-bounded, and the paste field submits on
+    // the keyboard's Go/Enter too (same scroll fix pattern as MyQrScreen).
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(t(QrKey.SCAN_QR_TITLE))
         Text(t(QrKey.SCAN_HINT))
         if (errorText != null) Text(errorText, color = androidx.compose.ui.graphics.Color.Red)
@@ -71,7 +87,7 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
             }
         } else {
         AndroidView(
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            modifier = Modifier.fillMaxWidth(0.82f).aspectRatio(1f),
             factory = { ctx -> PreviewView(ctx) },
             update = { previewView ->
                 val executor = Executors.newSingleThreadExecutor()
@@ -114,6 +130,9 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
             value = pasted,
             onValueChange = { pasted = it },
             label = { Text(t(QrKey.PASTE_LABEL)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { if (pasted.isNotBlank()) emitOnce(pasted.trim()) }),
             modifier = Modifier.fillMaxWidth(),
         )
         Button(enabled = pasted.isNotBlank(), onClick = { emitOnce(pasted.trim()) }) {

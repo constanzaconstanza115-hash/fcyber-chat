@@ -25,6 +25,9 @@ android/**/.cxx/
 *.jks
 *.apk
 *.aab
+# Holds the release keystore password -- NEVER commit. The template (keystore.properties.example) is fine.
+keystore.properties
+android/keystore.properties
 
 # distrib/ hosts a built debug APK for WhatsApp/browser sharing (A8) -- a build artifact, not
 # source, and 169MB besides (GitHub's hard per-file limit is 100MB).

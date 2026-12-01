@@ -187,6 +187,7 @@ class SqlStores(val db: SQLiteDatabase, ownIdentity: IdentityKeyPair, registrati
     val unopened = UnopenedStore(db)
     val outbox = OutboxStore(db)
     val groups = GroupStore(db)
+    val blocked = BlockStore(db)
     private val senderKey = NoopSenderKeyStore()
 
     override fun getIdentityKeyPair(): IdentityKeyPair = identity.identityKeyPair

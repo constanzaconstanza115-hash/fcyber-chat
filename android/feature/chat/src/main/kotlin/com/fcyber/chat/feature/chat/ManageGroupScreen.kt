@@ -26,8 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** One row in the current roster shown by [ManageGroupScreen]. */
-data class GroupMemberRow(val uuid: String, val name: String, val isAdmin: Boolean, val isSelf: Boolean)
+/** One row in the current roster shown by [ManageGroupScreen]. [isBlocked]: this phone silences them. */
+data class GroupMemberRow(val uuid: String, val name: String, val isAdmin: Boolean, val isSelf: Boolean, val isBlocked: Boolean = false)
 
 /**
  * Manage-group screen (B.7 step 6). Shows the current roster of a group and -- only when the viewer
@@ -52,11 +52,16 @@ fun ManageGroupScreen(
     onRename: (String) -> Unit = {},
     onDelete: () -> Unit = {},
     onLeave: () -> Unit = {},
+    /** Owner 2026-11-28: block/unblock ONE member for this phone only (any viewer, not just admin).
+     * Block silences everything that person sends, everywhere; they stay in the group. */
+    onBlock: (uuid: String) -> Unit = {},
+    onUnblock: (uuid: String) -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmingDelete by remember { mutableStateOf(false) }
     var confirmingLeave by remember { mutableStateOf(false) }
+    var blockingMember by remember { mutableStateOf<GroupMemberRow?>(null) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (isAdmin) {
@@ -108,9 +113,22 @@ fun ManageGroupScreen(
                     if (m.isSelf) {
                         Text("· " + t(ChatKey.GROUP_YOU_BADGE), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    // Admin can remove any member except self; a non-admin sees no controls.
+                    if (m.isBlocked) {
+                        Text("· " + t(ChatKey.BLOCKED_BADGE), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    // Admin can remove any member (except self) from the group for everyone.
                     if (isAdmin && !m.isSelf) {
                         TextButton(onClick = { onRemove(m.uuid) }) { Text(t(ChatKey.REMOVE_MEMBER_BUTTON)) }
+                    }
+                    // Anyone can block/unblock any member (except self) just for their own phone.
+                    if (!m.isSelf) {
+                        if (m.isBlocked) {
+                            TextButton(onClick = { onUnblock(m.uuid) }) { Text(t(ChatKey.UNBLOCK_BUTTON)) }
+                        } else {
+                            TextButton(onClick = { blockingMember = m }) {
+                                Text(t(ChatKey.BLOCK_BUTTON), color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
@@ -176,6 +194,22 @@ fun ManageGroupScreen(
                 Text(t(ChatKey.LEAVE_GROUP_BUTTON))
             }
         }
+    }
+
+    blockingMember?.let { m ->
+        AlertDialog(
+            onDismissRequest = { blockingMember = null },
+            title = { Text(t(ChatKey.BLOCK_BUTTON) + ": " + m.name) },
+            text = { Text(t(ChatKey.BLOCK_MEMBER_CONFIRM_PROMPT)) },
+            confirmButton = {
+                TextButton(onClick = { blockingMember = null; onBlock(m.uuid) }) {
+                    Text(t(ChatKey.BLOCK_CONFIRM_YES), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { blockingMember = null }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_NO)) }
+            },
+        )
     }
 
     if (confirmingLeave) {

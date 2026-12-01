@@ -84,4 +84,44 @@ class QrWireTest {
         assertNotNull(parsedNoSecret)
         assertEquals(null, parsedNoSecret!!.cs)
     }
+
+    @Test
+    fun linkRoundTripAndWrappedParse() {
+        // Owner 2026-11-28: the QR now encodes the invite LINK (LINK_BASE + "#" + CHAT1 token).
+        // parseQr must accept both the bare token and the link-wrapped form, and both must yield
+        // the identical payload -- in-app scanning of either must add the same contact.
+        val fields = BundleWire.BundleFields(
+            reg = 1, dev = 1, uuid = "00000000-0000-0000-0000-000000000000",
+            ik = ByteArray(33) { 5 }, pqik = ByteArray(1952) { 1 },
+            pkId = 0, pk = ByteArray(0),
+            spkId = 1, spk = ByteArray(33) { 2 }, spkSig = ByteArray(64) { 3 },
+            kpkId = 1, kpk = ByteArray(1569) { 4 }, kpkSig = ByteArray(64) { 6 },
+            iat = 1_000_000L, exp = 2_000_000L,
+        )
+        val bundle = BundleWire.HybridBundle(fields, sigC = ByteArray(64) { 7 }, sigPQ = ByteArray(3309) { 8 })
+        val inbox = ByteArray(32) { 9 }
+
+        val token = QrWire.buildQr("bob", inbox, bundle)
+        val link = QrWire.buildLink("bob", inbox, bundle)
+
+        // The link is the base URL, the CHAT1 token carried in the fragment (after '#').
+        assertEquals("${QrWire.LINK_BASE}#$token", link)
+
+        val fromToken = QrWire.parseQr(token)
+        val fromLink = QrWire.parseQr(link)
+        assertNotNull(fromToken)
+        assertNotNull(fromLink)
+        assertEquals("bob", fromLink!!.alias)
+        // Same alias and same inbox bytes whether scanned as a bare token or as a link.
+        assertEquals(fromToken!!.alias, fromLink.alias)
+        assertEquals(b64uOf(fromToken.inbox), b64uOf(fromLink.inbox))
+        assertEquals(b64uOf(fromToken.ik), b64uOf(fromLink.ik))
+
+        // A link with leading/trailing whitespace (as a chat app might hand it over) still parses.
+        assertNotNull(QrWire.parseQr("  $link  "))
+        // A link without the token is rejected.
+        assertNull(QrWire.parseQr("${QrWire.LINK_BASE}#nope"))
+    }
+
+    private fun b64uOf(b: ByteArray): String = Primitives.b64u(b)
 }

@@ -5,26 +5,73 @@ import android.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.google.zxing.common.BitMatrix
 
-/** `qrText` is the already-built `QrWire.buildQr(...)` payload (`:core:wire`) -- this module only renders it. */
+/**
+ * `qrText` is the already-built `QrWire.buildLink(...)` invite link (`:core:wire`). The QR image
+ * encodes the link, so a generic phone camera opens it (install page / app) and FCyber Chat's own
+ * scanner reads the CHAT1: token out of it. Below the QR the same link is shown (selectable) with a
+ * Copy button, so a far-away contact can be sent the link instead of scanning. This module renders.
+ *
+ * Owner-reported 2026-11-28 (S25): the column did not scroll, so the long link and the Copy button
+ * fell off the bottom and could not be reached -- now it scrolls, the QR is width-bounded so it
+ * never pushes everything off, and the old "near/far" hint line was removed.
+ */
 @Composable
 fun MyQrScreen(qrText: String, lang: String) {
     fun t(key: QrKey) = QrStrings.t(lang, key)
     val bitmap = remember(qrText) { QrCodec.encode(qrText).toBitmap().asImageBitmap() }
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(t(QrKey.MY_QR_TITLE))
-        Image(bitmap = bitmap, contentDescription = t(QrKey.MY_QR_TITLE))
-        Text(t(QrKey.MY_QR_HINT))
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(t(QrKey.MY_QR_TITLE), style = MaterialTheme.typography.titleLarge)
+        Image(
+            bitmap = bitmap,
+            contentDescription = t(QrKey.MY_QR_TITLE),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth(0.78f).aspectRatio(1f),
+        )
+
+        Text(t(QrKey.MY_QR_LINK_LABEL), style = MaterialTheme.typography.labelLarge)
+        SelectionContainer {
+            Text(qrText, style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedButton(
+            onClick = {
+                clipboard.setText(AnnotatedString(qrText))
+                copied = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (copied) t(QrKey.LINK_COPIED) else t(QrKey.COPY_LINK_BUTTON))
+        }
     }
 }
 

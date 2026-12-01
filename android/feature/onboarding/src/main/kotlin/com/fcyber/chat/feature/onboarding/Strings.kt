@@ -29,8 +29,9 @@ object OnboardingStrings {
                 "or do using this app, and for who you choose to talk to. FCyberSecurity LLC " +
                 "provides this app \"as is\", makes no warranty about its fitness for any purpose, " +
                 "and disclaims all liability for how it is used or for any loss, damage, or legal " +
-                "consequence arising from that use, to the maximum extent the law allows.",
-        OnboardingKey.CONSENT_ACCEPT to "I have read and accept this",
+                "consequence arising from that use, to the maximum extent the law allows. You also " +
+                "confirm that you are 18 years of age or older; this app is not intended for minors.",
+        OnboardingKey.CONSENT_ACCEPT to "I am 18 or older, and I have read and accept this",
         OnboardingKey.CONTINUE_BUTTON to "Continue",
         OnboardingKey.TEST_BUILD_BANNER to "TEST BUILD -- not for real secrets. You alone are responsible for what you send and receive.",
     )
@@ -53,8 +54,9 @@ object OnboardingStrings {
                 "LLC ofrece esta app \"tal como está\", sin garantía de que sirva para ningún " +
                 "propósito en particular, y no asume ninguna responsabilidad por el uso que se le " +
                 "dé, ni por ninguna pérdida, daño o consecuencia legal que resulte de ese uso, " +
-                "hasta el máximo que permita la ley.",
-        OnboardingKey.CONSENT_ACCEPT to "Leí y acepto esto",
+                "hasta el máximo que permita la ley. También confirmás que tenés 18 años o más; " +
+                "esta app no está destinada a menores de edad.",
+        OnboardingKey.CONSENT_ACCEPT to "Tengo 18 años o más, y leí y acepto esto",
         OnboardingKey.CONTINUE_BUTTON to "Continuar",
         OnboardingKey.TEST_BUILD_BANNER to "VERSIÓN DE PRUEBA -- no la uses para secretos reales. Tú, y solo tú, eres responsable de lo que envíes y recibas.",
     )

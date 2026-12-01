@@ -1,0 +1,96 @@
+package com.fcyber.chat.app
+
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+
+/**
+ * Dedicated full-screen call screen (owner 2026-11-30). Answering a call with the phone LOCKED still
+ * demanded an unlock when the call UI lived inside MainActivity, because MainActivity must stay
+ * hidden behind the keyguard the rest of the time (it holds the chats) -- so it can't also be allowed
+ * to show over the lock screen. This Activity ALWAYS shows over the lock screen (manifest
+ * showWhenLocked/turnScreenOn + the window flags below) and shows ONLY the call, so the chat is never
+ * exposed on the lock screen and the call can be answered without unlocking -- the same split
+ * WhatsApp uses. It drives the one CallManager owned by [ChatForegroundService] and observes its
+ * [ChatForegroundService.callUi] state flow; it closes itself when the call ends.
+ */
+class CallActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+        )
+        val answerOnOpen = intent?.action == CallActionReceiver.ACTION_ANSWER
+
+        setContent {
+            val ui by ChatForegroundService.callUi.collectAsState()
+            var muted by remember { mutableStateOf(false) }
+            var speaker by remember { mutableStateOf(false) }
+            var peerName by remember { mutableStateOf("") }
+            // Don't close on the very first IDLE (the state flow may still read IDLE for a moment right
+            // as this launches); only close once we've actually seen the call active and then end.
+            var seenActive by remember { mutableStateOf(false) }
+
+            LaunchedEffect(answerOnOpen, ui.state) {
+                if (answerOnOpen && ui.state == CallState.INCOMING) {
+                    ChatForegroundService.currentCallManager?.accept()
+                }
+            }
+            LaunchedEffect(ui.peer) {
+                val p = ui.peer
+                if (p != null) {
+                    runCatching {
+                        val s = ChatForegroundService.awaitSession()
+                        peerName = s.stores.contacts.get(p)?.displayName ?: ""
+                    }
+                }
+            }
+            LaunchedEffect(ui.state) {
+                if (ui.state != CallState.IDLE) seenActive = true
+                else if (seenActive) finish()
+            }
+
+            FCyberChatTheme(themeModeFromString("auto"), AccentColor.fromId("teal")) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    CallScreen(
+                        state = ui.state,
+                        peerName = peerName,
+                        lang = "es",
+                        muted = muted,
+                        speaker = speaker,
+                        onAccept = { ChatForegroundService.currentCallManager?.accept() },
+                        onHangup = { ChatForegroundService.currentCallManager?.hangup(); finish() },
+                        onToggleMute = { muted = !muted; ChatForegroundService.currentCallManager?.setMuted(muted) },
+                        onToggleSpeaker = { speaker = !speaker; ChatForegroundService.currentCallManager?.setSpeaker(speaker) },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == CallActionReceiver.ACTION_ANSWER) {
+            ChatForegroundService.currentCallManager?.accept()
+        }
+    }
+}

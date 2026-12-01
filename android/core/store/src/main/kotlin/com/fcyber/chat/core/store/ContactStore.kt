@@ -42,6 +42,16 @@ class ContactStore(private val db: SQLiteDatabase) {
         db.execSQL("UPDATE contacts SET nickname = ? WHERE uuid = ?", arrayOf<Any?>(nickname, uuid))
     }
 
+    /**
+     * Fills in the contact's self-declared name learned after the fact -- specifically from an
+     * `IntroWire` record (owner 2026-11-29): a contact auto-added from an incoming message starts
+     * with `alias = null` (the bundle carries no name), so without this it showed as the raw uuid.
+     * Never touches the local [Contact.nickname], so an owner's own rename always wins.
+     */
+    fun setAlias(uuid: String, alias: String?) {
+        db.execSQL("UPDATE contacts SET alias = ? WHERE uuid = ?", arrayOf<Any?>(alias, uuid))
+    }
+
     /** Advances the rollback watermark; never moves it backwards. */
     fun recordSeenIat(uuid: String, iat: Long) {
         db.execSQL("UPDATE contacts SET last_iat = ? WHERE uuid = ? AND (last_iat IS NULL OR last_iat < ?)", arrayOf<Any?>(iat, uuid, iat))

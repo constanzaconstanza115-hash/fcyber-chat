@@ -80,4 +80,4 @@ fun OnboardingScreen(
 }
 
 /** Bump when CONSENT_BODY's wording changes for either language -- forces re-acceptance. */
-const val CONSENT_VERSION = "v2"
+const val CONSENT_VERSION = "v3"

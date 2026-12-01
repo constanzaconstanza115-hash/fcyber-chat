@@ -64,6 +64,11 @@ fun ConversationScreen(
     onOpenMessage: (mid: String) -> Unit,
     onSend: () -> Unit,
     onDeleteChat: () -> Unit,
+    /** Owner 2026-11-28: 1:1 only. Delete the contact (and chat), or block them (also silences future
+     * messages). Hidden in a group thread, where membership is managed on the group screen instead. */
+    onRemoveContact: () -> Unit = {},
+    onBlock: () -> Unit = {},
+    showContactActions: Boolean = false,
     isImage: (mid: String) -> Boolean = { false },
     /** Owner decision 2026-11-09: view-once photos only -- opens and hands back the bytes in the
      * SAME call (synchronous, mirrors `Disappear.open()`), so there is no separate "now load it"
@@ -99,6 +104,9 @@ fun ConversationScreen(
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     var confirmingDelete by remember { mutableStateOf(false) }
+    var confirmingRemove by remember { mutableStateOf(false) }
+    var confirmingBlock by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     // Holds the one-time bytes of a photo currently on screen -- never re-derivable once this is
     // cleared (dismissed or the ttl countdown below runs out); the real deletion already happened
     // in `Disappear` the moment `onOpenImage` returned these bytes, this is just the visible timer.
@@ -130,17 +138,59 @@ fun ConversationScreen(
     // of the list entirely below; PeerWiped (an actual event, not a running count) still shows.
     val itemsSinContador = items.filter { it !is ViewItem.Gone && it !is ViewItem.Expired }
 
+    val anyConfirm = confirmingDelete || confirmingRemove || confirmingBlock
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
-            if (!confirmingDelete) {
-                TextButton(onClick = { confirmingDelete = true }) { Text(t(ChatKey.DELETE_CHAT_BUTTON)) }
+            if (!anyConfirm) {
+                androidx.compose.foundation.layout.Box {
+                    TextButton(onClick = { menuOpen = true }) { Text(t(ChatKey.CHAT_MENU)) }
+                    androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(t(ChatKey.DELETE_CHAT_BUTTON)) },
+                            onClick = { menuOpen = false; confirmingDelete = true },
+                        )
+                        if (showContactActions) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(t(ChatKey.REMOVE_CONTACT_BUTTON)) },
+                                onClick = { menuOpen = false; confirmingRemove = true },
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(t(ChatKey.BLOCK_BUTTON)) },
+                                onClick = { menuOpen = false; confirmingBlock = true },
+                            )
+                        }
+                    }
+                }
             }
         }
+        // Owner-reported 2026-11-29 (2-phone test): with the prompt and both buttons on ONE row, the
+        // long prompt got a sliver of width and wrapped one syllable per line. Now the prompt has its
+        // own full-width line and the buttons sit on a row below it, like a normal confirm dialog.
         if (confirmingDelete) {
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t(ChatKey.DELETE_CHAT_CONFIRM_PROMPT), modifier = Modifier.weight(1f))
-                TextButton(onClick = { confirmingDelete = false; onDeleteChat() }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_YES)) }
-                TextButton(onClick = { confirmingDelete = false }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_NO)) }
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(t(ChatKey.DELETE_CHAT_CONFIRM_PROMPT), modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { confirmingDelete = false }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_NO)) }
+                    TextButton(onClick = { confirmingDelete = false; onDeleteChat() }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_YES)) }
+                }
+            }
+        }
+        if (confirmingRemove) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(t(ChatKey.REMOVE_CONTACT_CONFIRM_PROMPT), modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { confirmingRemove = false }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_NO)) }
+                    TextButton(onClick = { confirmingRemove = false; onRemoveContact() }) { Text(t(ChatKey.REMOVE_CONTACT_CONFIRM_YES)) }
+                }
+            }
+        }
+        if (confirmingBlock) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(t(ChatKey.BLOCK_CONFIRM_PROMPT), modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { confirmingBlock = false }) { Text(t(ChatKey.DELETE_CHAT_CONFIRM_NO)) }
+                    TextButton(onClick = { confirmingBlock = false; onBlock() }) { Text(t(ChatKey.BLOCK_CONFIRM_YES)) }
+                }
             }
         }
 
