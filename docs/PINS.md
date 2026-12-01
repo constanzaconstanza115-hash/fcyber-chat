@@ -58,6 +58,7 @@ Rule: exact versions only in `gradle/libs.versions.toml` (no `+`, no ranges), `g
 | com.squareup.okhttp3:okhttp | 5.5.1 | Apache-2.0 | WSS client | core:net |
 | com.google.zxing:core | 3.5.4 | Apache-2.0 | QR encode/decode, not Google ML Kit (proprietary) | feature:qr |
 | androidx.camera:* | 1.5.0 | Apache-2.0 | CameraX for QR scan | feature:qr |
+| io.github.androidpoet:tor / tor-okhttp | 0.2.1 | Apache-2.0 | Embedded Tor (Arti/Rust) so the app reaches the self-hosted relay's .onion without Orbot (owner 2026-11-30); tor-okhttp routes OkHttp/WebSocket through it. Native libtorkmp.so arm64-v8a ~6.7MB, 16KB-aligned (checkElfAlignment passes). Young lib (0.2.1) -- fallback is 05nelsonm/kmp-tor (real Tor binary) if reliability issues. Verified on a real Android 16 phone: bootstraps to Ready in ~8s | app |
 | androidx.compose:compose-bom | 2026.09.00 | Apache-2.0 | Compose UI version alignment (latest stable; needs AGP 9.1+/compileSdk 37, which the project moved to -- see note above) | app, feature:* |
 | com.android.tools:desugar_jdk_libs | 2.1.5 | BSD-3-Clause (Apache-licensed project, BSD-licensed desugared sources) | Java 21 API desugaring for minSdk 31 | all Android modules |
 | androidx.core:core-ktx, androidx.lifecycle:* (incl. `lifecycle-runtime-compose`, added A9 for `LocalLifecycleOwner` in `feature:qr`'s camera binding), androidx.activity:activity-compose | 1.17.0 / 2.9.4 / 1.11.0 | Apache-2.0 | standard AndroidX, not individually curl-verified (unlike the crypto/storage deps above) | app, feature:qr |

@@ -9,8 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
+import com.fcyber.chat.core.wire.CallWire
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +61,44 @@ class ChatForegroundService : Service() {
         suspend fun awaitSession(): ChatSession = sessionDeferred.await()
 
         /**
+         * The live-call engine now lives in this service (created in [onCreate]) -- NOT in
+         * `MainActivity` -- so an incoming call rings and can be answered with the app FULLY closed:
+         * the call offer arrives on this service's session even when no Activity exists, and
+         * [CallManager.onRemoteOffer] rings + posts the full-screen call notification on its own. The
+         * microphone is only opened on `accept()`, which always runs from the Activity (after the user
+         * taps that notification), so this service never needs a microphone foreground-service type.
+         *
+         * `MainActivity` gets the manager through [awaitCallManager] to drive the call buttons, and
+         * observes the call state through [onCallUi] (plus the [lastCallState]/[lastCallPeer] snapshot
+         * it reads when it opens straight onto an already-ringing call). [onCallUi]/[onCallError] are
+         * plain assignments, like `relay.onStateChange`: a reattaching Activity overwrites them, and
+         * with no Activity present the manager still rings and keeps the snapshot up to date itself.
+         */
+        private var callManagerDeferred = CompletableDeferred<CallManager>()
+        suspend fun awaitCallManager(): CallManager = callManagerDeferred.await()
+
+        @Volatile var lastCallState: CallState = CallState.IDLE
+        @Volatile var lastCallPeer: String? = null
+        var onCallUi: ((CallState, String?) -> Unit)? = null
+        var onCallError: ((String) -> Unit)? = null
+
+        /**
+         * The live CallManager, for the incoming-call notification's Decline button (via
+         * [CallActionReceiver]) to hang up without opening the UI. Answering goes through the
+         * Activity instead (it needs the mic in the foreground), so there is no accept() here.
+         */
+        @Volatile var currentCallManager: CallManager? = null
+
+        /**
+         * The live-call state as a flow, for the dedicated [CallActivity] (the WhatsApp-style
+         * call screen shown over the lock screen) to observe. Fed from the CallManager's onState,
+         * alongside the [onCallUi] callback the in-app overlay still uses.
+         */
+        data class CallUiSnapshot(val state: CallState, val peer: String?)
+        private val _callUi = kotlinx.coroutines.flow.MutableStateFlow(CallUiSnapshot(CallState.IDLE, null))
+        val callUi: kotlinx.coroutines.flow.StateFlow<CallUiSnapshot> = _callUi
+
+        /**
          * Real bug found 2026-11-10 (reported: sending a photo or voice note failed with "the
          * coroutine scope left the composition", and nothing sent at all): `MainActivity` used to
          * launch the actual compress+send work on `rememberCoroutineScope()`, a scope tied to the
@@ -81,6 +122,7 @@ class ChatForegroundService : Service() {
 
     private val binder = object : Binder() {}
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = Handler(Looper.getMainLooper())
     private var updateCheckJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -94,6 +136,11 @@ class ChatForegroundService : Service() {
         // SQLCipher/Keystore disk I/O, so building it here on the main thread risked an ANR on a
         // slow first run (found 2026-11-09). It moves to serviceScope/IO below instead.
         startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification())
+
+        // STAGE A (embedded Tor): start Tor and let it bootstrap in the background so we can confirm
+        // on a real phone that the native lib loads and Tor reaches the network. Not yet wired to the
+        // relay connection -- that is the next stage.
+        TorManager.start(this)
 
         // Audit 2026-11-12: plaintext media temp files (camera photo, voice recording, voice
         // playback) left behind by a crash or a killed process, plus an already-installed update
@@ -109,6 +156,35 @@ class ChatForegroundService : Service() {
             if (!sessionDeferred.isCompleted) {
                 val s = withContext(Dispatchers.IO) { ChatSession(applicationContext) }
                 s.onIncomingMessage = { postNewMessageNotification() }
+                // The ONE CallManager lives here (see awaitCallManager's doc). Wiring s.onCallSignal
+                // here -- not in MainActivity -- is what lets a call ring with the app fully closed.
+                val cm = CallManager(
+                    appContext = applicationContext,
+                    sendSignal = { to, kind, id, payload ->
+                        launchDurable { s.sendCallSignal(to, kind, id, payload) }
+                    },
+                    onState = { st, p ->
+                        lastCallState = if (st == CallState.ENDED) CallState.IDLE else st
+                        lastCallPeer = if (lastCallState == CallState.IDLE) null else p
+                        onCallUi?.invoke(st, p)
+                        _callUi.value = CallUiSnapshot(lastCallState, lastCallPeer)
+                    },
+                    onError = { msg -> onCallError?.invoke(msg) },
+                )
+                // Call signalling arrives on a background coroutine; hop to the main thread before
+                // touching the CallManager (its state is also read/written by the UI there).
+                s.onCallSignal = { sender, signal ->
+                    main.post {
+                        when (signal.kind) {
+                            CallWire.Kind.OFFER -> cm.onRemoteOffer(sender, signal.callId, signal.payload)
+                            CallWire.Kind.ANSWER -> cm.onRemoteAnswer(signal.callId, signal.payload)
+                            CallWire.Kind.ICE -> cm.onRemoteIce(signal.callId, signal.payload)
+                            CallWire.Kind.HANGUP, CallWire.Kind.BUSY -> cm.onRemoteHangup(signal.callId)
+                        }
+                    }
+                }
+                currentCallManager = cm
+                if (!callManagerDeferred.isCompleted) callManagerDeferred.complete(cm)
                 s.relay.connect()
                 sessionDeferred.complete(s)
             }

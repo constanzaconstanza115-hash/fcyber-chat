@@ -30,8 +30,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 61
-        versionName = "0.61.0-dev"
+        versionCode = 62
+        versionName = "0.62.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -119,6 +119,11 @@ dependencies {
 
     // WebRTC engine for the live voice call (:app owns it -- it needs a real Context/audio device).
     implementation(libs.stream.webrtc)
+
+    // Embedded Tor (Arti) so the app reaches the self-hosted relay's .onion without Orbot. :app owns
+    // the Tor instance (needs a Context); tor-okhttp routes RelayClient's WebSocket through it.
+    implementation(libs.tor)
+    implementation(libs.tor.okhttp)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
