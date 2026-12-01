@@ -185,6 +185,9 @@ class ChatForegroundService : Service() {
                 }
                 currentCallManager = cm
                 if (!callManagerDeferred.isCompleted) callManagerDeferred.complete(cm)
+                // Wait for embedded Tor to finish bootstrapping before the first relay attempt, so it
+                // connects over a live Tor circuit at once instead of failing/retrying while Tor rises.
+                TorManager.awaitReady()
                 s.relay.connect()
                 sessionDeferred.complete(s)
             }

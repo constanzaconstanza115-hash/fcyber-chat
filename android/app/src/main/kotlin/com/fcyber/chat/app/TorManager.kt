@@ -4,9 +4,11 @@ import android.content.Context
 import android.util.Log
 import io.github.androidpoet.tor.Tor
 import io.github.androidpoet.tor.TorConfig
+import io.github.androidpoet.tor.TorState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -29,6 +31,15 @@ object TorManager {
 
     /** The running Tor instance once [start] has been called (may still be bootstrapping). */
     fun instance(): Tor? = tor
+
+    /**
+     * Suspends until Tor has finished bootstrapping (state Ready), so the relay connects over a live
+     * Tor circuit on the FIRST try instead of failing and retrying while Tor is still coming up.
+     * Returns immediately if Tor was never started (instance is null).
+     */
+    suspend fun awaitReady() {
+        tor?.state?.first { it is TorState.Ready }
+    }
 
     /** Idempotent: starts Tor once and bootstraps it in the background, logging progress. */
     @Synchronized
