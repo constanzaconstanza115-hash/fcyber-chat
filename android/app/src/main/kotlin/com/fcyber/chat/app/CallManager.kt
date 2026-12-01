@@ -1,5 +1,6 @@
 package com.fcyber.chat.app
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -237,7 +238,24 @@ class CallManager(
      * name only appears inside the app, after the user opens it. The sound/vibration is handled by
      * [startRinging], not this notification's channel.
      */
+    /** True only when a visible Activity of ours is in the foreground (UI open), NOT merely when the
+     *  foreground service is running (that reports FOREGROUND_SERVICE, a different importance). */
+    private fun isAppInForeground(): Boolean = try {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        am.runningAppProcesses?.any {
+            it.processName == appContext.packageName &&
+                it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
     private fun postIncomingCallNotification() {
+        // When the app is already open (UI in foreground), MainActivity's own full-screen call overlay
+        // shows Accept/Decline -- so skip this notification to avoid a confusing SECOND set of answer
+        // buttons (owner 2026-11-30). The notification is only needed when the app is backgrounded,
+        // closed, or on the lock screen, which is exactly when it is NOT in the foreground.
+        if (isAppInForeground()) return
         val piFlags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         // Answer -> open the dedicated CallActivity (shows over the lock screen; accepting needs the
         // mic in the foreground, which it has). Never a background service, never MainActivity.
