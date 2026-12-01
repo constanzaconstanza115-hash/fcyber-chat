@@ -154,7 +154,7 @@ class ChatForegroundService : Service() {
 
         serviceScope.launch {
             if (!sessionDeferred.isCompleted) {
-                val s = withContext(Dispatchers.IO) { ChatSession(applicationContext) }
+                val s = openSessionWhenUnlocked()
                 s.onIncomingMessage = { postNewMessageNotification() }
                 // The ONE CallManager lives here (see awaitCallManager's doc). Wiring s.onCallSignal
                 // here -- not in MainActivity -- is what lets a call ring with the app fully closed.
@@ -202,6 +202,29 @@ class ChatForegroundService : Service() {
                     // a failed check just tries again next interval, never crashes the service
                 }
                 delay(UPDATE_CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    /**
+     * Owner-reported 2026-12-01: the service crashed (KeyStoreException DEVICE_LOCKED) when Android
+     * started it while the phone was locked -- after an update, a reboot, or a restart in the
+     * background. The database key is deliberately usable only on an unlocked phone, so instead of
+     * crashing we wait for the unlock and then open it. Any other failure is retried with backoff
+     * rather than killing the always-on service.
+     */
+    private suspend fun openSessionWhenUnlocked(): ChatSession {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        var backoff = 2_000L
+        while (true) {
+            while (km?.isDeviceLocked == true) delay(2_000L)
+            try {
+                return withContext(Dispatchers.IO) { ChatSession(applicationContext) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                delay(backoff)
+                backoff = minOf(backoff * 2, 60_000L)
             }
         }
     }
