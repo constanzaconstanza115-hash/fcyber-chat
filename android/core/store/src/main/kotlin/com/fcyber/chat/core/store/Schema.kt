@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 6
+    const val VERSION = 7
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -27,6 +27,9 @@ object Schema {
         // sender are dropped client-side (the server is deliberately kept blind to who-talks-to-whom,
         // so it cannot enforce a block -- the app does). No message content.
         "blocked",
+        // VERSION 7 (owner 2026-12-01, "Cambiar mi link"): the owner's own invitation passes and the
+        // passes this phone still has to present to people it scanned. Random secrets + times only.
+        "invites", "pending_intros",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -118,7 +121,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -209,6 +212,35 @@ object Schema {
         )
 
     /**
+     * Added in VERSION 7 (owner 2026-12-01, "Cambiar mi link"). The relay is kept blind to who talks
+     * to whom, so it cannot decide who may contact you -- the phone does. Every invite link/QR now
+     * carries a random 32-byte pass (`cs`, WIRE_SPEC W8). A stranger is accepted only if their first
+     * record (the contact intro) presents a pass from `invites` that is not revoked, not expired and,
+     * when single-use, not used yet. "Cambiar mi link" revokes them all. `pending_intros` is the other
+     * side: the pass this phone must present to someone it just scanned, kept until that intro is
+     * safely queued (survives an app restart). No message content in either table.
+     */
+    private val V7_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE invites (
+                secret BLOB PRIMARY KEY,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                single_use INTEGER NOT NULL,
+                used_at INTEGER,
+                revoked INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE pending_intros (
+                uuid TEXT PRIMARY KEY,
+                secret BLOB NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
      * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
      * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
      * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
@@ -250,6 +282,9 @@ object Schema {
         }
         if (oldVersion < 6) {
             for (sql in V6_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 7) {
+            for (sql in V7_STATEMENTS) db.execSQL(sql)
         }
     }
 }

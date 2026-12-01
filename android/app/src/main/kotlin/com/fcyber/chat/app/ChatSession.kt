@@ -23,6 +23,7 @@ import com.fcyber.chat.core.store.ChatStorage
 import com.fcyber.chat.core.store.Contact
 import com.fcyber.chat.core.store.Group
 import com.fcyber.chat.core.store.GroupMember
+import com.fcyber.chat.core.store.InviteStore
 import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.store.OutboxRow
 import com.fcyber.chat.core.store.ProfileStore
@@ -302,6 +303,28 @@ class ChatSession(context: Context) {
         return signHybridBundle(identity, parts, reg = registrationId.toLong(), uuid = uuid, now = now, ttlMs = BUNDLE_TTL_MS)
     }
 
+    // ---- invitation passes ("Cambiar mi link", owner 2026-12-01) -------------------------------
+
+    private val inviteLock = Any()
+
+    /** Fires when a stranger used one of our passes, so the UI can show a fresh link/QR. */
+    var onInviteUsed: () -> Unit = {}
+
+    /** Our current invitation pass (single-use, expires in 7 days), creating one when none is live. */
+    fun currentInvite(): ByteArray = synchronized(inviteLock) {
+        val now = System.currentTimeMillis()
+        stores.invites.current(now) ?: ByteArray(InviteStore.SECRET_LEN).also {
+            SecureRandom().nextBytes(it)
+            stores.invites.create(it, now)
+        }
+    }
+
+    /** "Cambiar mi link": every link/QR handed out so far stops letting strangers in. Contacts are untouched. */
+    fun changeLink() = synchronized(inviteLock) {
+        stores.invites.revokeAll()
+        stores.invites.prune(System.currentTimeMillis())
+    }
+
     // ---- contacts -----------------------------------------------------------------------------
 
     /**
@@ -354,6 +377,9 @@ class ChatSession(context: Context) {
                 isContact = true,
             ),
         )
+        // The link's pass must reach its owner, or their phone will not accept us (owner 2026-12-01).
+        // Kept on disk until the intro carrying it is queued; any message we send them first sends it.
+        payload.cs?.let { stores.invites.putPendingIntro(bundle.fields.uuid, it) }
         // Tell them our name so WE don't show up on their phone as a raw uuid (the asymmetry the
         // owner hit 2026-11-29: they learn us only when we first reach them). Fire-and-forget.
         bgScope.launch { runCatching { sendIntro(bundle.fields.uuid) } }
@@ -401,6 +427,15 @@ class ChatSession(context: Context) {
     // ---- sending ------------------------------------------------------------------------------
 
     private suspend fun sendKind(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
+        // A pass still owed to this contact goes out FIRST (same destination queue, FIFO), so their
+        // phone has accepted us before our first real message arrives.
+        if (stores.invites.pendingIntro(toUuid) != null) sendIntro(toUuid)
+        return sendKindRaw(toUuid, kind, body, quote)
+    }
+
+    private val introMutex = Mutex()
+
+    private suspend fun sendKindRaw(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
         val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
         ensureSessionWith(contact)
         val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -733,18 +768,24 @@ class ChatSession(context: Context) {
     private suspend fun deliver(to: ByteArray, wireMid: ByteArray, blob: ByteArray) {
         outboxMutex.withLock {
             stores.outbox.put(OutboxRow(wireMid, to, blob, System.currentTimeMillis()))
-            val reply = try {
-                relay.sendNow(to, wireMid, blob)
-            } catch (_: Exception) {
-                null
-            }
-            when {
-                reply is ServerFrame.Ok -> stores.outbox.delete(wireMid)
-                reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS -> {
-                    stores.outbox.delete(wireMid)
-                    throw ChatError("send_rejected:" + reply.reason)
+            // Per-destination FIFO (owner 2026-12-01): anything older still queued for the same inbox
+            // goes first, and nothing newer overtakes a message that could not be sent yet. The
+            // receiver relies on this order (the intro with the invitation pass before the first text).
+            for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
+                val reply = try {
+                    relay.sendNow(row.toInbox, row.wireMid, row.sealed)
+                } catch (_: Exception) {
+                    null
                 }
-                else -> Unit // still in the outbox; flushOutbox retries
+                val isThis = row.wireMid.contentEquals(wireMid)
+                when {
+                    reply is ServerFrame.Ok -> stores.outbox.delete(row.wireMid)
+                    reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS -> {
+                        stores.outbox.delete(row.wireMid)
+                        if (isThis) throw ChatError("send_rejected:" + reply.reason)
+                    }
+                    else -> return // transient: keep it and everything after it queued; flushOutbox retries in order
+                }
             }
         }
     }
@@ -881,7 +922,8 @@ class ChatSession(context: Context) {
         // Voice-call signalling: a 1:1 TEXT whose body is a call record (offer/answer/ICE/hangup/busy).
         // Handed to the call layer, never shown as a chat bubble. Done with either way, so ack.
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && CallWire.isCallRecord(decoded.text)) {
-            CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
+            // Only contacts can ring this phone (owner 2026-12-01): a stranger holding an old link can't.
+            if (stores.contacts.get(senderUuid)?.isContact == true) CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
             return true
         }
 
@@ -890,8 +932,7 @@ class ChatSession(context: Context) {
         // none), so without this it showed as the raw uuid. Applied before chat routing, never shown
         // as a bubble. Done with either way (added/updated or dropped), so ack it.
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && IntroWire.isIntroRecord(decoded.text)) {
-            handleIntro(senderUuid, decoded.text)
-            return true
+            return handleIntro(senderUuid, decoded.text)
         }
 
         val group = decoded.meta.group
@@ -911,10 +952,11 @@ class ChatSession(context: Context) {
             // under the sender) is step 5; for now it flows through the path below, attributed to the
             // sender -- still correct, just not yet grouped in the UI.
         } else {
-            val existing = stores.contacts.get(senderUuid)
-            if (existing == null || !existing.isContact) {
-                if (autoAddContactFrom(senderUuid) == null) return false
-            }
+            // Owner 2026-12-01 ("Cambiar mi link"): a stranger becomes a contact ONLY through an intro
+            // that presents one of our live invitation passes (handleIntro). Anything else from someone
+            // who is not a contact is dropped and acked -- before this, any holder of an old link could
+            // write to us forever.
+            if (stores.contacts.get(senderUuid)?.isContact != true) return true
         }
 
         val midB64 = b64u(decoded.meta.mid)
@@ -957,7 +999,8 @@ class ChatSession(context: Context) {
     private suspend fun handleRosterRecord(senderUuid: String, body: ByteArray) {
         val rec = GroupWire.decodeRosterRecord(body) ?: return
         if (rec.adminUuid != senderUuid) return
-        val contact = stores.contacts.get(senderUuid)?.takeIf { it.isContact } ?: autoAddContactFrom(senderUuid) ?: return
+        // Only a contact can put us in a group (owner 2026-12-01): no auto-add of a stranger here.
+        val contact = stores.contacts.get(senderUuid)?.takeIf { it.isContact } ?: return
         val ik = contact.pinnedIk ?: return
         val pqik = contact.pinnedPqik ?: return
         val ok = verifyRoster(
@@ -1055,20 +1098,39 @@ class ChatSession(context: Context) {
      * [sendKind] directly, like a call signal), so neither side sees a message for it. Best-effort:
      * a send failure is swallowed (the name just isn't learned until some later intro succeeds).
      */
-    suspend fun sendIntro(toUuid: String) {
-        val myAlias = ProfileStore(stores.db).get()?.ownAlias?.trim()?.takeIf { it.isNotBlank() } ?: return
-        runCatching { sendKind(toUuid, InnerWire.Meta.Kind.TEXT, IntroWire.encode(myAlias), null) }
+    suspend fun sendIntro(toUuid: String) = introMutex.withLock {
+        val myAlias = ProfileStore(stores.db).get()?.ownAlias?.trim().orEmpty()
+        val pass = stores.invites.pendingIntro(toUuid)
+        if (myAlias.isBlank() && pass == null) return@withLock
+        runCatching {
+            sendKindRaw(toUuid, InnerWire.Meta.Kind.TEXT, IntroWire.encode(myAlias, pass), null)
+            // Queued (on the relay, or in the ordered outbox): the pass is no longer owed.
+            if (pass != null) stores.invites.clearPendingIntro(toUuid)
+        }
     }
 
-    /** Fills a contact's self-declared name from a received [IntroWire] record, auto-adding them if needed. */
-    private suspend fun handleIntro(senderUuid: String, body: ByteArray) {
-        val alias = IntroWire.decode(body)?.replace(Regex("\\s+"), " ")?.trim()?.take(64)?.takeIf { it.isNotBlank() } ?: return
-        val existing = stores.contacts.get(senderUuid)
-        if (existing == null || !existing.isContact) {
-            if (autoAddContactFrom(senderUuid) == null) return
+    /**
+     * Fills a contact's self-declared name from a received [IntroWire] record. A sender who is not a
+     * contact yet is accepted ONLY if the intro carries one of our live invitation passes (owner
+     * 2026-12-01); a single-use pass is spent here. Returns whether the delivery is done with (false =
+     * transient failure, leave it on the relay so it comes back).
+     */
+    private suspend fun handleIntro(senderUuid: String, body: ByteArray): Boolean {
+        val intro = IntroWire.decodeIntro(body) ?: return true
+        val alias = intro.alias.replace(Regex("\\s+"), " ").trim().take(64)
+        if (stores.contacts.get(senderUuid)?.isContact != true) {
+            val pass = intro.invite ?: return true
+            val now = System.currentTimeMillis()
+            if (!stores.invites.isLive(pass, now)) return true
+            if (autoAddContactFrom(senderUuid) == null) return false
+            stores.invites.consume(pass, now)
+            onInviteUsed()
         }
-        stores.contacts.setAlias(senderUuid, alias)
-        onContactAdded(senderUuid)
+        if (alias.isNotBlank()) {
+            stores.contacts.setAlias(senderUuid, alias)
+            onContactAdded(senderUuid)
+        }
+        return true
     }
 
     // ---- housekeeping -------------------------------------------------------------------------

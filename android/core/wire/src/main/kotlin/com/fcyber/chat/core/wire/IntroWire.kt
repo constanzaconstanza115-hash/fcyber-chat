@@ -18,11 +18,28 @@ object IntroWire {
 
     private const val INTRO_RECORD_V = 1L
 
+    /**
+     * Version 2 (owner 2026-12-01, "Cambiar mi link"): also carries the invitation pass (`cs`) read
+     * from the scanned link/QR, which the link owner's phone checks before accepting a stranger. The
+     * alias may be empty in v2 (the pass must reach the owner even if the scanner set no name).
+     * Version 1 is still produced when there is no pass (contacts that already know each other), so
+     * an older receiver keeps learning names.
+     */
+    private const val INTRO_RECORD_V2 = 2L
+    const val INVITE_LEN = 32
+
+    /** A decoded intro: [alias] may be blank (v2 only); [invite] is null for v1. */
+    class Intro(val alias: String, val invite: ByteArray?)
+
     /** An alias is short; 1 KB is generous slack and caps the decoder. */
     const val MAX_INTRO_RECORD_BYTES = 1024
 
-    /** `INTRO_RECORD_MAGIC || u32(version=1) || str(alias)`. */
-    fun encode(alias: String): ByteArray = INTRO_RECORD_MAGIC + u32(INTRO_RECORD_V) + str(alias)
+    /** v1: `INTRO_RECORD_MAGIC || u32(1) || str(alias)`; v2 (with [invite]): `... || u32(2) || str(alias) || lp(invite)`. */
+    fun encode(alias: String, invite: ByteArray? = null): ByteArray {
+        if (invite == null) return INTRO_RECORD_MAGIC + u32(INTRO_RECORD_V) + str(alias)
+        require(invite.size == INVITE_LEN) { "bad_invite" }
+        return INTRO_RECORD_MAGIC + u32(INTRO_RECORD_V2) + str(alias) + u32(invite.size.toLong()) + invite
+    }
 
     /** True if [body] begins with [INTRO_RECORD_MAGIC] -- a cheap check before [decode]. */
     fun isIntroRecord(body: ByteArray): Boolean {
@@ -31,23 +48,27 @@ object IntroWire {
         return true
     }
 
-    /** Strict inverse of [encode]; null for anything not byte-exactly that layout. Never throws. Returns the alias. */
-    fun decode(bytes: ByteArray): String? {
+    /** Strict inverse of [encode]; null for anything not byte-exactly one of the two layouts. Never throws. */
+    fun decodeIntro(bytes: ByteArray): Intro? {
         if (bytes.size > MAX_INTRO_RECORD_BYTES || !isIntroRecord(bytes)) return null
         val r = Reader(bytes, INTRO_RECORD_MAGIC.size)
         val version = r.u32() ?: return null
-        if (version != INTRO_RECORD_V) return null
+        if (version != INTRO_RECORD_V && version != INTRO_RECORD_V2) return null
         val alias = r.str() ?: return null
+        val invite = if (version == INTRO_RECORD_V2) (r.lp() ?: return null).also { if (it.size != INVITE_LEN) return null } else null
         if (!r.atEnd()) return null
         // Canonical: re-encoding must reproduce the input exactly.
         val reser = try {
-            encode(alias)
+            encode(alias, invite)
         } catch (_: Exception) {
             return null
         }
         if (!reser.contentEquals(bytes)) return null
-        return alias
+        return Intro(alias, invite)
     }
+
+    /** v1-compatible helper: the alias only (null if not a valid intro). */
+    fun decode(bytes: ByteArray): String? = decodeIntro(bytes)?.alias
 
     private class Reader(private val b: ByteArray, private var off: Int) {
         fun atEnd(): Boolean = off == b.size

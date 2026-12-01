@@ -5,6 +5,7 @@ enum class QrKey {
     PASTE_LABEL, PASTE_BUTTON, SCAN_ERROR_INVALID,
     CAMERA_PERMISSION_NEEDED, GRANT_CAMERA_BUTTON,
     MY_QR_LINK_LABEL, COPY_LINK_BUTTON, LINK_COPIED,
+    LINK_RULE, CHANGE_LINK_BUTTON, LINK_CHANGED,
 }
 
 object QrStrings {
@@ -21,6 +22,9 @@ object QrStrings {
         QrKey.MY_QR_LINK_LABEL to "Your invite link",
         QrKey.COPY_LINK_BUTTON to "Copy link",
         QrKey.LINK_COPIED to "Link copied",
+        QrKey.LINK_RULE to "Works for one person and expires in 7 days.",
+        QrKey.CHANGE_LINK_BUTTON to "Change my link",
+        QrKey.LINK_CHANGED to "Done: your previous link no longer works.",
     )
 
     val es: Map<QrKey, String> = mapOf(
@@ -36,6 +40,9 @@ object QrStrings {
         QrKey.MY_QR_LINK_LABEL to "Tu link de invitación",
         QrKey.COPY_LINK_BUTTON to "Copiar link",
         QrKey.LINK_COPIED to "Link copiado",
+        QrKey.LINK_RULE to "Sirve para una sola persona y vence en 7 días.",
+        QrKey.CHANGE_LINK_BUTTON to "Cambiar mi link",
+        QrKey.LINK_CHANGED to "Listo: tu link anterior ya no sirve.",
     )
 
     fun t(lang: String, key: QrKey): String = (if (lang == "es") es else en)[key]!!

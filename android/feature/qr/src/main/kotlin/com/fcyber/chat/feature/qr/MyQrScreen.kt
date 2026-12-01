@@ -40,11 +40,13 @@ import com.google.zxing.common.BitMatrix
  * never pushes everything off, and the old "near/far" hint line was removed.
  */
 @Composable
-fun MyQrScreen(qrText: String, lang: String) {
+fun MyQrScreen(qrText: String, lang: String, onChangeLink: (() -> Unit)? = null) {
     fun t(key: QrKey) = QrStrings.t(lang, key)
     val bitmap = remember(qrText) { QrCodec.encode(qrText).toBitmap().asImageBitmap() }
     val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
+    // Reset when the link itself changes (used by someone, or "Cambiar mi link").
+    var copied by remember(qrText) { mutableStateOf(false) }
+    var changed by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -71,6 +73,18 @@ fun MyQrScreen(qrText: String, lang: String) {
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(if (copied) t(QrKey.LINK_COPIED) else t(QrKey.COPY_LINK_BUTTON))
+        }
+        // Owner 2026-12-01: each link/QR is a single-use pass that expires; "Cambiar mi link" kills
+        // every pass handed out so far (contacts already added are not affected).
+        Text(t(QrKey.LINK_RULE), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onChangeLink != null) {
+            OutlinedButton(
+                onClick = { onChangeLink(); changed = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(t(QrKey.CHANGE_LINK_BUTTON))
+            }
+            if (changed) Text(t(QrKey.LINK_CHANGED), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

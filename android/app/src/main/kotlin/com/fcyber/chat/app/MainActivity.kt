@@ -203,6 +203,8 @@ class MainActivity : ComponentActivity() {
             var session by remember { mutableStateOf<ChatSession?>(null) }
             var relayState by remember { mutableStateOf<RelayState>(RelayState.Disconnected) }
             var qrText by remember { mutableStateOf<String?>(null) }
+            // Bumped when our invitation pass was used or changed, so a fresh link/QR is built.
+            var inviteRev by remember { mutableStateOf(0) }
             var startupError by remember { mutableStateOf<String?>(null) }
             var contacts by remember { mutableStateOf(listOf<ChatListItem>()) }
             var scanError by remember { mutableStateOf<String?>(null) }
@@ -488,6 +490,7 @@ class MainActivity : ComponentActivity() {
                         checkNameCollision(s, uuid)
                     }
                     s.onGroupsChanged = { reloadContacts(s) }
+                    s.onInviteUsed = { inviteRev++ }
                     // The live-call engine is owned by the service now (so a call rings / can be
                     // answered with the app fully closed, incl. this Activity being opened by tapping
                     // the incoming-call notification). Get it, observe its state, and pick up a call
@@ -533,7 +536,7 @@ class MainActivity : ComponentActivity() {
                 if (info != null && info.versionCode > BuildConfig.VERSION_CODE) updateInfo = info
             }
 
-            LaunchedEffect(relayState, session, alias) {
+            LaunchedEffect(relayState, session, alias, inviteRev) {
                 val s = session ?: return@LaunchedEffect
                 if (relayState == RelayState.Ready && !needsOnboarding) {
                     try {
@@ -543,7 +546,9 @@ class MainActivity : ComponentActivity() {
                         // Owner 2026-11-28: build the shareable LINK (QR + copyable text), not the
                         // bare token. Scanning in-app still works -- parseQr reads the CHAT1: token
                         // out of the link. Key material stays in the URL fragment (never hits a server).
-                        qrText = QrWire.buildLink(alias, s.inboxId, bundle)
+                        // Owner 2026-12-01: the link carries our current single-use invitation pass.
+                        val pass = withContext(Dispatchers.IO) { s.currentInvite() }
+                        qrText = QrWire.buildLink(alias, s.inboxId, bundle, pass)
                         startupError = null
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // Owner-reported 2026-11-15: "Error al iniciar: The coroutine scope left
@@ -946,7 +951,17 @@ class MainActivity : ComponentActivity() {
                                     if (qrTab == 0) {
                                         val text = qrText
                                         if (text != null) {
-                                            MyQrScreen(qrText = text, lang = lang)
+                                            MyQrScreen(
+                                                qrText = text,
+                                                lang = lang,
+                                                onChangeLink = {
+                                                    val s = session
+                                                    if (s != null) coroutineScope.launch {
+                                                        withContext(Dispatchers.IO) { s.changeLink() }
+                                                        inviteRev++
+                                                    }
+                                                },
+                                            )
                                         } else {
                                             Text("Generando tu QR...", modifier = Modifier.padding(24.dp))
                                         }
