@@ -11,8 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -62,78 +61,84 @@ fun ChatListScreen(
     }
     val filtrados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
 
-    if (items.size > 5) {
+    // Search box, always shown when there is at least one chat (owner 2026-11-30, WhatsApp-style:
+    // it used to appear only past 5 contacts). Rounded "pill" with a magnifier, like WhatsApp. The
+    // filtering is purely in memory on the device -- nothing is sent anywhere.
+    if (items.isNotEmpty()) {
         OutlinedTextField(
             value = busqueda,
             onValueChange = { busqueda = it },
             placeholder = { Text(if (lang == "es") "Buscar" else "Search") },
+            leadingIcon = { Text("🔍") },
             singleLine = true,
+            shape = CircleShape,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
 
     LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         items(filtrados, key = { it.peerUuid }) { item ->
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            // Flat row, modern-messenger style (owner 2026-11-30: "que se vea moderno como WhatsApp").
+            // No boxy card -- just avatar + name/preview + a hairline divider between rows.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenPeer(item.peerUuid) }
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Surface(
+                    // A group gets a rounded-square avatar in a secondary tint so it reads apart from
+                    // the round, primary-tinted 1:1 avatars at a glance.
+                    color = if (item.isGroup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    shape = if (item.isGroup) RoundedCornerShape(12.dp) else CircleShape,
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f).clickable { onOpenPeer(item.peerUuid) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Surface(
-                            // A group gets a rounded-square avatar in a secondary tint so it reads
-                            // apart from the round, primary-tinted 1:1 avatars at a glance.
-                            color = if (item.isGroup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                            shape = if (item.isGroup) RoundedCornerShape(10.dp) else CircleShape,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                        Text(
+                            item.alias.take(1).uppercase(),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (item.isGroup) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(item.alias, style = MaterialTheme.typography.titleMedium)
+                        if (item.isGroup) {
+                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
                                 Text(
-                                    item.alias.take(1).uppercase(),
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = if (item.isGroup) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    ChatStrings.t(lang, ChatKey.GROUP_BADGE),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                 )
                             }
                         }
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(item.alias, style = MaterialTheme.typography.titleSmall)
-                                if (item.isGroup) {
-                                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                        Text(
-                                            ChatStrings.t(lang, ChatKey.GROUP_BADGE),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            val label = previewLabel(item.preview, lang)
-                            if (label.isNotEmpty()) {
-                                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
                     }
-                    // A group has no local nickname to rename (owner decision: nicknames are a 1:1 concept).
-                    if (onRenamePeer != null && !item.isGroup) {
-                        TextButton(onClick = { onRenamePeer(item.peerUuid) }) { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) }
+                    val label = previewLabel(item.preview, lang)
+                    if (label.isNotEmpty()) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
+                // A group has no local nickname to rename (owner decision: nicknames are a 1:1 concept).
+                if (onRenamePeer != null && !item.isGroup) {
+                    TextButton(onClick = { onRenamePeer(item.peerUuid) }) { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) }
+                }
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 70.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
         }
     }
 }

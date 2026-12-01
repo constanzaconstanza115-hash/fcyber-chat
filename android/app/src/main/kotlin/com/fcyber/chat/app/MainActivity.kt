@@ -40,7 +40,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -95,8 +98,28 @@ import kotlinx.coroutines.withTimeout
  * full wiring and the reasoning for not routing it through `:core:crypto`'s `Account` type.
  */
 class MainActivity : ComponentActivity() {
+    // Owner 2026-11-28: a tapped invite link (App Link https://.../add#CHAT1:... , or the
+    // fcyberchat://add fallback) arrives as this Activity's intent. We stash the whole URL here --
+    // the CHAT1 token is in the fragment -- and the composition adds the contact once the session
+    // and relay are ready, through the very same addContactFromQr() path that scanning uses.
+    private val pendingDeepLink = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLink(intent)
+    }
+
+    private fun captureDeepLink(intent: android.content.Intent?) {
+        val data = intent?.dataString ?: return
+        if (data.contains(QrWire.QR_PREFIX)) pendingDeepLink.value = data
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureDeepLink(intent)
+        // Lock-screen answering is handled by the dedicated CallActivity, not here -- MainActivity
+        // deliberately never shows over the lock screen, so the chat list is never exposed there.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -105,6 +128,29 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
+            // Owner 2026-11-29 ("la llamada bloqueada solo sonaba, no aparecía en pantalla"): on
+            // Android 14+ the full-screen intent that makes an incoming call wake the screen and show
+            // Answer/Decline is NOT auto-granted anymore -- it must be enabled once in settings.
+            // Send the user there while it is missing; once granted this stops firing.
+            val fullScreenIntentSettings = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            ) { }
+            LaunchedEffect(Unit) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    val nm = getSystemService(android.app.NotificationManager::class.java)
+                    if (nm != null && !nm.canUseFullScreenIntent()) {
+                        runCatching {
+                            fullScreenIntentSettings.launch(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                    android.net.Uri.parse("package:$packageName"),
+                                ),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -127,6 +173,9 @@ class MainActivity : ComponentActivity() {
             // feedback 2026-11-23: the chip row distorted the screen; moved into the ⋮ menu).
             var chatFilter by rememberSaveable { mutableStateOf(ChatFilter.ALL) }
             var chatMenuOpen by remember { mutableStateOf(false) }
+            // Which tab the unified QR screen shows: 0 = Mi código, 1 = Escanear (owner 2026-11-30,
+            // WhatsApp-style: "Mi QR" and the scanner used to be two separate places).
+            var qrTab by rememberSaveable { mutableStateOf(0) }
             // Only "All" is sticky. Groups/Direct are temporary: 30 s after choosing one, snap back to
             // All on its own (owner 2026-11-23). Otherwise a phone left filtered on Groups with no groups
             // shows an empty list, as if there were no contacts at all. Any re-pick restarts the 30 s
@@ -177,43 +226,50 @@ class MainActivity : ComponentActivity() {
             val coroutineScope = rememberCoroutineScope()
 
             // ---- live voice call (first version: app open on both sides) --------------------------
-            var callState by remember { mutableStateOf(CallState.IDLE) }
-            var callPeer by remember { mutableStateOf<String?>(null) }
+            // Seed from the service snapshot so a cold start FROM a ringing call already knows it is
+            // in a call on the first frame -- otherwise the LaunchedEffect(callState) below would first
+            // see IDLE and switch OFF the show-over-lock-screen that onCreate just turned on.
+            var callState by remember {
+                mutableStateOf(
+                    if (ChatForegroundService.lastCallState == CallState.ENDED) CallState.IDLE
+                    else ChatForegroundService.lastCallState,
+                )
+            }
+            var callPeer by remember { mutableStateOf(if (callState == CallState.IDLE) null else ChatForegroundService.lastCallPeer) }
             var callMuted by remember { mutableStateOf(false) }
             var callSpeaker by remember { mutableStateOf(false) }
             var pendingCallPeer by remember { mutableStateOf<String?>(null) }
-            val callManager = remember {
-                CallManager(
-                    appContext = context.applicationContext,
-                    sendSignal = { to, kind, id, payload ->
-                        // Durable like the other sends: survives the Activity being torn down mid-call-setup.
-                        ChatForegroundService.launchDurable { session?.sendCallSignal(to, kind, id, payload) }
-                    },
-                    onState = { st, p ->
-                        // Collapse ENDED to IDLE for the UI: the overlay hides and the call button
-                        // reappears. callPeer is kept only while a call is live.
-                        callState = if (st == CallState.ENDED) CallState.IDLE else st
-                        if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else { callPeer = p }
-                    },
-                    onError = { msg -> sendError = if (lang == "es") "Error en la llamada: $msg" else "Call error: $msg" },
-                )
-            }
+            // The CallManager now lives in ChatForegroundService (so a call rings / can be answered
+            // with the app fully closed). This Activity obtains it from the service below once ready
+            // and drives the call buttons through it; null until then. Its state is observed via
+            // ChatForegroundService.onCallUi (wired in the same effect).
+            var callManager by remember { mutableStateOf<CallManager?>(null) }
             val callPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
             ) { granted ->
                 val p = pendingCallPeer
                 pendingCallPeer = null
-                if (granted && p != null) callManager.startCall(p)
+                if (granted && p != null) callManager?.startCall(p)
                 else if (!granted) sendError = if (lang == "es") "Se necesita permiso del micrófono para llamar" else "Microphone permission is needed to call"
             }
             fun startCallWithPermission(peerUuid: String) {
                 if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
-                    callManager.startCall(peerUuid)
+                    callManager?.startCall(peerUuid)
                 } else {
                     pendingCallPeer = peerUuid
                     callPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            // The call-UI callbacks are static fields on the service (they must survive this Activity
+            // so the service can reach the on-screen UI). Clear them when this composition leaves so a
+            // destroyed Activity is not held alive through them -- the CallManager keeps ringing and
+            // updating its snapshot on its own, and the next Activity re-registers these on attach.
+            DisposableEffect(Unit) {
+                onDispose {
+                    ChatForegroundService.onCallUi = null
+                    ChatForegroundService.onCallError = null
                 }
             }
 
@@ -367,7 +423,17 @@ class MainActivity : ComponentActivity() {
             fun reloadContacts(s: ChatSession) {
                 val direct = s.stores.contacts.all()
                     .filter { it.isContact }
-                    .map { ChatListItem(it.uuid, it.displayName, s.disappear.preview(it.uuid)) }
+                    .map { c ->
+                        // Prefer the owner's local nickname, then the contact's self-declared name; if
+                        // neither exists yet (a brand-new contact before its intro arrived), show a
+                        // friendly "Contacto nuevo" with a short code fragment -- never the raw uuid --
+                        // so two unnamed contacts are still distinguishable and it looks finished.
+                        val name = c.nickname ?: c.alias ?: run {
+                            val short = c.uuid.take(4) + "…" + c.uuid.takeLast(4)
+                            (if (lang == "es") "Contacto nuevo" else "New contact") + " · " + short
+                        }
+                        ChatListItem(c.uuid, name, s.disappear.preview(c.uuid))
+                    }
                 // Groups thread under their reserved key (B.7 step 5); they sort above direct chats here.
                 val groups = s.stores.groups.list().map { g ->
                     val tk = groupThreadKey(g.groupId)
@@ -422,19 +488,23 @@ class MainActivity : ComponentActivity() {
                         checkNameCollision(s, uuid)
                     }
                     s.onGroupsChanged = { reloadContacts(s) }
-                    // Voice-call signalling arrives on a background coroutine; hop to the main thread
-                    // before touching the CallManager (its state is read/written by the UI there too).
-                    s.onCallSignal = { sender, signal ->
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            when (signal.kind) {
-                                com.fcyber.chat.core.wire.CallWire.Kind.OFFER -> callManager.onRemoteOffer(sender, signal.callId, signal.payload)
-                                com.fcyber.chat.core.wire.CallWire.Kind.ANSWER -> callManager.onRemoteAnswer(signal.callId, signal.payload)
-                                com.fcyber.chat.core.wire.CallWire.Kind.ICE -> callManager.onRemoteIce(signal.callId, signal.payload)
-                                com.fcyber.chat.core.wire.CallWire.Kind.HANGUP,
-                                com.fcyber.chat.core.wire.CallWire.Kind.BUSY -> callManager.onRemoteHangup(signal.callId)
-                            }
-                        }
+                    // The live-call engine is owned by the service now (so a call rings / can be
+                    // answered with the app fully closed, incl. this Activity being opened by tapping
+                    // the incoming-call notification). Get it, observe its state, and pick up a call
+                    // that may already be ringing/active at the moment this Activity attaches. The
+                    // service itself wires s.onCallSignal -> the CallManager; nothing to do here.
+                    callManager = ChatForegroundService.awaitCallManager()
+                    ChatForegroundService.onCallUi = { st, p ->
+                        // Collapse ENDED to IDLE for the UI: the overlay hides and the call button
+                        // reappears. callPeer is kept only while a call is live.
+                        callState = if (st == CallState.ENDED) CallState.IDLE else st
+                        if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else { callPeer = p }
                     }
+                    ChatForegroundService.onCallError = { msg ->
+                        sendError = if (lang == "es") "Error en la llamada: $msg" else "Call error: $msg"
+                    }
+                    callState = if (ChatForegroundService.lastCallState == CallState.ENDED) CallState.IDLE else ChatForegroundService.lastCallState
+                    callPeer = if (callState == CallState.IDLE) null else ChatForegroundService.lastCallPeer
                     session = s
                     val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
                     if (profile != null) {
@@ -470,7 +540,10 @@ class MainActivity : ComponentActivity() {
                         // Audit 2026-11-12: the same persisted bundle every time (only re-signed),
                         // instead of brand-new keys with the same ids on every reconnect.
                         val bundle = withContext(Dispatchers.IO) { s.ensureBundlePublished() }
-                        qrText = QrWire.buildQr(alias, s.inboxId, bundle)
+                        // Owner 2026-11-28: build the shareable LINK (QR + copyable text), not the
+                        // bare token. Scanning in-app still works -- parseQr reads the CHAT1: token
+                        // out of the link. Key material stays in the URL fragment (never hits a server).
+                        qrText = QrWire.buildLink(alias, s.inboxId, bundle)
                         startupError = null
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // Owner-reported 2026-11-15: "Error al iniciar: The coroutine scope left
@@ -506,6 +579,33 @@ class MainActivity : ComponentActivity() {
                 else -> "No se pudo agregar el contacto ($reason)"
             }
 
+            // Owner 2026-11-28: a tapped invite link lands in `pendingDeepLink`. Once the session and
+            // relay are ready (and onboarding is done), add that contact exactly like a scanned code:
+            // on success jump to the chat list, on error surface it on the scan screen. Consumed once.
+            val deepLink = pendingDeepLink.value
+            LaunchedEffect(deepLink, session, relayState, needsOnboarding) {
+                val s = session
+                if (deepLink != null && s != null && relayState == RelayState.Ready && !needsOnboarding) {
+                    pendingDeepLink.value = null
+                    val result = withContext(Dispatchers.IO) { s.addContactFromQr(deepLink) }
+                    when (result) {
+                        is AddContactResult.Ok -> {
+                            withContext(Dispatchers.IO) {
+                                reloadContacts(s)
+                                checkNameCollision(s, result.uuid)
+                            }
+                            screen = "home"
+                        }
+                        is AddContactResult.Error -> {
+                            scanError = scanErrorLabel(result.reason)
+                            scanAttempt += 1
+                            qrTab = 1
+                            screen = "qr"
+                        }
+                    }
+                }
+            }
+
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                     // Live-call overlay: a full-screen dialog on top of whatever is below. Shown only
@@ -526,10 +626,10 @@ class MainActivity : ComponentActivity() {
                                 lang = lang,
                                 muted = callMuted,
                                 speaker = callSpeaker,
-                                onAccept = { callManager.accept() },
-                                onHangup = { callManager.hangup() },
-                                onToggleMute = { callMuted = !callMuted; callManager.setMuted(callMuted) },
-                                onToggleSpeaker = { callSpeaker = !callSpeaker; callManager.setSpeaker(callSpeaker) },
+                                onAccept = { callManager?.accept() },
+                                onHangup = { callManager?.hangup() },
+                                onToggleMute = { callMuted = !callMuted; callManager?.setMuted(callMuted) },
+                                onToggleSpeaker = { callSpeaker = !callSpeaker; callManager?.setSpeaker(callSpeaker) },
                             )
                         }
                     }
@@ -610,7 +710,7 @@ class MainActivity : ComponentActivity() {
                                     title = {
                                         Text(
                                             when (screen) {
-                                                "qr" -> "Mi QR"
+                                                "qr" -> "QR"
                                                 "settings" -> "Ajustes"
                                                 "scan" -> "Agregar contacto"
                                                 "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
@@ -672,6 +772,14 @@ class MainActivity : ComponentActivity() {
                                                     text = { Text(ChatStrings.t(lang, ChatKey.NEW_GROUP_TITLE)) },
                                                     onClick = { chatMenuOpen = false; screen = "newgroup" },
                                                 )
+                                                HorizontalDivider()
+                                                // Settings lives here now (owner 2026-11-30, WhatsApp-style:
+                                                // moved out of the bottom bar into the three-dot menu).
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                                    text = { Text("Ajustes") },
+                                                    onClick = { chatMenuOpen = false; screen = "settings" },
+                                                )
                                             }
                                         }
                                         // Owner asked 2026-11-09: swap the big red "versión de
@@ -697,16 +805,11 @@ class MainActivity : ComponentActivity() {
                                     )
                                     NavigationBarItem(
                                         selected = screen == "qr",
-                                        onClick = { screen = "qr" },
+                                        onClick = { qrTab = 0; screen = "qr" },
                                         icon = { Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null) },
-                                        label = { Text("Mi QR") },
+                                        label = { Text("QR") },
                                     )
-                                    NavigationBarItem(
-                                        selected = screen == "settings",
-                                        onClick = { screen = "settings" },
-                                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                                        label = { Text("Ajustes") },
-                                    )
+                                    // Ajustes se movió al menú ⋮ (estilo WhatsApp) -- ya no está aquí.
                                 }
                             }
                         },
@@ -718,7 +821,8 @@ class MainActivity : ComponentActivity() {
                                 FloatingActionButton(onClick = {
                                     scanError = null
                                     scanAttempt += 1
-                                    screen = "scan"
+                                    qrTab = 1 // open the QR screen straight on the Escanear tab
+                                    screen = "qr"
                                 }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
                             }
                         },
@@ -821,42 +925,60 @@ class MainActivity : ComponentActivity() {
                                 },
                             )
                             "qr" -> {
-                                val text = qrText
-                                if (text != null) {
-                                    MyQrScreen(qrText = text, lang = lang)
-                                } else {
-                                    Text("Generando tu QR...", modifier = Modifier.padding(24.dp))
-                                }
-                            }
-                            "scan" -> {
-                                key(scanAttempt) {
-                                    ScanQrScreen(
-                                        lang = lang,
-                                        errorText = scanError,
-                                        onResult = { text ->
-                                            val s = session
-                                            if (s == null) {
-                                                scanError = scanErrorLabel("not_connected")
-                                            } else {
-                                                coroutineScope.launch {
-                                                    val result = withContext(Dispatchers.IO) { s.addContactFromQr(text) }
-                                                    when (result) {
-                                                        is AddContactResult.Ok -> {
-                                                            withContext(Dispatchers.IO) {
-                                                                reloadContacts(s)
-                                                                checkNameCollision(s, result.uuid)
+                                // Unified QR screen with two tabs (owner 2026-11-30, WhatsApp-style):
+                                // Mi código (show your QR) and Escanear (camera). They used to be two
+                                // separate places (a bottom-nav tab and the + button).
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    TabRow(selectedTabIndex = qrTab) {
+                                        Tab(
+                                            selected = qrTab == 0,
+                                            onClick = { qrTab = 0 },
+                                            text = { Text(if (lang == "es") "Mi código" else "My code") },
+                                        )
+                                        Tab(
+                                            selected = qrTab == 1,
+                                            onClick = { scanError = null; scanAttempt += 1; qrTab = 1 },
+                                            text = { Text(if (lang == "es") "Escanear" else "Scan") },
+                                        )
+                                    }
+                                    if (qrTab == 0) {
+                                        val text = qrText
+                                        if (text != null) {
+                                            MyQrScreen(qrText = text, lang = lang)
+                                        } else {
+                                            Text("Generando tu QR...", modifier = Modifier.padding(24.dp))
+                                        }
+                                    } else {
+                                        key(scanAttempt) {
+                                            ScanQrScreen(
+                                                lang = lang,
+                                                errorText = scanError,
+                                                onResult = { text ->
+                                                    val s = session
+                                                    if (s == null) {
+                                                        scanError = scanErrorLabel("not_connected")
+                                                    } else {
+                                                        coroutineScope.launch {
+                                                            val result = withContext(Dispatchers.IO) { s.addContactFromQr(text) }
+                                                            when (result) {
+                                                                is AddContactResult.Ok -> {
+                                                                    withContext(Dispatchers.IO) {
+                                                                        reloadContacts(s)
+                                                                        checkNameCollision(s, result.uuid)
+                                                                    }
+                                                                    screen = "home"
+                                                                }
+                                                                is AddContactResult.Error -> {
+                                                                    scanError = scanErrorLabel(result.reason)
+                                                                    scanAttempt += 1 // remount ScanQrScreen to retry the same code
+                                                                }
                                                             }
-                                                            screen = "home"
-                                                        }
-                                                        is AddContactResult.Error -> {
-                                                            scanError = scanErrorLabel(result.reason)
-                                                            scanAttempt += 1 // remounts ScanQrScreen so the same code can be retried
                                                         }
                                                     }
-                                                }
-                                            }
-                                        },
-                                    )
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             "newgroup" -> {
@@ -901,7 +1023,12 @@ class MainActivity : ComponentActivity() {
                                     val memberRows = roster.map { m ->
                                         val name = contacts.firstOrNull { !it.isGroup && it.peerUuid == m.uuid }?.alias
                                             ?: if (m.uuid == s.uuid) alias else m.uuid
-                                        GroupMemberRow(m.uuid, name, isAdmin = m.uuid == group.adminUuid, isSelf = m.uuid == s.uuid)
+                                        GroupMemberRow(
+                                            m.uuid, name,
+                                            isAdmin = m.uuid == group.adminUuid,
+                                            isSelf = m.uuid == s.uuid,
+                                            isBlocked = s.stores.blocked.isBlocked(m.uuid),
+                                        )
                                     }
                                     val addable = contacts.filter { !it.isGroup && it.peerUuid !in inGroup }
                                         .map { GroupMemberOption(it.peerUuid, it.alias) }
@@ -953,6 +1080,16 @@ class MainActivity : ComponentActivity() {
                                             }
                                             currentPeer = null
                                             screen = "home"
+                                        },
+                                        onBlock = { uuid ->
+                                            // Owner 2026-11-28: silence this member on THIS phone (any viewer).
+                                            // reloadContacts triggers recomposition so the row flips to "bloqueado".
+                                            s.blockPeer(uuid)
+                                            reloadContacts(s)
+                                        },
+                                        onUnblock = { uuid ->
+                                            s.stores.blocked.unblock(uuid)
+                                            reloadContacts(s)
                                         },
                                         onLeave = {
                                             // Durable: the leave notice to the admin is retried by the outbox.
@@ -1071,6 +1208,21 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 onDeleteChat = { s.wipePeer(peer) },
+                                                // Owner 2026-11-28: 1:1 only (hidden in groups). Remove or block the contact,
+                                                // then refresh the list and go back home so the now-gone chat isn't left open.
+                                                onRemoveContact = {
+                                                    s.removeContact(peer)
+                                                    reloadContacts(s)
+                                                    currentPeer = null
+                                                    screen = "home"
+                                                },
+                                                onBlock = {
+                                                    s.blockPeer(peer)
+                                                    reloadContacts(s)
+                                                    currentPeer = null
+                                                    screen = "home"
+                                                },
+                                                showContactActions = !isGroupThread(peer),
                                                 // In a group, label each incoming message with its sender's name, and hide
                                                 // photo/voice (group media is a later step); a 1:1 chat keeps both off/on as before.
                                                 resolveSender = if (isGroupThread(peer)) {
