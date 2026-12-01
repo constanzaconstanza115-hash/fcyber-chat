@@ -11,12 +11,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -130,8 +133,21 @@ fun ChatListScreen(
                     }
                 }
                 // A group has no local nickname to rename (owner decision: nicknames are a 1:1 concept).
+                // Rename lives inside a per-row three-dot menu (owner 2026-12-01: the visible
+                // "Rename" button cluttered every row).
                 if (onRenamePeer != null && !item.isGroup) {
-                    TextButton(onClick = { onRenamePeer(item.peerUuid) }) { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) }
+                    var menuAbierto by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuAbierto = true }) {
+                            Text("⋮", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = menuAbierto, onDismissRequest = { menuAbierto = false }) {
+                            DropdownMenuItem(
+                                text = { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) },
+                                onClick = { menuAbierto = false; onRenamePeer(item.peerUuid) },
+                            )
+                        }
+                    }
                 }
             }
             HorizontalDivider(
