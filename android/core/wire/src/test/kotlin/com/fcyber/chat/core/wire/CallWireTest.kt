@@ -58,4 +58,23 @@ class CallWireTest {
         // All three start with 0x00 so none can collide with user-typed chat text.
         assertEquals(0.toByte(), CallWire.CALL_RECORD_MAGIC[0])
     }
+
+    @Test
+    fun `media share round-trips with the sdp intact, including newlines`() {
+        val share = ByteArray(CallWire.MEDIA_SHARE_LEN) { (it * 7).toByte() }
+        val sdp = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\na=x:y\n"
+        val (s, d) = CallWire.unpackSdpWithShare(CallWire.packSdpWithShare(share, sdp))!!
+        assertArrayEquals(share, s)
+        assertEquals(sdp, d)
+    }
+
+    @Test
+    fun `media share rejects old-version payloads, wrong length and non-canonical base64`() {
+        assertNull(CallWire.unpackSdpWithShare("v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n")) // pre-v69 bare SDP
+        assertNull(CallWire.unpackSdpWithShare("FCK1:AAAA\nv=0")) // 3-byte share
+        assertNull(CallWire.unpackSdpWithShare("FCK1:" + "A".repeat(44))) // no newline
+        assertNull(CallWire.unpackSdpWithShare("FCK1:!!notbase64!!\nv=0"))
+        val good = java.util.Base64.getEncoder().encodeToString(ByteArray(32))
+        assertNull(CallWire.unpackSdpWithShare("FCK1:" + good.dropLast(1) + "\nv=0")) // unpadded
+    }
 }

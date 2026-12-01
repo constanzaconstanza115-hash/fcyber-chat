@@ -30,8 +30,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 68
-        versionName = "0.68.0-dev"
+        versionCode = 69
+        versionName = "0.69.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -143,6 +143,8 @@ dependencies {
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation(libs.junit5.jupiter)
+    // Recent Gradle versions no longer pull this in automatically (same as :core:wire).
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))

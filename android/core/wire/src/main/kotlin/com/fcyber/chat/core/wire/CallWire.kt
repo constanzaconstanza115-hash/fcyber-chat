@@ -84,6 +84,45 @@ object CallWire {
         return CallSignal(kind, callId, payload)
     }
 
+    // ---- media key share (audit step 5, owner 2026-12-01) ---------------------------------------
+    //
+    // WebRTC's own DTLS-SRTP key exchange is classical ECDHE: audio recorded today could be decrypted
+    // by a future quantum computer. So each side also puts 32 random bytes (its "share") inside its
+    // OFFER / ANSWER. Those records travel over the 1:1 channel, which IS post-quantum (PQXDH with
+    // ML-KEM-1024 + SPQR), and `:app` derives an extra audio-frame key from both shares. The audio is
+    // then encrypted twice: by DTLS-SRTP, and frame by frame with that PQ-delivered key.
+
+    /** Length of each side's media key share. */
+    const val MEDIA_SHARE_LEN = 32
+
+    private const val MEDIA_SHARE_PREFIX = "FCK1:"
+
+    /** `"FCK1:" + base64(share) + "\n" + sdp` -- the OFFER/ANSWER payload carrying a key share. */
+    fun packSdpWithShare(share: ByteArray, sdp: String): String {
+        require(share.size == MEDIA_SHARE_LEN) { "bad_media_share" }
+        return MEDIA_SHARE_PREFIX + java.util.Base64.getEncoder().encodeToString(share) + "\n" + sdp
+    }
+
+    /**
+     * Strict inverse of [packSdpWithShare]; null when the payload carries no valid share (e.g. it
+     * came from an app version older than v69). Callers must REFUSE such a call rather than fall back
+     * to unprotected audio. Never throws.
+     */
+    fun unpackSdpWithShare(payload: String): Pair<ByteArray, String>? {
+        if (!payload.startsWith(MEDIA_SHARE_PREFIX)) return null
+        val nl = payload.indexOf('\n')
+        if (nl < 0) return null
+        val b64 = payload.substring(MEDIA_SHARE_PREFIX.length, nl)
+        val share = try {
+            java.util.Base64.getDecoder().decode(b64)
+        } catch (_: Exception) {
+            return null
+        }
+        if (share.size != MEDIA_SHARE_LEN) return null
+        if (java.util.Base64.getEncoder().encodeToString(share) != b64) return null // canonical only
+        return share to payload.substring(nl + 1)
+    }
+
     /** Minimal big-endian reader; every accessor is bounds-checked and returns null past the end. */
     private class Reader(private val b: ByteArray, private var off: Int) {
         fun atEnd(): Boolean = off == b.size

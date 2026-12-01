@@ -22,12 +22,17 @@ import org.webrtc.AudioTrack
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
+import org.webrtc.FrameCryptor
+import org.webrtc.FrameCryptorAlgorithm
+import org.webrtc.FrameCryptorFactory
+import org.webrtc.FrameCryptorKeyProvider
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -38,6 +43,9 @@ enum class CallState { IDLE, OUTGOING, INCOMING, CONNECTING, CONNECTED, ENDED }
 
 /** How long a call rings unanswered before it gives up on its own (owner 2026-11-30, like WhatsApp). */
 private const val RING_TIMEOUT_MS = 45_000L
+private const val TAG = "FCyberCall"
+/** Salt for FrameCryptor's internal key derivation; fixed and public by design (the secret is the key). */
+private val MEDIA_RATCHET_SALT = "fcyber-call-media-salt-v1".toByteArray(Charsets.US_ASCII)
 
 /**
  * First-version 1:1 live VOICE call engine (owner 2026-11-23: works only with the app open on both
@@ -118,6 +126,17 @@ class CallManager(
     private val pendingRemoteIce = ArrayList<IceCandidate>()
     private var remoteDescSet = false
 
+    // Post-quantum audio layer (audit step 5): our 32-byte share and the peer's, sent inside OFFER /
+    // ANSWER over the PQ chat channel; CallMediaCrypto mixes them into the frame key. Every audio frame
+    // is AES-GCM encrypted with it by FrameCryptor, on top of DTLS-SRTP. Fail-closed: frames are
+    // DROPPED (never sent/played in clear) until the key is set, and a peer that sends no share
+    // (older app) is refused.
+    private var myShare: ByteArray? = null
+    private var remoteShare: ByteArray? = null
+    private var keyProvider: FrameCryptorKeyProvider? = null
+    private val cryptors = ArrayList<FrameCryptor>()
+    private val cryptedReceiverIds = HashSet<String>()
+
     val currentState: CallState get() = state
     val currentPeer: String? get() = peer
 
@@ -158,6 +177,7 @@ class CallManager(
         if (state != CallState.IDLE) return
         peer = toUuid
         callId = ByteArray(CallWire.CALL_ID_LEN).also { SecureRandom().nextBytes(it) }
+        myShare = ByteArray(CallWire.MEDIA_SHARE_LEN).also { SecureRandom().nextBytes(it) }
         post(CallState.OUTGOING)
         armRingTimeout()
         createPeerConnection()
@@ -166,7 +186,8 @@ class CallManager(
         pc.createOffer(object : SdpAdapter() {
             override fun onCreateSuccess(sdp: SessionDescription) {
                 pc.setLocalDescription(SdpAdapter(), sdp)
-                sendSignal(peer!!, CallWire.Kind.OFFER, callId!!, sdp.description)
+                val share = myShare ?: return
+                sendSignal(peer!!, CallWire.Kind.OFFER, callId!!, CallWire.packSdpWithShare(share, sdp.description))
             }
             override fun onCreateFailure(error: String?) = fail("offer_failed")
         }, audioOnlyConstraints())
@@ -175,13 +196,19 @@ class CallManager(
     // ---- incoming ----------------------------------------------------------------------------
 
     /** An offer arrived. If we are busy with a different call, reply BUSY; otherwise ring (await Accept). */
-    fun onRemoteOffer(fromUuid: String, id: ByteArray, sdp: String) {
+    fun onRemoteOffer(fromUuid: String, id: ByteArray, payload: String) {
         if (state != CallState.IDLE) {
             if (!id.contentEquals(callId)) sendSignal(fromUuid, CallWire.Kind.BUSY, id, "")
             return
         }
+        // No PQ key share = an app older than v69: refuse instead of taking a call with classical-only audio.
+        val (share, sdp) = CallWire.unpackSdpWithShare(payload) ?: run {
+            sendSignal(fromUuid, CallWire.Kind.HANGUP, id, "")
+            return
+        }
         peer = fromUuid
         callId = id
+        remoteShare = share
         pendingOfferSdp = sdp
         post(CallState.INCOMING)
         armRingTimeout()
@@ -314,16 +341,21 @@ class CallManager(
         stopRinging()
         pendingOfferSdp = null
         post(CallState.CONNECTING)
+        val theirs = remoteShare ?: return fail("no_media_key")
+        val mine = ByteArray(CallWire.MEDIA_SHARE_LEN).also { SecureRandom().nextBytes(it) }
+        myShare = mine
         createPeerConnection()
         val pc = this.pc ?: return
+        if (!installMediaKey(CallMediaCrypto.deriveKey(theirs, mine, callId!!))) return fail("media_key_failed")
         pc.setRemoteDescription(object : SdpAdapter() {
             override fun onSetSuccess() {
                 remoteDescSet = true
                 drainRemoteIce()
+                attachReceiverCryptors()
                 pc.createAnswer(object : SdpAdapter() {
                     override fun onCreateSuccess(answer: SessionDescription) {
                         pc.setLocalDescription(SdpAdapter(), answer)
-                        sendSignal(peer!!, CallWire.Kind.ANSWER, callId!!, answer.description)
+                        sendSignal(peer!!, CallWire.Kind.ANSWER, callId!!, CallWire.packSdpWithShare(mine, answer.description))
                     }
                     override fun onCreateFailure(error: String?) = fail("answer_failed")
                 }, audioOnlyConstraints())
@@ -333,12 +365,15 @@ class CallManager(
     }
 
     /** An answer to our outgoing offer arrived: apply it. */
-    fun onRemoteAnswer(id: ByteArray, sdp: String) {
+    fun onRemoteAnswer(id: ByteArray, payload: String) {
         if (!id.contentEquals(callId)) return
         val pc = this.pc ?: return
+        val (theirs, sdp) = CallWire.unpackSdpWithShare(payload) ?: return fail("peer_outdated")
+        val mine = myShare ?: return fail("no_media_key")
+        if (!installMediaKey(CallMediaCrypto.deriveKey(mine, theirs, id))) return fail("media_key_failed")
         post(CallState.CONNECTING)
         pc.setRemoteDescription(object : SdpAdapter() {
-            override fun onSetSuccess() { remoteDescSet = true; drainRemoteIce() }
+            override fun onSetSuccess() { remoteDescSet = true; drainRemoteIce(); attachReceiverCryptors() }
             override fun onSetFailure(error: String?) = fail("set_answer_failed")
         }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
     }
@@ -382,6 +417,9 @@ class CallManager(
             override fun onIceCandidate(candidate: IceCandidate) {
                 val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.ICE, id, encodeCandidate(candidate))
             }
+            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+                attachReceiverCryptors()
+            }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 when (newState) {
                     PeerConnection.PeerConnectionState.CONNECTED -> { cancelRingTimeout(); stopRingback(); post(CallState.CONNECTED) }
@@ -400,9 +438,70 @@ class CallManager(
         val src = factory.createAudioSource(MediaConstraints())
         val track = factory.createAudioTrack("audio0", src)
         track.setEnabled(true)
-        pc.addTrack(track, listOf("stream0"))
+        val sender = pc.addTrack(track, listOf("stream0"))
         audioSource = src
         localAudio = track
+        // Encrypt our outgoing audio frames. Until installMediaKey() runs, frames are dropped.
+        if (sender == null || !attachSenderCryptor(factory, sender)) fail("media_crypto_failed")
+    }
+
+    private fun ensureKeyProvider(): FrameCryptorKeyProvider =
+        keyProvider ?: FrameCryptorFactory.createFrameCryptorKeyProvider(
+            /* sharedKey = */ true,
+            /* ratchetSalt = */ MEDIA_RATCHET_SALT,
+            /* ratchetWindowSize = */ 0,
+            /* uncryptedMagicBytes = */ ByteArray(0), // no "pass this frame in clear" escape hatch
+            /* failureTolerance = */ -1,
+            /* keyRingSize = */ 16,
+            /* discardFrameWhenCryptorNotReady = */ true, // fail closed: never send/play clear frames
+        ).also { keyProvider = it }
+
+    private fun attachSenderCryptor(factory: PeerConnectionFactory, sender: RtpSender): Boolean = try {
+        val c = FrameCryptorFactory.createFrameCryptorForRtpSender(
+            factory, sender, "local", FrameCryptorAlgorithm.AES_GCM, ensureKeyProvider(),
+        )
+        c.setKeyIndex(0)
+        c.setEnabled(true)
+        c.setObserver { _, st -> android.util.Log.d(TAG, "send cryptor: $st") }
+        synchronized(cryptors) { cryptors.add(c) }
+        true
+    } catch (e: Exception) {
+        android.util.Log.w(TAG, "sender cryptor failed: ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** Wraps every remote audio receiver with a decrypting FrameCryptor (idempotent per receiver). */
+    private fun attachReceiverCryptors() {
+        val pc = this.pc ?: return
+        val factory = this.factory ?: return
+        val receivers = try { pc.receivers } catch (_: Exception) { return }
+        for (r in receivers) {
+            val rid = try { r.id() } catch (_: Exception) { continue }
+            synchronized(cryptors) {
+                if (!cryptedReceiverIds.add(rid)) return@synchronized
+                try {
+                    val c = FrameCryptorFactory.createFrameCryptorForRtpReceiver(
+                        factory, r, "remote", FrameCryptorAlgorithm.AES_GCM, ensureKeyProvider(),
+                    )
+                    c.setKeyIndex(0)
+                    c.setEnabled(true)
+                    c.setObserver { _, st -> android.util.Log.d(TAG, "recv cryptor: $st") }
+                    cryptors.add(c)
+                } catch (e: Exception) {
+                    android.util.Log.w(TAG, "receiver cryptor failed: ${e.javaClass.simpleName}")
+                    cryptedReceiverIds.remove(rid)
+                }
+            }
+        }
+    }
+
+    /** Hands the derived frame key to WebRTC (it keeps its own copy) and wipes ours. */
+    private fun installMediaKey(key: ByteArray): Boolean = try {
+        ensureKeyProvider().setSharedKey(0, key)
+    } catch (_: Exception) {
+        false
+    } finally {
+        key.fill(0)
     }
 
     private fun drainRemoteIce() {
@@ -435,6 +534,12 @@ class CallManager(
         stopRingback()
         stopRinging()
         if (notifyPeer) { val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.HANGUP, id, "") }
+        val oldCryptors = synchronized(cryptors) { ArrayList(cryptors).also { cryptors.clear(); cryptedReceiverIds.clear() } }
+        val oldKp = keyProvider
+        keyProvider = null
+        myShare?.fill(0); myShare = null
+        remoteShare?.fill(0); remoteShare = null
+        for (c in oldCryptors) try { c.setEnabled(false); c.dispose() } catch (_: Exception) {}
         val oldPc = pc
         val oldAudio = localAudio
         val oldSrc = audioSource
@@ -445,6 +550,7 @@ class CallManager(
         try { oldPc?.dispose() } catch (_: Exception) {}
         try { oldAudio?.dispose() } catch (_: Exception) {}
         try { oldSrc?.dispose() } catch (_: Exception) {}
+        try { oldKp?.dispose() } catch (_: Exception) {}
         pendingRemoteIce.clear()
         remoteDescSet = false
         pendingOfferSdp = null
