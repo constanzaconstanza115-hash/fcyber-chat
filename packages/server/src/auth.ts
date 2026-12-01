@@ -6,7 +6,8 @@
 // another) and the claimed uuid (so it cannot be swapped onto a different account after signing).
 import crypto from 'node:crypto';
 import { PublicKey, type Buf } from '@chat/protocol';
-import { AUTH_CTX, AUTH_CHALLENGE_BYTES } from './wire.ts';
+import { AUTH_CTX, AUTH_PQ_CTX, AUTH_CHALLENGE_BYTES } from './wire.ts';
+import { mlDsa65Verify } from './mldsa.ts';
 
 const u32 = (n: number): Buf => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 const lp = (b: Uint8Array): Buf => Buffer.concat([u32(b.length), Buffer.from(b)]);
@@ -32,4 +33,18 @@ export function verifyAuth(serverName: string, uuid: string, ik: Uint8Array, cha
   } catch {
     return false;
   }
+}
+
+// ---- hybrid (post-quantum) co-signature, audit step 6 ----------------------------------------
+// The ML-DSA-65 signature covers BOTH keys (ik and pqk), the server name, the uuid and the
+// single-use challenge, under its own domain tag. Pure ML-DSA with an empty context (BouncyCastle
+// on the phone signs the same way). The server pins uuid -> pqk on first hybrid auth (Relay).
+
+export function authSignedBytesPq(serverName: string, uuid: string, ik: Uint8Array, pqk: Uint8Array, challenge: Uint8Array): Buf {
+  return Buffer.concat([str(AUTH_PQ_CTX), str(serverName), str(uuid), lp(ik), lp(pqk), Buffer.from(challenge)]);
+}
+
+/** Never throws: a malformed key or signature is just a verification failure. */
+export function verifyAuthPq(serverName: string, uuid: string, ik: Uint8Array, pqk: Uint8Array, challenge: Uint8Array, pqsig: Uint8Array): boolean {
+  return mlDsa65Verify(pqk, authSignedBytesPq(serverName, uuid, ik, pqk, challenge), pqsig);
 }

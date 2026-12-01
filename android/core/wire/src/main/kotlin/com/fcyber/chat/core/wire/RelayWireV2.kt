@@ -38,8 +38,24 @@ object RelayWireV2 {
     fun authSignedBytes(serverName: String, uuid: String, ik: ByteArray, challenge: ByteArray): ByteArray =
         str(AUTH_CTX) + str(serverName) + str(uuid) + lp(ik) + challenge
 
+    /** Audit step 6: domain tag of the ML-DSA-65 co-signature on inbox auth (server `AUTH_PQ_CTX`). */
+    const val AUTH_PQ_CTX = "CHAT-INBOX-AUTH-PQ-v1"
+    const val ML_DSA_65_PUB_LEN = 1952
+    const val ML_DSA_65_SIG_LEN = 3309
+
+    /** Bytes the ML-DSA-65 co-signature covers: both keys, server name, uuid, challenge (server `authSignedBytesPq`). */
+    fun authSignedBytesPq(serverName: String, uuid: String, ik: ByteArray, pqk: ByteArray, challenge: ByteArray): ByteArray =
+        str(AUTH_PQ_CTX) + str(serverName) + str(uuid) + lp(ik) + lp(pqk) + challenge
+
     sealed class ClientFrame {
-        data class Auth(val ik: ByteArray, val uuid: String, val sig: ByteArray) : ClientFrame()
+        /** [pqk]/[pqsig] are the ML-DSA-65 co-signature (both null = classical-only, pre-v70 form). */
+        data class Auth(
+            val ik: ByteArray,
+            val uuid: String,
+            val sig: ByteArray,
+            val pqk: ByteArray? = null,
+            val pqsig: ByteArray? = null,
+        ) : ClientFrame()
         data object Listen : ClientFrame()
         data class PutBundle(val bundle: ByteArray) : ClientFrame()
         data class GetBundle(val inbox: ByteArray) : ClientFrame()
@@ -63,7 +79,12 @@ object RelayWireV2 {
             is ClientFrame.Auth -> {
                 sb.append("{\"t\":\"auth\",\"ik\":").append(FlatJson.writeString(b64u(f.ik)))
                 sb.append(",\"uuid\":").append(FlatJson.writeString(f.uuid))
-                sb.append(",\"sig\":").append(FlatJson.writeString(b64u(f.sig))).append('}')
+                sb.append(",\"sig\":").append(FlatJson.writeString(b64u(f.sig)))
+                if (f.pqk != null && f.pqsig != null) {
+                    sb.append(",\"pqk\":").append(FlatJson.writeString(b64u(f.pqk)))
+                    sb.append(",\"pqsig\":").append(FlatJson.writeString(b64u(f.pqsig)))
+                }
+                sb.append('}')
             }
             is ClientFrame.Listen -> sb.append("{\"t\":\"listen\"}")
             is ClientFrame.PutBundle -> {
@@ -116,12 +137,15 @@ object RelayWireV2 {
         fun strField(key: String): String? = (o[key] as? FlatJson.Value.Str)?.value
         return when (t) {
             "auth" -> {
-                if (o.size != 4) return null
+                if (o.size != 4 && o.size != 6) return null
                 val ik = fromB64u(strField("ik"), 33) ?: return null
                 val sig = fromB64u(strField("sig"), 64) ?: return null
                 val uuid = strField("uuid") ?: return null
                 if (!isValidUuid(uuid)) return null
-                ClientFrame.Auth(ik, uuid, sig)
+                if (o.size == 4) return ClientFrame.Auth(ik, uuid, sig)
+                val pqk = fromB64u(strField("pqk"), ML_DSA_65_PUB_LEN) ?: return null
+                val pqsig = fromB64u(strField("pqsig"), ML_DSA_65_SIG_LEN) ?: return null
+                ClientFrame.Auth(ik, uuid, sig, pqk, pqsig)
             }
             "listen" -> if (o.size == 1) ClientFrame.Listen else null
             "put_bundle" -> {

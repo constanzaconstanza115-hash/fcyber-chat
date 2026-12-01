@@ -2,6 +2,7 @@ package com.fcyber.chat.core.net
 
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.signInboxAuth
+import com.fcyber.chat.core.crypto.signInboxAuthPq
 import com.fcyber.chat.core.wire.RelayWireV2
 import com.fcyber.chat.core.wire.RelayWireV2.ClientFrame
 import com.fcyber.chat.core.wire.RelayWireV2.ServerFrame
@@ -215,7 +216,8 @@ class RelayClient(
         val challengeFrame = waitForNext() as? ServerFrame.Challenge ?: return false
         val sig = signInboxAuth(identity, serverName, uuid, challengeFrame.nonce)
         val ik = identity.classical.publicKey.serialize()
-        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig))
+        val pqsig = signInboxAuthPq(identity, serverName, uuid, challengeFrame.nonce)
+        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig, identity.pq.publicKey, pqsig))
         if (authReply !is ServerFrame.Ok) return false
         val listenReply = sendAndWait(socket, ClientFrame.Listen)
         return listenReply is ServerFrame.Ok

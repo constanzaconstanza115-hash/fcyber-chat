@@ -9,7 +9,7 @@ import {
   createTrust, issueSenderCert, PublicKey, type Trust,
 } from '@chat/protocol';
 import type { Buf } from '@chat/protocol';
-import { newChallenge, verifyAuth, inboxIdOf } from './auth.ts';
+import { newChallenge, verifyAuth, verifyAuthPq, inboxIdOf } from './auth.ts';
 import {
   parseClientFrame, encodeServerFrame, MAX_INBOXES, MAX_FRAME, MAX_BODY, WS_HARD_LIMIT,
   RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN, SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
@@ -54,6 +54,8 @@ export interface RelayOptions {
   serverName?: string;
   trust?: Trust;
   certTtlMs?: number;
+  /** When true, classical-only auth is refused for everyone (turn on once every app is >= v70). */
+  requirePqAuth?: boolean;
 }
 
 export class Relay {
@@ -63,6 +65,10 @@ export class Relay {
   private readonly trust: Trust;
   private readonly certTtlMs: number;
   private readonly listeners = new Map<string, Conn>();
+  private readonly requirePqAuth: boolean;
+  // uuid -> ML-DSA-65 public key, pinned on the first successful hybrid auth (RAM only, like
+  // everything else here). Once pinned, that account can ONLY log in with both signatures.
+  private readonly pqPins = new Map<string, Buf>();
 
   constructor(opts: RelayOptions = {}) {
     this.clock = opts.clock ?? Date.now;
@@ -70,6 +76,7 @@ export class Relay {
     this.serverName = opts.serverName ?? 'fcyber-chat-relay-v2';
     this.trust = opts.trust ?? createTrust();
     this.certTtlMs = opts.certTtlMs ?? 24 * 3600_000;
+    this.requirePqAuth = opts.requirePqAuth ?? false;
   }
 
   private key(b: Uint8Array): string {
@@ -113,12 +120,23 @@ export class Relay {
     if (!verifyAuth(this.serverName, f.uuid, f.ik, conn.challenge, f.sig)) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }
+    // Audit step 6: hybrid AND. A pinned account (or a strict server) needs the ML-DSA signature too.
+    const pinned = this.pqPins.get(f.uuid);
+    if (f.pqk && f.pqsig) {
+      if (pinned && !pinned.equals(f.pqk)) return this.send(conn, { t: 'error', reason: 'auth_failed' });
+      if (!verifyAuthPq(this.serverName, f.uuid, f.ik, f.pqk, conn.challenge, f.pqsig)) {
+        return this.send(conn, { t: 'error', reason: 'auth_failed' });
+      }
+    } else if (pinned || this.requirePqAuth) {
+      return this.send(conn, { t: 'error', reason: 'auth_failed' });
+    }
     // Audit 2026-11-12: a valid signature only proves control of `ik`, not of `uuid` -- without
     // this, anyone could authenticate as somebody else's uuid with their own key and get a sender
     // certificate in that person's name. The first key to use a uuid owns it from then on.
     if (!(await this.store.bindAccount(f.uuid, f.ik))) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }
+    if (f.pqk && !pinned && this.pqPins.size < MAX_INBOXES * 2) this.pqPins.set(f.uuid, Buffer.from(f.pqk));
     conn.authedInboxId = inboxIdOf(f.ik);
     conn.authedUuid = f.uuid;
     conn.authedIk = f.ik;

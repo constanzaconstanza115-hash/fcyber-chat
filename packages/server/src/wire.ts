@@ -28,10 +28,15 @@ export const SWEEP_INTERVAL_MS = 60_000;
 export const AUTH_CHALLENGE_BYTES = 32;
 
 export const AUTH_CTX = 'CHAT-INBOX-AUTH-v2';
+// Audit step 6 (2026-12-01): optional ML-DSA-65 co-signature on inbox auth, so a future quantum
+// attacker who can forge the classical XEdDSA signature still cannot log in as an inbox.
+export const AUTH_PQ_CTX = 'CHAT-INBOX-AUTH-PQ-v1';
+export const ML_DSA_65_PUB_LEN = 1952;
+export const ML_DSA_65_SIG_LEN = 3309;
 
 // ---- client -> server frames ----
 export type ClientFrame =
-  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf }
+  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf; pqk?: Buf; pqsig?: Buf }
   | { t: 'listen' }
   | { t: 'put_bundle'; bundle: Buf }
   | { t: 'get_bundle'; inbox: Buf }
@@ -59,11 +64,16 @@ export function parseClientFrame(raw: unknown): ClientFrame | null {
   if (typeof o.t !== 'string') return null;
   switch (o.t) {
     case 'auth': {
-      if (Object.keys(o).length !== 4) return null;
+      const n = Object.keys(o).length;
+      if (n !== 4 && n !== 6) return null; // 4 = classical only (apps < v70), 6 = hybrid
       const ik = fromB64u(o.ik, 33);
       const sig = fromB64u(o.sig, 64);
       if (!ik || !sig || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
-      return { t: 'auth', ik, uuid: o.uuid, sig };
+      if (n === 4) return { t: 'auth', ik, uuid: o.uuid, sig };
+      const pqk = fromB64u(o.pqk, ML_DSA_65_PUB_LEN);
+      const pqsig = fromB64u(o.pqsig, ML_DSA_65_SIG_LEN);
+      if (!pqk || !pqsig) return null;
+      return { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig };
     }
     case 'listen':
     case 'cert':

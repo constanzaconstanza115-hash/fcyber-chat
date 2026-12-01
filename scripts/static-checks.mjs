@@ -46,7 +46,11 @@ export function scan(root = ROOT) {
     if (/@signalapp\/libsignal-client/.test(fs.readFileSync(f, 'utf8'))) findings.push(`${r}: imports libsignal outside packages/protocol/src`);
   }
   // hand-written crypto guard
+  // Sole exception: packages/server/src/mldsa.ts verifies ML-DSA-65 via Node's OpenSSL, because
+  // libsignal has no ML-DSA (audit step 6, 2026-12-01). Verify only; reviewed; keep it one file.
+  const RULE5_ALLOWED = new Set(['packages/server/src/mldsa.ts']);
   for (const f of srcDirs.flatMap((d) => listFiles(d, ['.ts']))) {
+    if (RULE5_ALLOWED.has(rel(f))) continue;
     const s = fs.readFileSync(f, 'utf8');
     for (const re of [/createCipher/, /createDecipher/, /createSign\b/, /createVerify\b/, /crypto\.(?:publicEncrypt|privateDecrypt|sign|verify|generateKeyPair|createECDH|createDiffieHellman)\b/]) {
       if (re.test(s)) findings.push(`${rel(f)}: uses Node crypto primitive ${re} (rule 5: only randomness and hashes)`);
