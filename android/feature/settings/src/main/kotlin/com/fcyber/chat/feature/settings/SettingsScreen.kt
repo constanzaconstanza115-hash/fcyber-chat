@@ -58,7 +58,7 @@ fun SettingsScreen(
     onAccentChange: (String) -> Unit,
 ) {
     fun t(key: SettingsKey) = SettingsStrings.t(lang, key)
-    val aliasValid = Primitives.isValidAlias(alias)
+    val aliasValid = Primitives.isValidAlias(Primitives.normalizeAlias(alias))
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),

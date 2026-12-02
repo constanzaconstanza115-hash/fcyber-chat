@@ -71,6 +71,13 @@ object Primitives {
      * Unicode category C* characters (control, format, surrogate, private use, unassigned), no
      * U+2028 / U+2029, and trimming it must not change it.
      */
+    /**
+     * Owner-reported 2026-12-01: names were refused because the phone keyboard adds a space after
+     * an auto-completed word ("Juan "). Every place that takes a typed alias cleans it first: no
+     * leading/trailing spaces, runs of whitespace collapsed to one space.
+     */
+    fun normalizeAlias(s: String): String = s.trim().replace(Regex("\\s+"), " ")
+
     fun isValidAlias(s: String): Boolean {
         if (s.length !in 1..32) return false
         if (s.trim() != s) return false

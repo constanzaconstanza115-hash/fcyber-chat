@@ -551,9 +551,14 @@ class MainActivity : ComponentActivity() {
                 if (info != null && info.versionCode > BuildConfig.VERSION_CODE) updateInfo = info
             }
 
-            LaunchedEffect(relayState, session, alias, inviteRev) {
+            LaunchedEffect(relayState, session, alias, inviteRev, profileLoaded, needsOnboarding) {
                 val s = session ?: return@LaunchedEffect
-                if (relayState == RelayState.Ready && !needsOnboarding) {
+                // Owner-reported 2026-12-01 (fresh install on a moto g play): the relay could be Ready
+                // BEFORE the profile was read, so the link was built with an empty alias -> "Error al
+                // iniciar: bad_alias", which also hid the welcome screen. Wait for the profile and a
+                // real alias.
+                if (relayState == RelayState.Ready && profileLoaded && !needsOnboarding &&
+                    com.fcyber.chat.core.wire.Primitives.isValidAlias(com.fcyber.chat.core.wire.Primitives.normalizeAlias(alias))) {
                     try {
                         // Audit 2026-11-12: the same persisted bundle every time (only re-signed),
                         // instead of brand-new keys with the same ids on every reconnect.
@@ -563,7 +568,7 @@ class MainActivity : ComponentActivity() {
                         // out of the link. Key material stays in the URL fragment (never hits a server).
                         // Owner 2026-12-01: the link carries our current single-use invitation pass.
                         val pass = withContext(Dispatchers.IO) { s.currentInvite() }
-                        qrText = QrWire.buildLink(alias, s.inboxId, bundle, pass)
+                        qrText = QrWire.buildLink(com.fcyber.chat.core.wire.Primitives.normalizeAlias(alias), s.inboxId, bundle, pass)
                         startupError = null
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // Owner-reported 2026-11-15: "Error al iniciar: The coroutine scope left
@@ -923,8 +928,9 @@ class MainActivity : ComponentActivity() {
                                 onAliasChange = { newAlias ->
                                     alias = newAlias
                                     val s = session
-                                    if (s != null && com.fcyber.chat.core.wire.Primitives.isValidAlias(newAlias)) {
-                                        coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setAlias(newAlias) } }
+                                    val clean = com.fcyber.chat.core.wire.Primitives.normalizeAlias(newAlias)
+                                    if (s != null && com.fcyber.chat.core.wire.Primitives.isValidAlias(clean)) {
+                                        coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setAlias(clean) } }
                                     }
                                 },
                                 ttlSeconds = ttlSeconds,

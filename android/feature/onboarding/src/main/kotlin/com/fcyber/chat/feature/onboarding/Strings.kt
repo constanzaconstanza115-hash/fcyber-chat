@@ -19,7 +19,7 @@ object OnboardingStrings {
         OnboardingKey.LANG_ES to "Español",
         OnboardingKey.ALIAS_LABEL to "Your alias",
         OnboardingKey.ALIAS_HINT to "1-32 characters, shown to people you connect with",
-        OnboardingKey.ALIAS_ERROR to "Enter a valid alias",
+        OnboardingKey.ALIAS_ERROR to "Use 1 to 32 characters (letters, numbers or emoji)",
         OnboardingKey.CONSENT_TITLE to "Before you continue",
         OnboardingKey.CONSENT_BODY to
             "This app deletes messages shortly after they are read and keeps no record of what " +
@@ -43,7 +43,7 @@ object OnboardingStrings {
         OnboardingKey.LANG_ES to "Español",
         OnboardingKey.ALIAS_LABEL to "Tu alias",
         OnboardingKey.ALIAS_HINT to "1-32 caracteres, lo ve la gente con quien te conectas",
-        OnboardingKey.ALIAS_ERROR to "Ingresa un alias válido",
+        OnboardingKey.ALIAS_ERROR to "Escribí entre 1 y 32 caracteres (letras, números o emojis)",
         OnboardingKey.CONSENT_TITLE to "Antes de continuar",
         OnboardingKey.CONSENT_BODY to
             "Esta aplicación borra los mensajes poco después de leerlos y no guarda registro de " +

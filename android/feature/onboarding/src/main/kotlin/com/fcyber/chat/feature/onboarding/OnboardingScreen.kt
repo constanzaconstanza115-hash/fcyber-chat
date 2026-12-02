@@ -38,7 +38,8 @@ fun OnboardingScreen(
     testBuild: Boolean = true,
 ) {
     fun t(key: OnboardingKey) = OnboardingStrings.t(lang, key)
-    val aliasValid = Primitives.isValidAlias(alias)
+    val cleanAlias = Primitives.normalizeAlias(alias)
+    val aliasValid = Primitives.isValidAlias(cleanAlias)
     val consentText = t(OnboardingKey.CONSENT_BODY)
 
     Column(
@@ -72,7 +73,7 @@ fun OnboardingScreen(
 
         Button(
             enabled = aliasValid && consentAccepted,
-            onClick = { onContinue(alias, lang, CONSENT_VERSION, consentText) },
+            onClick = { onContinue(cleanAlias, lang, CONSENT_VERSION, consentText) },
         ) {
             Text(t(OnboardingKey.CONTINUE_BUTTON))
         }
