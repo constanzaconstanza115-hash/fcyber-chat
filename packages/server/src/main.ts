@@ -11,7 +11,7 @@
 // A10 (2026-11-08): DATABASE_URL, if set, switches the store from `MemStore` to `PgStore` so a
 // server restart keeps queued ciphertext (A10 scenario 3). Every local/test run omits it and
 // behaves exactly as A7 left it: in-memory, nothing persisted.
-import { Relay, createWsServer, startSweeper } from './server.ts';
+import { Relay, createWsServer, startSweeper, type TurnConfig } from './server.ts';
 import { MemStore } from './store.ts';
 import { PgStore } from './pgStore.ts';
 import type { Store } from './store.ts';
@@ -30,6 +30,14 @@ function parseDumpArg(argv: string[]): string | null {
  * (scripts/gen-trust.mjs) and stored as Railway service variables, never committed. Omitting them
  * (any local/test run) falls back to the old ephemeral-per-boot trust.
  */
+/** Self-hosted TURN (owner 2026-12-01): TURN_SECRET (shared with coturn) + TURN_URLS (comma-separated). */
+function turnFromEnv(): TurnConfig | undefined {
+  const secret = process.env.TURN_SECRET;
+  const urls = (process.env.TURN_URLS ?? '').split(',').map((u) => u.trim()).filter((u) => u.length > 0);
+  if (!secret || urls.length === 0) return undefined;
+  return { secret, urls };
+}
+
 function trustFromEnv(): Trust | undefined {
   const rootPriv = process.env.TRUST_ROOT_PRIV;
   const serverPriv = process.env.TRUST_SERVER_PRIV;
@@ -50,7 +58,7 @@ async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? '8800');
   const dbUrl = process.env.DATABASE_URL;
   const store: Store = dbUrl ? await PgStore.connect(dbUrl) : new MemStore();
-  const relay = new Relay({ store, trust: trustFromEnv(), requirePqAuth: process.env.REQUIRE_PQ_AUTH === '1' });
+  const relay = new Relay({ store, trust: trustFromEnv(), requirePqAuth: process.env.REQUIRE_PQ_AUTH === '1', turn: turnFromEnv() });
   const wss = createWsServer(relay, '127.0.0.1', port);
   const sweeper = startSweeper(relay);
 

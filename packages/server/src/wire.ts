@@ -42,7 +42,8 @@ export type ClientFrame =
   | { t: 'get_bundle'; inbox: Buf }
   | { t: 'send'; to: Buf; mid: Buf; body: Buf }
   | { t: 'ack'; mid: Buf }
-  | { t: 'cert' };
+  | { t: 'cert' }
+  | { t: 'turn' };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -77,6 +78,7 @@ export function parseClientFrame(raw: unknown): ClientFrame | null {
     }
     case 'listen':
     case 'cert':
+    case 'turn':
       return Object.keys(o).length === 1 ? ({ t: o.t } as ClientFrame) : null;
     case 'put_bundle': {
       if (Object.keys(o).length !== 2) return null;
@@ -116,7 +118,10 @@ export type ServerFrame =
   | { t: 'error'; reason: string }
   | { t: 'bundle'; inbox: Buf; bundle: Buf }
   | { t: 'deliver'; mid: Buf; body: Buf; age_min: number }
-  | { t: 'cert'; cert: Buf };
+  | { t: 'cert'; cert: Buf }
+  // Owner 2026-12-01: the self-hosted TURN relay for calls. `urls` is comma-separated; `user`/`pass`
+  // are short-lived TURN REST credentials (HMAC of the expiry with the secret shared with coturn).
+  | { t: 'turn'; urls: string; user: string; pass: string; ttl: number };
 
 export function encodeServerFrame(f: ServerFrame): string {
   switch (f.t) {
@@ -132,5 +137,7 @@ export function encodeServerFrame(f: ServerFrame): string {
       return JSON.stringify({ t: 'deliver', mid: b64u(f.mid), body: b64u(f.body), age_min: f.age_min });
     case 'cert':
       return JSON.stringify({ t: 'cert', cert: b64u(f.cert) });
+    case 'turn':
+      return JSON.stringify({ t: 'turn', urls: f.urls, user: f.user, pass: f.pass, ttl: f.ttl });
   }
 }

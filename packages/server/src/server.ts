@@ -5,6 +5,7 @@
 // `Store` (ciphertext/bundles only, never an address), binds 127.0.0.1 only in `main()`.
 import type { WebSocket, WebSocketServer } from 'ws';
 import { WebSocketServer as WSS } from 'ws';
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   createTrust, issueSenderCert, PublicKey, type Trust,
 } from '@chat/protocol';
@@ -56,6 +57,29 @@ export interface RelayOptions {
   certTtlMs?: number;
   /** When true, classical-only auth is refused for everyone (turn on once every app is >= v70). */
   requirePqAuth?: boolean;
+  /** Self-hosted TURN for calls (owner 2026-12-01). Absent = the relay answers `turn` with `no_turn`. */
+  turn?: TurnConfig;
+}
+
+export interface TurnConfig {
+  /** Shared with coturn's `static-auth-secret` (use-auth-secret / TURN REST API). */
+  secret: string;
+  /** e.g. turn:IP:3478?transport=udp, turn:IP:3478?transport=tcp, turns:IP:443?transport=tcp */
+  urls: string[];
+  /** Credential lifetime; default 6 h. */
+  ttlSec?: number;
+}
+
+/**
+ * TURN REST API credentials: username = "<expiry unix seconds>:<random>", password =
+ * base64(HMAC-SHA1(secret, username)). coturn recomputes the HMAC and refuses an expired username.
+ * The random part carries no identity -- the relay never tells coturn who asked.
+ */
+export function turnCredentials(cfg: TurnConfig, nowMs: number): { user: string; pass: string; ttl: number } {
+  const ttl = cfg.ttlSec ?? 6 * 3600;
+  const user = `${Math.floor(nowMs / 1000) + ttl}:${randomBytes(8).toString('hex')}`;
+  const pass = createHmac('sha1', cfg.secret).update(user).digest('base64');
+  return { user, pass, ttl };
 }
 
 export class Relay {
@@ -66,6 +90,7 @@ export class Relay {
   private readonly certTtlMs: number;
   private readonly listeners = new Map<string, Conn>();
   private readonly requirePqAuth: boolean;
+  private readonly turn: TurnConfig | undefined;
   // uuid -> ML-DSA-65 public key, pinned on the first successful hybrid auth (RAM only, like
   // everything else here). Once pinned, that account can ONLY log in with both signatures.
   private readonly pqPins = new Map<string, Buf>();
@@ -77,6 +102,7 @@ export class Relay {
     this.trust = opts.trust ?? createTrust();
     this.certTtlMs = opts.certTtlMs ?? 24 * 3600_000;
     this.requirePqAuth = opts.requirePqAuth ?? false;
+    this.turn = opts.turn;
   }
 
   private key(b: Uint8Array): string {
@@ -113,6 +139,7 @@ export class Relay {
       case 'send': return this.onSend(conn, f);
       case 'ack': return this.onAck(conn, f);
       case 'cert': return this.onCert(conn);
+      case 'turn': return this.onTurn(conn);
     }
   }
 
@@ -211,6 +238,13 @@ export class Relay {
     if (!conn.authedInboxId || !conn.authedUuid || !conn.authedIk) return this.send(conn, { t: 'error', reason: 'auth_required' });
     const cert = issueSenderCert(this.trust, conn.authedUuid, PublicKey.deserialize(conn.authedIk), this.clock() + this.certTtlMs);
     this.send(conn, { t: 'cert', cert: Buffer.from(cert.serialize()) });
+  }
+
+  private async onTurn(conn: Conn): Promise<void> {
+    if (!conn.authedInboxId) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    if (!this.turn) return this.send(conn, { t: 'error', reason: 'no_turn' });
+    const c = turnCredentials(this.turn, this.clock());
+    this.send(conn, { t: 'turn', urls: this.turn.urls.join(','), user: c.user, pass: c.pass, ttl: c.ttl });
   }
 
   async connection(ws: WebSocket): Promise<void> {

@@ -33,7 +33,7 @@ Other runtime facts: Node v24.15.0, npm 11.12.1, OpenSSL 3.5.5 (inside Node; use
 | @signalapp/libsignal-client | 0.106.1 | AGPL-3.0-only | unchanged pin, now used by packages/protocol only | packages/protocol |
 | @noble/post-quantum | 0.7.1 | MIT | ML-DSA-65 hybrid signature layer; no independent security review (stated in its README) | packages/protocol |
 | @noble/hashes | 2.4.0 | MIT | already a dependency of @noble/post-quantum; used directly by the NIST KAT test (SHA-2/SHA-3 for HashML-DSA vectors) | packages/protocol |
-| ws | 8.22.0 | MIT | WebSocket server for the local UI socket (127.0.0.1) | packages/client |
+| ws | 8.23.1 | MIT | WebSocket server for the local UI socket (127.0.0.1) | packages/client |
 | qrcode | 1.5.4 | MIT | renders the QR as SVG locally (deps: pngjs, yargs, dijkstrajs) | packages/client |
 | typescript | 7.0.2 | Apache-2.0 | `tsc --noEmit` type check only (dev) | root |
 | @types/node | 24.19.2 | MIT | types only (dev) | root |
