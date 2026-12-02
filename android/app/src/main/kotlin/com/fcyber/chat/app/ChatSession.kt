@@ -303,6 +303,24 @@ class ChatSession(context: Context) {
         return signHybridBundle(identity, parts, reg = registrationId.toLong(), uuid = uuid, now = now, ttlMs = BUNDLE_TTL_MS)
     }
 
+    // ---- TURN for calls (owner 2026-12-01) ----------------------------------------------------
+
+    /** Short-lived credentials for our own TURN relay, fetched over the authenticated Tor connection. */
+    class TurnCreds(val urls: List<String>, val user: String, val pass: String, val expiresAtMs: Long)
+
+    @Volatile private var turnCreds: TurnCreds? = null
+
+    /** Valid credentials with at least 10 minutes left, or null (the call layer then refuses to call). */
+    fun currentTurn(): TurnCreds? = turnCreds?.takeIf { it.expiresAtMs - System.currentTimeMillis() > 10 * 60_000L }
+
+    private suspend fun refreshTurnIfDue() {
+        val c = turnCreds
+        if (c != null && c.expiresAtMs - System.currentTimeMillis() > 60 * 60_000L) return
+        val f = relay.requestTurn() as? ServerFrame.Turn ?: return
+        val urls = f.urls.split(',').map { it.trim() }.filter { it.startsWith("turn:") || it.startsWith("turns:") }
+        if (urls.isNotEmpty()) turnCreds = TurnCreds(urls, f.user, f.pass, System.currentTimeMillis() + f.ttl * 1000L)
+    }
+
     // ---- invitation passes ("Cambiar mi link", owner 2026-12-01) -------------------------------
 
     private val inviteLock = Any()
@@ -1147,6 +1165,7 @@ class ChatSession(context: Context) {
                 if (relay.state == RelayState.Ready) {
                     ensureBundlePublished()
                     flushOutbox()
+                    runCatching { refreshTurnIfDue() }
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastSweep >= 60_000L) {

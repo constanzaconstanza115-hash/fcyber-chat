@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.fcyber.chat.core.wire.CallWire
+import org.webrtc.PeerConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +171,17 @@ class ChatForegroundService : Service() {
                         _callUi.value = CallUiSnapshot(lastCallState, lastCallPeer)
                     },
                     onError = { msg -> onCallError?.invoke(msg) },
+                    relayIce = {
+                        s.currentTurn()?.let { t ->
+                            t.urls.map { u ->
+                                PeerConnection.IceServer.builder(u).setUsername(t.user).setPassword(t.pass)
+                                    // our coturn uses a self-signed cert on 443; the media is end-to-end
+                                    // encrypted independently (FrameCryptor), this TLS only disguises it
+                                    .setTlsCertPolicy(PeerConnection.TlsCertPolicy.TLS_CERT_POLICY_INSECURE_NO_CHECK)
+                                    .createIceServer()
+                            }
+                        }
+                    },
                 )
                 // Call signalling arrives on a background coroutine; hop to the main thread before
                 // touching the CallManager (its state is also read/written by the UI there).

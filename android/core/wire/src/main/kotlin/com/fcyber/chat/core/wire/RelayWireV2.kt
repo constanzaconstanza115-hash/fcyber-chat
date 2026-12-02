@@ -62,6 +62,8 @@ object RelayWireV2 {
         data class Send(val to: ByteArray, val mid: ByteArray, val body: ByteArray) : ClientFrame()
         data class Ack(val mid: ByteArray) : ClientFrame()
         data object Cert : ClientFrame()
+        /** Owner 2026-12-01: ask the relay for the self-hosted TURN address + short-lived credentials. */
+        data object Turn : ClientFrame()
     }
 
     sealed class ServerFrame {
@@ -71,6 +73,8 @@ object RelayWireV2 {
         data class Bundle(val inbox: ByteArray, val bundle: ByteArray) : ServerFrame()
         data class Deliver(val mid: ByteArray, val body: ByteArray, val ageMin: Long) : ServerFrame()
         data class Cert(val cert: ByteArray) : ServerFrame()
+        /** [urls] comma-separated turn:/turns: URLs; [user]/[pass] TURN REST credentials valid [ttl] seconds. */
+        data class Turn(val urls: String, val user: String, val pass: String, val ttl: Long) : ServerFrame()
     }
 
     fun encodeClientFrame(f: ClientFrame): ByteArray {
@@ -102,6 +106,7 @@ object RelayWireV2 {
                 sb.append("{\"t\":\"ack\",\"mid\":").append(FlatJson.writeString(b64u(f.mid))).append('}')
             }
             is ClientFrame.Cert -> sb.append("{\"t\":\"cert\"}")
+            is ClientFrame.Turn -> sb.append("{\"t\":\"turn\"}")
         }
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
@@ -124,6 +129,10 @@ object RelayWireV2 {
                 sb.append(",\"age_min\":").append(f.ageMin).append('}')
             }
             is ServerFrame.Cert -> sb.append("{\"t\":\"cert\",\"cert\":").append(FlatJson.writeString(b64u(f.cert))).append('}')
+            is ServerFrame.Turn -> sb.append("{\"t\":\"turn\",\"urls\":").append(FlatJson.writeString(f.urls))
+                .append(",\"user\":").append(FlatJson.writeString(f.user))
+                .append(",\"pass\":").append(FlatJson.writeString(f.pass))
+                .append(",\"ttl\":").append(f.ttl).append('}')
         }
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
@@ -171,6 +180,7 @@ object RelayWireV2 {
                 fromB64u(strField("mid"), 16)?.let { ClientFrame.Ack(it) }
             }
             "cert" -> if (o.size == 1) ClientFrame.Cert else null
+            "turn" -> if (o.size == 1) ClientFrame.Turn else null
             else -> null
         }
     }
@@ -197,6 +207,14 @@ object RelayWireV2 {
                 ServerFrame.Deliver(mid, body, ageMin)
             }
             "cert" -> fromB64u(strField("cert"))?.let { ServerFrame.Cert(it) }
+            "turn" -> {
+                val urls = strField("urls") ?: return null
+                val user = strField("user") ?: return null
+                val pass = strField("pass") ?: return null
+                val ttl = (o["ttl"] as? FlatJson.Value.Num)?.value ?: return null
+                if (urls.isBlank() || ttl <= 0) return null
+                ServerFrame.Turn(urls, user, pass, ttl)
+            }
             else -> null
         }
     }

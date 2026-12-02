@@ -514,7 +514,12 @@ class MainActivity : ComponentActivity() {
                         if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else { callPeer = p }
                     }
                     ChatForegroundService.onCallError = { msg ->
-                        sendError = if (lang == "es") "Error en la llamada: $msg" else "Call error: $msg"
+                        sendError = when {
+                            msg == "no_relay" && lang == "es" -> "No se pudo preparar la llamada todavía. Esperá unos segundos a estar conectado y probá de nuevo."
+                            msg == "no_relay" -> "The call could not be set up yet. Wait a few seconds until connected and try again."
+                            lang == "es" -> "Error en la llamada: $msg"
+                            else -> "Call error: $msg"
+                        }
                     }
                     callState = if (ChatForegroundService.lastCallState == CallState.ENDED) CallState.IDLE else ChatForegroundService.lastCallState
                     callPeer = if (callState == CallState.IDLE) null else ChatForegroundService.lastCallPeer

@@ -58,17 +58,17 @@ private val MEDIA_RATCHET_SALT = "fcyber-call-media-salt-v1".toByteArray(Charset
  * [sendSignal] runs on a WebRTC thread, so the caller marshals it onto a coroutine. [onState] and
  * [onError] are always delivered on the main thread.
  *
- * [iceServers] defaults to a public STUN server (enough on the same Wi-Fi). A real mobile-to-mobile
- * call usually also needs a TURN relay -- add the owner's own TURN here once it exists.
+ * Owner 2026-12-01: EVERY call goes through the owner's own TURN relay ([relayIce], fetched from
+ * the relay over Tor) with iceTransportsType = RELAY, so neither phone ever learns the other's IP and
+ * no third party (the old Google STUN server) sees anyone's IP either. No relay credentials = no call
+ * (fail closed, never a direct connection).
  */
 class CallManager(
     private val appContext: Context,
     private val sendSignal: (toUuid: String, kind: CallWire.Kind, callId: ByteArray, payload: String) -> Unit,
     private val onState: (CallState, peerUuid: String?) -> Unit,
     private val onError: (String) -> Unit = {},
-    private val iceServers: List<PeerConnection.IceServer> = listOf(
-        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-    ),
+    private val relayIce: () -> List<PeerConnection.IceServer>? = { null },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -409,9 +409,12 @@ class CallManager(
 
     private fun createPeerConnection() {
         val factory = ensureFactory()
-        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+        val servers = relayIce()?.takeIf { it.isNotEmpty() } ?: run { fail("no_relay"); return }
+        val config = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // Relay candidates only: host/srflx candidates (which carry real IPs) are never gathered.
+            iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
         val observer = object : PcObserver() {
             override fun onIceCandidate(candidate: IceCandidate) {

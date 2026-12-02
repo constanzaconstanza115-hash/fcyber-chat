@@ -162,6 +162,9 @@ class RelayClient(
     suspend fun putBundle(bundle: ByteArray): ServerFrame = request(ClientFrame.PutBundle(bundle))
     suspend fun requestCert(): ServerFrame = request(ClientFrame.Cert)
 
+    /** Owner 2026-12-01: TURN address + short-lived credentials, over the authenticated (Tor) connection. */
+    suspend fun requestTurn(): ServerFrame = request(ClientFrame.Turn)
+
     private suspend fun connectLoop() {
         while (!closedByUser) {
             setState(RelayState.Connecting)
