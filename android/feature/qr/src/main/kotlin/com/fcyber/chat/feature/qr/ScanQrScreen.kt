@@ -29,9 +29,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
     fun t(key: QrKey) = QrStrings.t(lang, key)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnResult by rememberUpdatedState(onResult) // the camera is bound once; always call the latest
     var pasted by remember { mutableStateOf("") }
     var lastEmitted by remember { mutableStateOf<String?>(null) }
     var hasCameraPermission by remember {
@@ -63,7 +66,7 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
     fun emitOnce(text: String) {
         if (text != lastEmitted) {
             lastEmitted = text
-            onResult(text)
+            currentOnResult(text)
         }
     }
 
@@ -86,10 +89,14 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
                 Text(t(QrKey.GRANT_CAMERA_BUTTON))
             }
         } else {
+        // Owner-reported 2026-12-02: when the camera opened it covered the "Apunta la cámara..." hint.
+        // PreviewView defaults to a SurfaceView, which draws in its own window layer ABOVE the Compose
+        // text in a scrolling column. COMPATIBLE = a TextureView that stays inside its box (clipped),
+        // like any other view. The camera is also bound ONCE (factory), not on every recomposition.
         AndroidView(
-            modifier = Modifier.fillMaxWidth(0.82f).aspectRatio(1f),
-            factory = { ctx -> PreviewView(ctx) },
-            update = { previewView ->
+            modifier = Modifier.fillMaxWidth(0.82f).aspectRatio(1f).clipToBounds(),
+            factory = { ctx ->
+                val previewView = PreviewView(ctx).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
                 val executor = Executors.newSingleThreadExecutor()
                 val providerFuture = ProcessCameraProvider.getInstance(context)
                 providerFuture.addListener(
@@ -116,6 +123,7 @@ fun ScanQrScreen(lang: String, errorText: String? = null, onResult: (String) -> 
                     },
                     ContextCompat.getMainExecutor(context),
                 )
+                previewView
             },
         )
 
