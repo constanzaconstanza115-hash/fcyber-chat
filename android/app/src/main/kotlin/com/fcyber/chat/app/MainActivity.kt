@@ -471,11 +471,21 @@ class MainActivity : ComponentActivity() {
                     // stuck on "Cargando..." with zero feedback and no exception ever thrown
                     // (reported on a real S25; same build opened fine on an A33). A bounded wait
                     // turns that silent hang into a visible, readable error.
-                    val s = try {
-                        withTimeout(20_000) { ChatForegroundService.awaitSession() }
-                    } catch (e: TimeoutCancellationException) {
-                        throw ChatError("No se pudo iniciar la conexión a tiempo (tarda demasiado). Cierra la app por completo y abrila de nuevo.")
+                    // Owner-reported 2026-12-01 (A33): opened while the phone was locked, the service
+                    // (correctly) waits for the unlock to open the encrypted database -- and this gave
+                    // up after 20 s, leaving "Generando tu QR..." forever. Keep waiting while the phone
+                    // is locked; only a slow start on an UNLOCKED phone is a real error.
+                    val km = context.getSystemService(android.app.KeyguardManager::class.java)
+                    var got: ChatSession? = null
+                    while (got == null) {
+                        got = try {
+                            withTimeout(20_000) { ChatForegroundService.awaitSession() }
+                        } catch (e: TimeoutCancellationException) {
+                            if (km?.isDeviceLocked == true) null
+                            else throw ChatError("No se pudo iniciar la conexión a tiempo (tarda demasiado). Cierra la app por completo y abrila de nuevo.")
+                        }
                     }
+                    val s: ChatSession = got!!
                     // Real bug found 2026-11-09: the service connects independently of any
                     // Activity, so by the time this attaches, the relay may ALREADY be Ready --
                     // onStateChange only fires on FUTURE transitions, so a state that was already
