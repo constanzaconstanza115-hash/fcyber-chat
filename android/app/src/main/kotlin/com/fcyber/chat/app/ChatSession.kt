@@ -24,6 +24,7 @@ import com.fcyber.chat.core.store.Contact
 import com.fcyber.chat.core.store.Group
 import com.fcyber.chat.core.store.GroupMember
 import com.fcyber.chat.core.store.InviteStore
+import com.fcyber.chat.core.store.MessageRequestStore
 import com.fcyber.chat.core.store.Opened
 import com.fcyber.chat.core.store.OutboxRow
 import com.fcyber.chat.core.store.ProfileStore
@@ -335,6 +336,49 @@ class ChatSession(context: Context) {
             SecureRandom().nextBytes(it)
             stores.invites.create(it, now)
         }
+    }
+
+    // ---- message requests ("Solicitudes de mensaje", owner 2026-12-02) ------------------------
+
+    /** Fires when a request arrives or is resolved, so the UI can refresh the count/list. */
+    var onRequestsChanged: () -> Unit = {}
+
+    fun messageRequests(): List<MessageRequestStore.Request> = stores.requests.all(System.currentTimeMillis())
+
+    /**
+     * Accepts a request: the sender becomes a real contact exactly as if they had used a live pass
+     * (bundle fetched and checked against the identity pinned when their message was decrypted), and
+     * our own name goes back to them. Anything they sent BEFORE being accepted was dropped, so they
+     * have to write again. Returns false if it could not be done right now (no connection) -- the
+     * request stays, try again.
+     */
+    suspend fun acceptRequest(peer: String): Boolean {
+        val req = stores.requests.get(peer) ?: return false
+        if (stores.contacts.get(peer)?.isContact != true) {
+            autoAddContactFrom(peer) ?: return false
+        }
+        req.alias?.let { stores.contacts.setAlias(peer, it) }
+        stores.requests.remove(peer)
+        onContactAdded(peer)
+        onRequestsChanged()
+        sendIntro(peer)
+        return true
+    }
+
+    /** Rejects a request: forgotten, and the crypto session with that sender is dropped. They may ask again. */
+    fun rejectRequest(peer: String) {
+        stores.requests.remove(peer)
+        if (stores.contacts.get(peer)?.isContact != true) {
+            synchronized(cryptoLock) { stores.session.deleteAllSessions(peer) }
+        }
+        onRequestsChanged()
+    }
+
+    /** Rejects and blocks: nothing from that sender is ever shown again (see [blockPeer]). */
+    fun blockRequest(peer: String) {
+        stores.requests.remove(peer)
+        blockPeer(peer)
+        onRequestsChanged()
     }
 
     /** "Cambiar mi link": every link/QR handed out so far stops letting strangers in. Contacts are untouched. */
@@ -1137,9 +1181,15 @@ class ChatSession(context: Context) {
         val intro = IntroWire.decodeIntro(body) ?: return true
         val alias = intro.alias.replace(Regex("\\s+"), " ").trim().take(64)
         if (stores.contacts.get(senderUuid)?.isContact != true) {
-            val pass = intro.invite ?: return true
             val now = System.currentTimeMillis()
-            if (!stores.invites.isLive(pass, now)) return true
+            val pass = intro.invite
+            if (pass == null || !stores.invites.isLive(pass, now)) {
+                // Owner 2026-12-02 ("Solicitudes de mensaje"): no live pass (old, used or expired
+                // link) -> not let in, but the owner sees who asked and decides. Name + time only.
+                stores.requests.put(senderUuid, alias.ifBlank { null }, now)
+                onRequestsChanged()
+                return true
+            }
             if (autoAddContactFrom(senderUuid) == null) return false
             stores.invites.consume(pass, now)
             onInviteUsed()

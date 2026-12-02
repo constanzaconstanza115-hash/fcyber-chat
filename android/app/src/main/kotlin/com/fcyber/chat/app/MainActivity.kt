@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.net.RelayState
 import com.fcyber.chat.core.store.ConsentStore
+import com.fcyber.chat.core.store.MessageRequestStore
 import com.fcyber.chat.core.store.ProfileStore
 import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.QrWire
@@ -205,6 +206,8 @@ class MainActivity : ComponentActivity() {
             var qrText by remember { mutableStateOf<String?>(null) }
             // Bumped when our invitation pass was used or changed, so a fresh link/QR is built.
             var inviteRev by remember { mutableStateOf(0) }
+            // "Solicitudes de mensaje" (owner 2026-12-02): strangers who wrote without a valid link.
+            var requests by remember { mutableStateOf(listOf<MessageRequestStore.Request>()) }
             var startupError by remember { mutableStateOf<String?>(null) }
             var contacts by remember { mutableStateOf(listOf<ChatListItem>()) }
             var scanError by remember { mutableStateOf<String?>(null) }
@@ -501,6 +504,8 @@ class MainActivity : ComponentActivity() {
                     }
                     s.onGroupsChanged = { reloadContacts(s) }
                     s.onInviteUsed = { inviteRev++ }
+                    s.onRequestsChanged = { requests = s.messageRequests() }
+                    requests = s.messageRequests()
                     // The live-call engine is owned by the service now (so a call rings / can be
                     // answered with the app fully closed, incl. this Activity being opened by tapping
                     // the incoming-call notification). Get it, observe its state, and pick up a call
@@ -1301,6 +1306,20 @@ class MainActivity : ComponentActivity() {
                                                 .clickable { mostrarAvisoInicio = false },
                                         )
                                     }
+                                    session?.let { s ->
+                                        MessageRequestsSection(
+                                            requests = requests,
+                                            onAccept = { peer ->
+                                                coroutineScope.launch {
+                                                    val ok = runCatching { s.acceptRequest(peer) }.getOrDefault(false)
+                                                    if (ok) reloadContacts(s)
+                                                    else android.widget.Toast.makeText(this@MainActivity, "No se pudo aceptar ahora. Revisa la conexión e inténtalo de nuevo.", android.widget.Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            onReject = { peer -> s.rejectRequest(peer) },
+                                            onBlock = { peer -> s.blockRequest(peer); reloadContacts(s) },
+                                        )
+                                    }
                                     if (contacts.isEmpty()) {
                                         Column(modifier = Modifier.padding(24.dp)) {
                                             Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
@@ -1341,3 +1360,48 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * "Solicitudes de mensaje" (owner 2026-12-02). Shown on the chat list only when there is at least one
+ * request: people who are not contacts and wrote with an old, used or expired link. Collapsed to one
+ * line; opened, each request shows the name the person typed (unverified -- they chose it) with
+ * Aceptar / Rechazar / Bloquear. Nothing they sent before being accepted was kept.
+ */
+@androidx.compose.runtime.Composable
+private fun MessageRequestsSection(
+    requests: List<MessageRequestStore.Request>,
+    onAccept: (String) -> Unit,
+    onReject: (String) -> Unit,
+    onBlock: (String) -> Unit,
+) {
+    if (requests.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                "Solicitudes de mensaje (${requests.size})" + if (open) "" else " · tocar para ver",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp),
+            )
+            if (open) {
+                Text(
+                    "Personas que no son tus contactos y usaron un link viejo o ya usado. El nombre lo escribieron ellas. Si aceptas, tendrán que escribirte de nuevo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                for (r in requests) {
+                    val name = r.alias ?: ("Sin nombre · " + r.uuid.take(4) + "…" + r.uuid.takeLast(4))
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text(name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onAccept(r.uuid) }) { Text("Aceptar") }
+                            TextButton(onClick = { onReject(r.uuid) }) { Text("Rechazar") }
+                            TextButton(onClick = { onBlock(r.uuid) }) { Text("Bloquear") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

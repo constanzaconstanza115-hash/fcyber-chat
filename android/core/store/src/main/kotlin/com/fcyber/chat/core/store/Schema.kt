@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 7
+    const val VERSION = 8
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -30,6 +30,8 @@ object Schema {
         // VERSION 7 (owner 2026-12-01, "Cambiar mi link"): the owner's own invitation passes and the
         // passes this phone still has to present to people it scanned. Random secrets + times only.
         "invites", "pending_intros",
+        // VERSION 8 (owner 2026-12-02): message requests from non-contacts -- uuid, typed name, time.
+        "message_requests",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -121,7 +123,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -241,6 +243,24 @@ object Schema {
         )
 
     /**
+     * Added in VERSION 8 (owner 2026-12-02, "Solicitudes de mensaje"). Someone who is not a contact
+     * and whose intro carries no live invitation pass (an old/used/expired link) is no longer just
+     * dropped silently: their self-chosen name lands here and the owner decides (accept / reject /
+     * block). Only the uuid, the name they typed and when -- never message content (anything else
+     * they send before being accepted is still dropped). Bounded by MessageRequestStore.MAX_ROWS.
+     */
+    private val V8_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE message_requests (
+                uuid TEXT PRIMARY KEY,
+                alias TEXT,
+                received_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+    /**
      * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
      * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
      * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
@@ -285,6 +305,9 @@ object Schema {
         }
         if (oldVersion < 7) {
             for (sql in V7_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 8) {
+            for (sql in V8_STATEMENTS) db.execSQL(sql)
         }
     }
 }
