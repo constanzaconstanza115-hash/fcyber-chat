@@ -691,6 +691,11 @@ class ChatSession(context: Context) {
     }
 
     /**
+     * Owner 2026-12-02: a member's name in the group is FROZEN at the moment they joined -- the name
+     * they had when the admin added them. Changing it later in their own app does not change it here
+     * (someone could rename themselves to pass as another member). It only changes if they leave or
+     * are removed and the admin adds them again. So an existing member's stored name always wins.
+     *
      * Fills each member's identity key, ML-DSA key hash and self-chosen name (admin side): ourselves
      * from our own identity, a contact from the keys pinned when we added them, anyone else from the
      * keys an earlier signed roster already gave us. If ANY member's keys are unknown the roster stays
@@ -700,11 +705,11 @@ class ChatSession(context: Context) {
         val myAlias = ProfileStore(stores.db).get()?.ownAlias
         val out = members.map { m ->
             if (m.uuid == uuid) {
-                GroupMember(m.uuid, m.joinedEpoch, identity.classical.publicKey.serialize(), sha256(identity.pq.publicKey), rosterAlias(myAlias))
+                GroupMember(m.uuid, m.joinedEpoch, identity.classical.publicKey.serialize(), sha256(identity.pq.publicKey), rosterAlias(m.alias ?: myAlias))
             } else {
                 val c = stores.contacts.get(m.uuid)
                 if (c?.pinnedIk != null && c.pinnedPqik != null) {
-                    GroupMember(m.uuid, m.joinedEpoch, c.pinnedIk, sha256(c.pinnedPqik!!), rosterAlias(c.alias ?: m.alias))
+                    GroupMember(m.uuid, m.joinedEpoch, c.pinnedIk, sha256(c.pinnedPqik!!), rosterAlias(m.alias ?: c.alias))
                 } else if (m.ik != null && m.pqikHash != null) {
                     GroupMember(m.uuid, m.joinedEpoch, m.ik, m.pqikHash, rosterAlias(m.alias))
                 } else {
@@ -761,6 +766,10 @@ class ChatSession(context: Context) {
 
     /** Display name of a group member who may not be a contact (the name the admin signed), or null. */
     fun groupMemberAlias(memberUuid: String): String? = stores.groups.memberAlias(memberUuid)
+
+    /** The name [memberUuid] has IN [groupId] (frozen at join, signed by the admin), or null for an old v1 roster. */
+    fun groupMemberAlias(groupId: ByteArray, memberUuid: String): String? =
+        stores.groups.members(groupId).firstOrNull { it.uuid == memberUuid }?.alias
 
     /**
      * Admin-only (B.7 step 6): adds [newUuids] to the group, bumps the epoch, re-signs the roster and

@@ -1064,8 +1064,10 @@ class MainActivity : ComponentActivity() {
                                     val roster = s.stores.groups.members(gid)
                                     val inGroup = roster.map { it.uuid }.toHashSet()
                                     val memberRows = roster.map { m ->
-                                        val name = contacts.firstOrNull { !it.isGroup && it.peerUuid == m.uuid }?.alias
-                                            ?: if (m.uuid == s.uuid) alias else (m.alias ?: ("Miembro · " + m.uuid.take(4)))
+                                        // The name frozen at join (group v2) first, the same one every member sees.
+                                        val name = m.alias
+                                            ?: contacts.firstOrNull { !it.isGroup && it.peerUuid == m.uuid }?.alias
+                                            ?: if (m.uuid == s.uuid) alias else ("Miembro · " + m.uuid.take(4))
                                         GroupMemberRow(
                                             m.uuid, name,
                                             isAdmin = m.uuid == group.adminUuid,
@@ -1269,8 +1271,15 @@ class MainActivity : ComponentActivity() {
                                                 // In a group, label each incoming message with its sender's name, and hide
                                                 // photo/voice (group media is a later step); a 1:1 chat keeps both off/on as before.
                                                 resolveSender = if (isGroupThread(peer)) {
-                                                    // Group v2: a member who is not a contact shows the name the admin signed for them.
-                                                    { u -> contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias ?: session?.groupMemberAlias(u) ?: ("Miembro · " + u.take(4)) }
+                                                    // Group v2 (owner 2026-12-02): everyone in the group sees the SAME name -- the one
+                                                    // frozen when the member joined, signed by the admin -- even for our own contacts,
+                                                    // so nobody can pass as another member by renaming. Old v1 rosters fall back.
+                                                    { u ->
+                                                        val gidForName = groupIdFromThreadKey(peer)
+                                                        gidForName?.let { g -> session?.groupMemberAlias(g, u) }
+                                                            ?: contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias
+                                                            ?: ("Miembro · " + u.take(4))
+                                                    }
                                                 } else null,
                                                 // Group photos/voice notes now fan out (B.7); media is enabled for groups too.
                                                 allowMedia = true,
