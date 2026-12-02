@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -401,8 +403,52 @@ class CallManager(
     fun setMuted(muted: Boolean) { localAudio?.setEnabled(!muted) }
 
     fun setSpeaker(on: Boolean) {
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = on
+        speakerOn = on
+        routeAudio()
+    }
+
+    // ---- audio route (owner 2026-12-02: Bluetooth headphones went silent once the call connected) --
+
+    private var speakerOn = false
+    private var routeCallbackOn = false
+
+    /** A headset connected/disconnected mid-call: pick the route again. */
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) { if (pc != null) routeAudio() }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { if (pc != null) routeAudio() }
+    }
+
+    /**
+     * Speaker if the user asked for it; otherwise a Bluetooth headset, then a wired/USB headset,
+     * then the earpiece. MODE_IN_COMMUNICATION alone never moves the call to Bluetooth -- the ring
+     * played there (normal media audio) but the call itself stayed on the phone.
+     */
+    private fun routeAudio() {
+        val devs = try { audioManager.availableCommunicationDevices } catch (_: Exception) { return }
+        fun first(vararg types: Int) = devs.firstOrNull { it.type in types }
+        val pick = if (speakerOn) first(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        else first(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
+            ?: first(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)
+            ?: first(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        if (pick != null) runCatching { audioManager.setCommunicationDevice(pick) }
+    }
+
+    private fun startAudioRoute() {
+        speakerOn = false
+        routeAudio()
+        if (!routeCallbackOn) {
+            runCatching { audioManager.registerAudioDeviceCallback(deviceCallback, main) }
+            routeCallbackOn = true
+        }
+    }
+
+    private fun stopAudioRoute() {
+        if (routeCallbackOn) {
+            runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+            routeCallbackOn = false
+        }
+        runCatching { audioManager.clearCommunicationDevice() }
+        speakerOn = false
     }
 
     // ---- internals ---------------------------------------------------------------------------
@@ -438,6 +484,7 @@ class CallManager(
         // Set up communication audio routing (earpiece by default) and add the mic track.
         @Suppress("DEPRECATION")
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        startAudioRoute()
         val src = factory.createAudioSource(MediaConstraints())
         val track = factory.createAudioTrack("audio0", src)
         track.setEnabled(true)
@@ -557,10 +604,9 @@ class CallManager(
         pendingRemoteIce.clear()
         remoteDescSet = false
         pendingOfferSdp = null
+        stopAudioRoute()
         @Suppress("DEPRECATION")
         audioManager.mode = AudioManager.MODE_NORMAL
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = false
         callId = null
         peer = null
         main.post { onState(CallState.ENDED, null) }

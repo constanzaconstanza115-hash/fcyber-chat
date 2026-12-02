@@ -136,7 +136,9 @@ class ChatForegroundService : Service() {
         // few seconds of the start request) -- but ChatSession's own constructor does blocking
         // SQLCipher/Keystore disk I/O, so building it here on the main thread risked an ANR on a
         // slow first run (found 2026-11-09). It moves to serviceScope/IO below instead.
-        startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification())
+        // Explicit type: the manifest also lists microphone (for calls), and a bare startForeground
+        // would ask for every listed type -- refused when the service starts in the background.
+        startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
 
         // STAGE A (embedded Tor): start Tor and let it bootstrap in the background so we can confirm
         // on a real phone that the native lib loads and Tor reaches the network. Not yet wired to the
@@ -165,6 +167,7 @@ class ChatForegroundService : Service() {
                         launchDurable { s.sendCallSignal(to, kind, id, payload) }
                     },
                     onState = { st, p ->
+                        setMicForeground(st == CallState.OUTGOING || st == CallState.CONNECTING || st == CallState.CONNECTED)
                         lastCallState = if (st == CallState.ENDED) CallState.IDLE else st
                         lastCallPeer = if (lastCallState == CallState.IDLE) null else p
                         onCallUi?.invoke(st, p)
@@ -257,6 +260,26 @@ class ChatForegroundService : Service() {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
+    }
+
+    private var micForeground = false
+
+    /**
+     * Owner 2026-12-02: the other side stopped hearing you when you switched to another app. Since
+     * Android 11 the mic only works in the background for a foreground service of type MICROPHONE,
+     * and ours was only REMOTE_MESSAGING. While a call is live the service adds MICROPHONE (the call
+     * was placed/answered from the app's own screen, which Android requires for this); back to
+     * messaging-only when it ends. A refusal is swallowed -- the call still works with the app open.
+     */
+    private fun setMicForeground(on: Boolean) {
+        if (on == micForeground) return
+        val type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or
+            (if (on) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+        try {
+            startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification(), type)
+            micForeground = on
+        } catch (_: Exception) {
+        }
     }
 
     private fun buildConnectionNotification(): Notification {

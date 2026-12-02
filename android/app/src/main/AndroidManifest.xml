@@ -31,6 +31,9 @@
          which would silently stop message delivery after half a day. remoteMessaging has no such limit. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Owner 2026-12-02: during a call the service is promoted to type microphone, otherwise
+         Android silences the mic as soon as the user switches to another app. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Owner decision 2026-11-09: one-tap update (download, then hand straight to the system
@@ -101,7 +104,7 @@
         <service
             android:name=".ChatForegroundService"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="remoteMessaging|microphone" />
 
         <!-- Owner 2026-11-29: the "Decline" button on the incoming-call notification. Not exported:
              only this app's own notification PendingIntent fires it. -->
