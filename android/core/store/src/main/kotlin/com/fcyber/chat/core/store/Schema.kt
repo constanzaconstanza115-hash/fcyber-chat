@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 8
+    const val VERSION = 9
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -261,6 +261,22 @@ object Schema {
         )
 
     /**
+     * Added in VERSION 9 (owner 2026-12-02, group v2): each roster entry also keeps the member's
+     * classical identity key, the SHA-256 of their ML-DSA key and the name they chose -- exactly what
+     * the admin signed (GroupWire v2) -- so a member can reach another member who is not a contact,
+     * and show their name. Keys and a self-chosen name only; never message content. Plain ALTERs, so
+     * [create] and [migrate] produce the same shape.
+     */
+    val ALTER_STATEMENTS: List<String> get() = V9_STATEMENTS
+
+    private val V9_STATEMENTS: List<String>
+        get() = listOf(
+            "ALTER TABLE group_members ADD COLUMN ik BLOB",
+            "ALTER TABLE group_members ADD COLUMN pqik_hash BLOB",
+            "ALTER TABLE group_members ADD COLUMN alias TEXT",
+        )
+
+    /**
      * PRAGMA statements must go through query()/rawQuery(), not execSQL() (verified on a real
      * device: execSQL's changed-row-count path rejects them with "unknown error (code 0)").
      * Audit 2026-11-12: two fixes. (1) An Android cursor is lazy -- `rawQuery(...).close()` without
@@ -275,6 +291,7 @@ object Schema {
     fun create(db: SQLiteDatabase) {
         enableSecureDelete(db)
         for (sql in CREATE_STATEMENTS) db.execSQL(sql)
+        for (sql in ALTER_STATEMENTS) db.execSQL(sql)
     }
 
     /**
@@ -308,6 +325,9 @@ object Schema {
         }
         if (oldVersion < 8) {
             for (sql in V8_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 9) {
+            for (sql in V9_STATEMENTS) db.execSQL(sql)
         }
     }
 }

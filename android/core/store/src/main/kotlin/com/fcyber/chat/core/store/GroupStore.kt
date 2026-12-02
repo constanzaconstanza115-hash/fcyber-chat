@@ -19,8 +19,14 @@ class Group(
     val createdAt: Long,
 )
 
-/** One roster entry. */
-class GroupMember(val uuid: String, val joinedEpoch: Long)
+/** One roster entry. [ik]/[pqikHash]/[alias] are set for a v2 (keyed) roster, null for an old v1 one. */
+class GroupMember(
+    val uuid: String,
+    val joinedEpoch: Long,
+    val ik: ByteArray? = null,
+    val pqikHash: ByteArray? = null,
+    val alias: String? = null,
+)
 
 /**
  * SQLCipher-backed storage for groups and their rosters (Schema VERSION 4). Additive -- it does
@@ -44,8 +50,8 @@ class GroupStore(private val db: SQLiteDatabase) {
             db.execSQL("DELETE FROM group_members WHERE group_id = ?", arrayOf<Any?>(gid))
             for (m in members) {
                 db.execSQL(
-                    "INSERT OR REPLACE INTO group_members (group_id, uuid, joined_epoch) VALUES (?, ?, ?)",
-                    arrayOf<Any?>(gid, m.uuid, m.joinedEpoch),
+                    "INSERT OR REPLACE INTO group_members (group_id, uuid, joined_epoch, ik, pqik_hash, alias) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(gid, m.uuid, m.joinedEpoch, m.ik, m.pqikHash, m.alias?.ifBlank { null }),
                 )
             }
             db.setTransactionSuccessful()
@@ -65,13 +71,27 @@ class GroupStore(private val db: SQLiteDatabase) {
 
     fun members(groupId: ByteArray): List<GroupMember> =
         db.query(
-            "SELECT uuid, joined_epoch FROM group_members WHERE group_id = ? ORDER BY uuid",
+            "SELECT uuid, joined_epoch, ik, pqik_hash, alias FROM group_members WHERE group_id = ? ORDER BY uuid",
             arrayOf<Any?>(hex(groupId)),
         ).use { c ->
             val out = ArrayList<GroupMember>()
-            while (c.moveToNext()) out.add(GroupMember(c.getString(0), c.getLong(1)))
+            while (c.moveToNext()) out.add(
+                GroupMember(
+                    c.getString(0), c.getLong(1),
+                    if (c.isNull(2)) null else c.getBlob(2),
+                    if (c.isNull(3)) null else c.getBlob(3),
+                    if (c.isNull(4)) null else c.getString(4),
+                ),
+            )
             out
         }
+
+    /** The name a group member chose (as signed by an admin), from any group we share; null if none. */
+    fun memberAlias(uuid: String): String? =
+        db.query(
+            "SELECT alias FROM group_members WHERE uuid = ? AND alias IS NOT NULL LIMIT 1",
+            arrayOf<Any?>(uuid),
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
     fun list(): List<Group> =
         db.rawQuery(

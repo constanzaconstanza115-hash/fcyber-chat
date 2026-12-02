@@ -73,4 +73,16 @@ class SchemaTest {
             freeTextColumns.sorted(),
         )
     }
+
+    @Test
+    fun `VERSION 9 only adds member keys and the member's chosen name to group_members`() {
+        assertEquals(
+            listOf(
+                "ALTER TABLE group_members ADD COLUMN ik BLOB",
+                "ALTER TABLE group_members ADD COLUMN pqik_hash BLOB",
+                "ALTER TABLE group_members ADD COLUMN alias TEXT",
+            ),
+            Schema.ALTER_STATEMENTS,
+        )
+    }
 }

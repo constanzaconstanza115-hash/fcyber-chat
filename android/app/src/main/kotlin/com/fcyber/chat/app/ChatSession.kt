@@ -36,6 +36,8 @@ import com.fcyber.chat.core.wire.IntroWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
 import com.fcyber.chat.core.wire.Primitives.b64u
+import com.fcyber.chat.core.wire.Primitives.isValidAlias
+import com.fcyber.chat.core.wire.Primitives.normalizeAlias
 import com.fcyber.chat.core.wire.Primitives.sha256
 import com.fcyber.chat.core.wire.QrWire
 import com.fcyber.chat.core.wire.RelayWireV2.ServerFrame
@@ -530,8 +532,9 @@ class ChatSession(context: Context) {
      * rest. Only an all-members failure surfaces an error.
      */
     private suspend fun sendGroupKind(groupId: ByteArray, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
-        val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
-        val recipients = stores.groups.members(groupId).map { it.uuid }.filter { it != uuid }
+        val group = upgradeRosterIfNeeded(stores.groups.get(groupId) ?: throw ChatError("unknown_group"))
+        val memberRows = stores.groups.members(groupId).associateBy { it.uuid }
+        val recipients = memberRows.keys.filter { it != uuid }
         if (recipients.isEmpty()) throw ChatError("empty_group")
         val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val qmid = if (quote != null) ByteArray(16).also { SecureRandom().nextBytes(it) } else null
@@ -547,11 +550,20 @@ class ChatSession(context: Context) {
             var lastErr: ChatError? = null
             for (r in recipients) {
                 try {
-                    val contact = stores.contacts.get(r)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
-                    ensureSessionWith(contact)
+                    // A contact: its own pinned keys. Not a contact (group v2): the keys the admin signed.
+                    val contact = stores.contacts.get(r)?.takeIf { it.isContact }
+                    val inboxIk: ByteArray
+                    if (contact != null) {
+                        ensureSessionWith(contact)
+                        inboxIk = contact.pinnedIk!!
+                    } else {
+                        val m = memberRows[r] ?: throw ChatError("unknown_contact")
+                        ensureSessionWithMember(m)
+                        inboxIk = m.ik!!
+                    }
                     val blob = synchronized(cryptoLock) { seal(stores, uuid, r, cert, padded) }
                     val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-                    deliver(sha256(contact.pinnedIk!!), wireMid, blob)
+                    deliver(sha256(inboxIk), wireMid, blob)
                 } catch (e: Exception) {
                     failures++
                     lastErr = e as? ChatError ?: ChatError("group_member_failed")
@@ -606,13 +618,13 @@ class ChatSession(context: Context) {
         val groupId = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val epoch = 1L
         val allUuids = (listOf(uuid) + memberUuids).distinct() // the admin is always a member too
-        val gwMembers = allUuids.map { GroupWire.Member(it, epoch) }
-        val sig = signRoster(identity, groupId, name, uuid, epoch, gwMembers)
+        val members = withMemberKeys(allUuids.map { GroupMember(it, epoch) })
+        val sig = signRoster(identity, groupId, name, uuid, epoch, members.map { it.toWire() })
         val group = Group(
             groupId = groupId, name = name, createdBy = uuid, adminUuid = uuid, epoch = epoch,
             adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = System.currentTimeMillis(),
         )
-        stores.groups.save(group, allUuids.map { GroupMember(it, epoch) })
+        stores.groups.save(group, members)
         return groupId
     }
 
@@ -637,7 +649,7 @@ class ChatSession(context: Context) {
      * sealed copy to the on-disk outbox first, so someone offline is retried, not lost.
      */
     private suspend fun fanOutRoster(group: Group, members: List<GroupMember>, extraRecipients: List<String>) {
-        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val gwMembers = members.map { it.toWire() }
         val record = GroupWire.encodeRosterRecord(
             group.groupId, group.name, group.adminUuid, group.epoch, gwMembers, group.adminSigC, group.adminSigPq,
         )
@@ -655,16 +667,100 @@ class ChatSession(context: Context) {
      * Re-signs [group]'s roster at [newEpoch] over exactly [members] (this user signs as admin) and
      * writes the whole group+roster atomically. Returns the updated [Group]. Shared by add/remove.
      */
-    private fun resignRosterAtEpoch(group: Group, members: List<GroupMember>, newEpoch: Long): Group {
-        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
-        val sig = signRoster(identity, group.groupId, group.name, uuid, newEpoch, gwMembers)
+    private fun resignRosterAtEpoch(group: Group, members: List<GroupMember>, newEpoch: Long, name: String = group.name): Group {
+        val keyed = withMemberKeys(members)
+        val sig = signRoster(identity, group.groupId, name, uuid, newEpoch, keyed.map { it.toWire() })
         val updated = Group(
-            groupId = group.groupId, name = group.name, createdBy = group.createdBy, adminUuid = uuid,
+            groupId = group.groupId, name = name, createdBy = group.createdBy, adminUuid = uuid,
             epoch = newEpoch, adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = group.createdAt,
         )
-        stores.groups.save(updated, members)
+        stores.groups.save(updated, keyed)
         return updated
     }
+
+    // ---- group v2: every member's keys under the admin's signature (owner 2026-12-02) ----------
+
+    private fun GroupMember.toWire() =
+        if (ik != null && pqikHash != null) GroupWire.Member(uuid, joinedEpoch, ik, pqikHash, alias.orEmpty())
+        else GroupWire.Member(uuid, joinedEpoch)
+
+    /** A name that fits the signed roster (W1 alias), or "" -- never blocks signing. */
+    private fun rosterAlias(a: String?): String {
+        val n = normalizeAlias(a.orEmpty()).take(32).trim()
+        return if (n.isNotEmpty() && isValidAlias(n)) n else ""
+    }
+
+    /**
+     * Fills each member's identity key, ML-DSA key hash and self-chosen name (admin side): ourselves
+     * from our own identity, a contact from the keys pinned when we added them, anyone else from the
+     * keys an earlier signed roster already gave us. If ANY member's keys are unknown the roster stays
+     * v1 (no keys at all) -- the old behaviour, never a half-keyed roster.
+     */
+    private fun withMemberKeys(members: List<GroupMember>): List<GroupMember> {
+        val myAlias = ProfileStore(stores.db).get()?.ownAlias
+        val out = members.map { m ->
+            if (m.uuid == uuid) {
+                GroupMember(m.uuid, m.joinedEpoch, identity.classical.publicKey.serialize(), sha256(identity.pq.publicKey), rosterAlias(myAlias))
+            } else {
+                val c = stores.contacts.get(m.uuid)
+                if (c?.pinnedIk != null && c.pinnedPqik != null) {
+                    GroupMember(m.uuid, m.joinedEpoch, c.pinnedIk, sha256(c.pinnedPqik!!), rosterAlias(c.alias ?: m.alias))
+                } else if (m.ik != null && m.pqikHash != null) {
+                    GroupMember(m.uuid, m.joinedEpoch, m.ik, m.pqikHash, rosterAlias(m.alias))
+                } else {
+                    GroupMember(m.uuid, m.joinedEpoch)
+                }
+            }
+        }
+        return if (out.all { it.ik != null && it.pqikHash != null }) out else members.map { GroupMember(it.uuid, it.joinedEpoch) }
+    }
+
+    /**
+     * Admin only: an old (v1, no keys) roster is re-signed once as v2 at the next epoch and re-announced,
+     * so members who are not each other's contacts can start reaching each other. Returns the group to use.
+     */
+    private suspend fun upgradeRosterIfNeeded(group: Group): Group {
+        if (group.adminUuid != uuid) return group
+        val members = stores.groups.members(group.groupId)
+        if (members.all { it.ik != null && it.pqikHash != null }) return group
+        val keyed = withMemberKeys(members)
+        if (keyed.any { it.ik == null }) return group // someone's keys are unknown: stay v1
+        val updated = resignRosterAtEpoch(group, members, group.epoch + 1)
+        fanOutRoster(updated, stores.groups.members(group.groupId), extraRecipients = emptyList())
+        return updated
+    }
+
+    /**
+     * A session with a group member who is NOT our contact (group v2): their current bundle is fetched
+     * by the identity key the admin signed and accepted only if the key, the ML-DSA key hash and the
+     * uuid all match that signed roster entry and both bundle signatures verify. They do not become a
+     * contact -- they only share the group.
+     */
+    private suspend fun ensureSessionWithMember(m: GroupMember) {
+        val remote = addressOf(m.uuid)
+        if (stores.containsSession(remote)) return
+        val ik = m.ik ?: throw ChatError("unknown_member_keys")
+        val pqikHash = m.pqikHash ?: throw ChatError("unknown_member_keys")
+        val frame = try {
+            relay.getBundle(sha256(ik))
+        } catch (_: Exception) {
+            throw ChatError("network_error")
+        }
+        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: throw ChatError("bundle_unavailable")
+        val bundle = BundleWire.parseBundle(bundleBytes) ?: throw ChatError("bad_bundle")
+        if (bundle.fields.uuid != m.uuid || !bundle.fields.ik.contentEquals(ik) || !sha256(bundle.fields.pqik).contentEquals(pqikHash)) {
+            throw ChatError("member_key_mismatch")
+        }
+        val pinned = Pinned(ik, bundle.fields.pqik, 0L)
+        val v = verifyHybridBundle(bundle, pinned)
+        if (v !is VerifyResult.Ok) throw ChatError("hybrid_verify_failed:" + (v as VerifyResult.Fail).reason)
+        synchronized(cryptoLock) {
+            if (!stores.containsSession(remote)) startSession(stores, addressOf(uuid), bundle, pinned)
+        }
+    }
+
+    /** Display name of a group member who may not be a contact (the name the admin signed), or null. */
+    fun groupMemberAlias(memberUuid: String): String? = stores.groups.memberAlias(memberUuid)
 
     /**
      * Admin-only (B.7 step 6): adds [newUuids] to the group, bumps the epoch, re-signs the roster and
@@ -684,7 +780,7 @@ class ChatSession(context: Context) {
         if (current.size + toAdd.size > GroupWire.MAX_ROSTER_MEMBERS) throw ChatError("group_full")
         val members = current + toAdd.map { GroupMember(it, newEpoch) }
         val updated = resignRosterAtEpoch(group, members, newEpoch)
-        fanOutRoster(updated, members, extraRecipients = emptyList())
+        fanOutRoster(updated, stores.groups.members(groupId), extraRecipients = emptyList())
         onGroupsChanged()
         return updated
     }
@@ -708,7 +804,7 @@ class ChatSession(context: Context) {
         val remaining = current.filter { it.uuid !in removeSet }
         val newEpoch = group.epoch + 1
         val updated = resignRosterAtEpoch(group, remaining, newEpoch)
-        fanOutRoster(updated, remaining, extraRecipients = removed)
+        fanOutRoster(updated, stores.groups.members(groupId), extraRecipients = removed)
         onGroupsChanged()
         return updated
     }
@@ -725,16 +821,8 @@ class ChatSession(context: Context) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) throw ChatError("empty_group_name")
         if (trimmed == group.name) return group
-        val members = stores.groups.members(groupId)
-        val newEpoch = group.epoch + 1
-        val gwMembers = members.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
-        val sig = signRoster(identity, group.groupId, trimmed, uuid, newEpoch, gwMembers)
-        val updated = Group(
-            groupId = group.groupId, name = trimmed, createdBy = group.createdBy, adminUuid = uuid,
-            epoch = newEpoch, adminSigC = sig.sigC, adminSigPq = sig.sigPQ, createdAt = group.createdAt,
-        )
-        stores.groups.save(updated, members)
-        fanOutRoster(updated, members, extraRecipients = emptyList())
+        val updated = resignRosterAtEpoch(group, stores.groups.members(groupId), group.epoch + 1, name = trimmed)
+        fanOutRoster(updated, stores.groups.members(groupId), extraRecipients = emptyList())
         onGroupsChanged()
         return updated
     }
@@ -755,8 +843,8 @@ class ChatSession(context: Context) {
         val others = stores.groups.members(groupId).map { it.uuid }.filter { it != uuid }
         val newEpoch = group.epoch + 1
         // Roster listing only the admin: everyone else is absent -> their phones delete locally.
-        val adminOnly = listOf(GroupMember(uuid, group.epoch))
-        val gwMembers = adminOnly.map { GroupWire.Member(it.uuid, it.joinedEpoch) }
+        val adminOnly = withMemberKeys(listOf(GroupMember(uuid, group.epoch)))
+        val gwMembers = adminOnly.map { it.toWire() }
         val sig = signRoster(identity, group.groupId, group.name, uuid, newEpoch, gwMembers)
         val revoked = Group(
             groupId = group.groupId, name = group.name, createdBy = group.createdBy, adminUuid = uuid,
@@ -1006,7 +1094,13 @@ class ChatSession(context: Context) {
             // a forged, stale, or out-of-group message never loops on the relay nor surfaces to the user.
             val g = stores.groups.get(group.id) ?: return true                          // we hold no signed roster for this group
             if (group.epoch != g.epoch) return true                                     // epoch is stale, or ahead of the roster we have
-            if (stores.groups.members(group.id).none { it.uuid == senderUuid }) return true // sender is not on the current roster
+            val member = stores.groups.members(group.id).firstOrNull { it.uuid == senderUuid } ?: return true // sender is not on the current roster
+            // Group v2: the sender's identity (pinned by libsignal when this message decrypted) must be
+            // exactly the key the admin signed for them -- someone else using their uuid is dropped.
+            member.ik?.let { signedIk ->
+                val seen = stores.identity.getIdentity(addressOf(senderUuid))?.publicKey?.serialize()
+                if (seen == null || !seen.contentEquals(signedIk)) return true
+            }
             // A group WIPE is not a Phase-1 feature; drop it so a group control message can never
             // wipe the separate 1:1 thread with the sender (fan-out only ever sends group TEXT).
             if (decoded.meta.kind == InnerWire.Meta.Kind.WIPE) return true
@@ -1102,7 +1196,7 @@ class ChatSession(context: Context) {
         stores.groups.save(
             Group(rec.groupId, rec.name, createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
                 adminSigC = rec.sigC, adminSigPq = rec.sigPQ, createdAt = System.currentTimeMillis()),
-            rec.members.map { GroupMember(it.uuid, it.joinedEpoch) },
+            rec.members.map { GroupMember(it.uuid, it.joinedEpoch, it.ik, it.pqikHash, it.alias.ifBlank { null }) },
         )
         onGroupsChanged()
     }

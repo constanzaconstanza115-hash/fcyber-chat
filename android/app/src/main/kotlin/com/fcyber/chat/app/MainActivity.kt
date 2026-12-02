@@ -1065,7 +1065,7 @@ class MainActivity : ComponentActivity() {
                                     val inGroup = roster.map { it.uuid }.toHashSet()
                                     val memberRows = roster.map { m ->
                                         val name = contacts.firstOrNull { !it.isGroup && it.peerUuid == m.uuid }?.alias
-                                            ?: if (m.uuid == s.uuid) alias else m.uuid
+                                            ?: if (m.uuid == s.uuid) alias else (m.alias ?: ("Miembro · " + m.uuid.take(4)))
                                         GroupMemberRow(
                                             m.uuid, name,
                                             isAdmin = m.uuid == group.adminUuid,
@@ -1269,7 +1269,8 @@ class MainActivity : ComponentActivity() {
                                                 // In a group, label each incoming message with its sender's name, and hide
                                                 // photo/voice (group media is a later step); a 1:1 chat keeps both off/on as before.
                                                 resolveSender = if (isGroupThread(peer)) {
-                                                    { u -> contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias ?: u }
+                                                    // Group v2: a member who is not a contact shows the name the admin signed for them.
+                                                    { u -> contacts.firstOrNull { !it.isGroup && it.peerUuid == u }?.alias ?: session?.groupMemberAlias(u) ?: ("Miembro · " + u.take(4)) }
                                                 } else null,
                                                 // Group photos/voice notes now fan out (B.7); media is enabled for groups too.
                                                 allowMedia = true,

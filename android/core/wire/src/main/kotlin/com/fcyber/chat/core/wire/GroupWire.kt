@@ -20,11 +20,56 @@ object GroupWire {
     /** Domain string for the roster signature. A new byte layout needs a new `-vN` string (as wire v2). */
     const val ROSTER_DOMAIN = "CHAT-GROUP-ROSTER-v1"
 
+    /**
+     * v2 (owner 2026-12-02, "que todos se escriban con todos"): every member entry also carries that
+     * member's classical identity key, the SHA-256 of their ML-DSA key and the name they chose, all
+     * under the admin's signature. A member can then open a session with another member who is NOT
+     * their contact, checking the fetched bundle against keys the admin vouched for -- the role
+     * WhatsApp's/Signal's server plays, done here by the admin's phone so no server learns the group.
+     */
+    const val ROSTER_DOMAIN_V2 = "CHAT-GROUP-ROSTER-v2"
+
+    /** Classical identity key (libsignal, type byte + 32) and SHA-256 sizes carried per member in v2. */
+    const val IK_LEN = 33
+    const val PQIK_HASH_LEN = 32
+
     /** A group id is 16 bytes (B.7). */
     const val GROUP_ID_LEN = 16
 
-    /** One roster entry: a member's uuid and the epoch they joined at. */
-    class Member(val uuid: String, val joinedEpoch: Long)
+    /**
+     * One roster entry: a member's uuid and the epoch they joined at. In a v2 roster also [ik],
+     * [pqikHash] and [alias] (all three or none: a roster is entirely v1 or entirely v2).
+     */
+    class Member(
+        val uuid: String,
+        val joinedEpoch: Long,
+        val ik: ByteArray? = null,
+        val pqikHash: ByteArray? = null,
+        val alias: String = "",
+    ) {
+        val keyed: Boolean get() = ik != null && pqikHash != null
+    }
+
+    /** 2 if every member carries keys, 1 if none does; throws on a mix or a malformed key entry. */
+    fun rosterVersion(members: List<Member>): Long {
+        val keyed = members.count { it.keyed }
+        require(keyed == 0 || keyed == members.size) { "mixed_roster" }
+        if (keyed == 0) {
+            require(members.all { it.ik == null && it.pqikHash == null && it.alias.isEmpty() }) { "mixed_roster" }
+            return 1
+        }
+        for (m in members) {
+            require(m.ik!!.size == IK_LEN && m.pqikHash!!.size == PQIK_HASH_LEN) { "bad_member_key" }
+            require(m.alias.isEmpty() || Primitives.isValidAlias(m.alias)) { "bad_member_alias" }
+        }
+        return 2
+    }
+
+    private fun memberBytes(m: Member, v: Long): ByteArray {
+        var b = str(m.uuid) + u64(m.joinedEpoch)
+        if (v == 2L) b += lp(m.ik!!) + lp(m.pqikHash!!) + str(m.alias)
+        return b
+    }
 
     /**
      * Canonical bytes:
@@ -46,8 +91,10 @@ object GroupWire {
         require(groupId.size == GROUP_ID_LEN) { "bad_group_id" }
         val sorted = members.sortedBy { it.uuid }
         require(sorted.map { it.uuid }.toHashSet().size == sorted.size) { "duplicate_member" }
-        var out = str(ROSTER_DOMAIN) + lp(groupId) + str(name) + str(adminUuid) + u64(epoch) + u32(sorted.size.toLong())
-        for (m in sorted) out += str(m.uuid) + u64(m.joinedEpoch)
+        val v = rosterVersion(sorted)
+        val domain = if (v == 2L) ROSTER_DOMAIN_V2 else ROSTER_DOMAIN
+        var out = str(domain) + lp(groupId) + str(name) + str(adminUuid) + u64(epoch) + u32(sorted.size.toLong())
+        for (m in sorted) out += memberBytes(m, v)
         return out
     }
 
@@ -65,7 +112,7 @@ object GroupWire {
     const val MAX_ROSTER_MEMBERS = 50
 
     /** Comfortably over a full 50-member record (ML-DSA sig ~3.3 KB + 50x~50 B + names); caps allocation. */
-    const val MAX_ROSTER_RECORD_BYTES = 16 * 1024
+    const val MAX_ROSTER_RECORD_BYTES = 16_000 // = the inner frame's TEXT cap (4 x MAX_TEXT_CHARS); a full v2 record is ~11-15 KB
 
     /**
      * Leading marker of a roster-control body. Starts with 0x00 so it can never be the start of a
@@ -75,6 +122,7 @@ object GroupWire {
     val ROSTER_RECORD_MAGIC: ByteArray = byteArrayOf(0, 'F'.code.toByte(), 'C'.code.toByte(), 'G'.code.toByte(), 'R'.code.toByte(), 'O'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte())
 
     private const val ROSTER_RECORD_V = 1L
+    private const val ROSTER_RECORD_V2 = 2L
 
     /** A full signed roster as it travels between phones: the signed fields plus both signatures. */
     class RosterRecord(
@@ -108,8 +156,9 @@ object GroupWire {
         require(groupId.size == GROUP_ID_LEN) { "bad_group_id" }
         val sorted = members.sortedBy { it.uuid }
         require(sorted.map { it.uuid }.toHashSet().size == sorted.size) { "duplicate_member" }
-        var out = ROSTER_RECORD_MAGIC + u32(ROSTER_RECORD_V) + lp(groupId) + str(name) + str(adminUuid) + u64(epoch) + u32(sorted.size.toLong())
-        for (m in sorted) out += str(m.uuid) + u64(m.joinedEpoch)
+        val v = rosterVersion(sorted)
+        var out = ROSTER_RECORD_MAGIC + u32(v) + lp(groupId) + str(name) + str(adminUuid) + u64(epoch) + u32(sorted.size.toLong())
+        for (m in sorted) out += memberBytes(m, v)
         out += lp(sigC) + lp(sigPQ)
         return out
     }
@@ -126,7 +175,7 @@ object GroupWire {
         if (bytes.size > MAX_ROSTER_RECORD_BYTES || !isRosterRecord(bytes)) return null
         val r = Reader(bytes, ROSTER_RECORD_MAGIC.size)
         val version = r.u32() ?: return null
-        if (version != ROSTER_RECORD_V) return null
+        if (version != ROSTER_RECORD_V && version != ROSTER_RECORD_V2) return null
         val groupId = r.lp() ?: return null
         if (groupId.size != GROUP_ID_LEN) return null
         val name = r.str() ?: return null
@@ -138,7 +187,14 @@ object GroupWire {
         for (i in 0 until count) {
             val uuid = r.str() ?: return null
             val joined = r.u64() ?: return null
-            members.add(Member(uuid, joined))
+            if (version == ROSTER_RECORD_V2) {
+                val ik = r.lp() ?: return null
+                val h = r.lp() ?: return null
+                val alias = r.str() ?: return null
+                members.add(Member(uuid, joined, ik, h, alias))
+            } else {
+                members.add(Member(uuid, joined))
+            }
         }
         val sigC = r.lp() ?: return null
         val sigPQ = r.lp() ?: return null
