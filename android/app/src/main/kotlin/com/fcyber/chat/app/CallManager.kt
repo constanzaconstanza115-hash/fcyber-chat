@@ -21,6 +21,13 @@ import androidx.core.app.NotificationManagerCompat
 import com.fcyber.chat.core.wire.CallWire
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
@@ -42,6 +49,19 @@ import java.security.SecureRandom
 
 /** What the call UI shows. */
 enum class CallState { IDLE, OUTGOING, INCOMING, CONNECTING, CONNECTED, ENDED }
+
+/**
+ * Video side of the current call (owner 2026-12-02: 1:1 video calls). [video] = this call carries
+ * video; [local]/[remote] are the tracks to render (null until they exist); [cameraOn]/[front] mirror
+ * the camera controls. Group video is a later step.
+ */
+data class CallVideoUi(
+    val video: Boolean = false,
+    val local: VideoTrack? = null,
+    val remote: VideoTrack? = null,
+    val cameraOn: Boolean = true,
+    val front: Boolean = true,
+)
 
 /** How long a call rings unanswered before it gives up on its own (owner 2026-11-30, like WhatsApp). */
 private const val RING_TIMEOUT_MS = 45_000L
@@ -114,7 +134,24 @@ class CallManager(
     private fun cancelRingTimeout() = main.removeCallbacks(ringTimeout)
 
     private var factory: PeerConnectionFactory? = null
+    private var egl: EglBase? = null
     private var pc: PeerConnection? = null
+
+    // ---- video (owner 2026-12-02) ----
+    private var isVideo = false
+    private var capturer: CameraVideoCapturer? = null
+    private var captureHelper: SurfaceTextureHelper? = null
+    private var videoSource: VideoSource? = null
+    private var localVideo: VideoTrack? = null
+    private var capturing = false
+    private var uiVisible = true
+    private val _video = MutableStateFlow(CallVideoUi())
+    /** Observed by the call screen to draw the video. */
+    val video: StateFlow<CallVideoUi> = _video
+    /** The GL context the video views must share with the encoder/decoder; null until the first call. */
+    val eglContext: EglBase.Context? get() = egl?.eglBaseContext
+    /** True while an INCOMING call's offer carries video (so the ring screen can say "Videollamada"). */
+    val incomingIsVideo: Boolean get() = isVideo
     private var localAudio: AudioTrack? = null
     private var audioSource: AudioSource? = null
 
@@ -151,7 +188,7 @@ class CallManager(
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
             .createAudioDeviceModule()
-        val egl = EglBase.create()
+        val egl = EglBase.create().also { this.egl = it }
         val f = PeerConnectionFactory.builder()
             .setOptions(PeerConnectionFactory.Options())
             .setAudioDeviceModule(adm)
@@ -174,10 +211,12 @@ class CallManager(
 
     // ---- outgoing ----------------------------------------------------------------------------
 
-    /** Starts calling [toUuid]: builds the PeerConnection, makes an offer and sends it. */
-    fun startCall(toUuid: String) {
+    /** Starts calling [toUuid]: builds the PeerConnection, makes an offer and sends it. [video] = videollamada. */
+    fun startCall(toUuid: String, video: Boolean = false) {
         if (state != CallState.IDLE) return
         peer = toUuid
+        isVideo = video
+        _video.value = CallVideoUi(video = video)
         callId = ByteArray(CallWire.CALL_ID_LEN).also { SecureRandom().nextBytes(it) }
         myShare = ByteArray(CallWire.MEDIA_SHARE_LEN).also { SecureRandom().nextBytes(it) }
         post(CallState.OUTGOING)
@@ -192,7 +231,7 @@ class CallManager(
                 sendSignal(peer!!, CallWire.Kind.OFFER, callId!!, CallWire.packSdpWithShare(share, sdp.description))
             }
             override fun onCreateFailure(error: String?) = fail("offer_failed")
-        }, audioOnlyConstraints())
+        }, mediaConstraints())
     }
 
     // ---- incoming ----------------------------------------------------------------------------
@@ -212,6 +251,9 @@ class CallManager(
         callId = id
         remoteShare = share
         pendingOfferSdp = sdp
+        // A video call's offer carries a video media section; the callee answers with video too.
+        isVideo = sdp.contains("\nm=video") || sdp.startsWith("m=video")
+        _video.value = CallVideoUi(video = isVideo)
         post(CallState.INCOMING)
         armRingTimeout()
         startRinging()
@@ -304,7 +346,7 @@ class CallManager(
         }
         val declinePi = PendingIntent.getBroadcast(appContext, 102, declineIntent, piFlags)
         // Generic caller name only -- never the real sender (the project's notification privacy bar).
-        val caller = androidx.core.app.Person.Builder().setName("Llamada entrante").build()
+        val caller = androidx.core.app.Person.Builder().setName(if (isVideo) "Videollamada entrante" else "Llamada entrante").build()
         val notif = NotificationCompat.Builder(appContext, ChatForegroundService.CALLS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -360,7 +402,7 @@ class CallManager(
                         sendSignal(peer!!, CallWire.Kind.ANSWER, callId!!, CallWire.packSdpWithShare(mine, answer.description))
                     }
                     override fun onCreateFailure(error: String?) = fail("answer_failed")
-                }, audioOnlyConstraints())
+                }, mediaConstraints())
             }
             override fun onSetFailure(error: String?) = fail("set_offer_failed")
         }, SessionDescription(SessionDescription.Type.OFFER, sdp))
@@ -409,7 +451,7 @@ class CallManager(
 
     // ---- audio route (owner 2026-12-02: Bluetooth headphones went silent once the call connected) --
 
-    private var speakerOn = false
+    private var speakerOn: Boolean? = null
     private var routeCallbackOn = false
 
     /** A headset connected/disconnected mid-call: pick the route again. */
@@ -426,15 +468,20 @@ class CallManager(
     private fun routeAudio() {
         val devs = try { audioManager.availableCommunicationDevices } catch (_: Exception) { return }
         fun first(vararg types: Int) = devs.firstOrNull { it.type in types }
-        val pick = if (speakerOn) first(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-        else first(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
+        val headset = first(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
             ?: first(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)
-            ?: first(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        // speakerOn null = automatic: headphones if any, else the loudspeaker for video (like WhatsApp)
+        // and the earpiece for a voice call. An explicit Altavoz tap overrides it.
+        val pick = when (speakerOn) {
+            true -> first(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+            false -> headset ?: first(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+            null -> headset ?: if (isVideo) first(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) else first(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        }
         if (pick != null) runCatching { audioManager.setCommunicationDevice(pick) }
     }
 
     private fun startAudioRoute() {
-        speakerOn = false
+        speakerOn = null
         routeAudio()
         if (!routeCallbackOn) {
             runCatching { audioManager.registerAudioDeviceCallback(deviceCallback, main) }
@@ -448,7 +495,7 @@ class CallManager(
             routeCallbackOn = false
         }
         runCatching { audioManager.clearCommunicationDevice() }
-        speakerOn = false
+        speakerOn = null
     }
 
     // ---- internals ---------------------------------------------------------------------------
@@ -468,6 +515,8 @@ class CallManager(
             }
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
                 attachReceiverCryptors()
+                val t = try { receiver?.track() } catch (_: Exception) { null }
+                if (t is VideoTrack) main.post { if (pc != null) _video.value = _video.value.copy(remote = t) }
             }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 when (newState) {
@@ -492,7 +541,119 @@ class CallManager(
         audioSource = src
         localAudio = track
         // Encrypt our outgoing audio frames. Until installMediaKey() runs, frames are dropped.
-        if (sender == null || !attachSenderCryptor(factory, sender)) fail("media_crypto_failed")
+        if (sender == null || !attachSenderCryptor(factory, sender)) { fail("media_crypto_failed"); return }
+        if (isVideo) addLocalVideo(factory, pc)
+    }
+
+    /**
+     * Opens the camera (front by default) and sends it, encrypted by the same FrameCryptor key as the
+     * audio. Without camera permission (or a camera) the call simply continues with voice only on our
+     * side -- we still receive the other side's video.
+     */
+    private fun addLocalVideo(factory: PeerConnectionFactory, pc: PeerConnection) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.CAMERA) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            _video.value = _video.value.copy(cameraOn = false)
+            return
+        }
+        try {
+            val eglCtx = egl?.eglBaseContext ?: return
+            val enumerator = Camera2Enumerator(appContext)
+            val names = enumerator.deviceNames
+            val name = names.firstOrNull { enumerator.isFrontFacing(it) } ?: names.firstOrNull() ?: return
+            val cap = enumerator.createCapturer(name, null) ?: return
+            val helper = SurfaceTextureHelper.create("FCyberCapture", eglCtx)
+            val src = factory.createVideoSource(false)
+            cap.initialize(helper, appContext, src.capturerObserver)
+            val track = factory.createVideoTrack("video0", src)
+            track.setEnabled(true)
+            val vSender = pc.addTrack(track, listOf("stream0"))
+            if (vSender == null || !attachSenderCryptor(factory, vSender)) {
+                // Never send video that is not end-to-end encrypted.
+                try { cap.dispose() } catch (_: Exception) {}
+                try { track.dispose() } catch (_: Exception) {}
+                try { src.dispose() } catch (_: Exception) {}
+                try { helper.dispose() } catch (_: Exception) {}
+                _video.value = _video.value.copy(cameraOn = false)
+                return
+            }
+            capturer = cap; captureHelper = helper; videoSource = src; localVideo = track
+            if (uiVisible) startCapture()
+            _video.value = _video.value.copy(local = track, cameraOn = true, front = enumerator.isFrontFacing(name))
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "camera failed: ${e.javaClass.simpleName}")
+            _video.value = _video.value.copy(cameraOn = false)
+        }
+    }
+
+    private fun startCapture() {
+        val cap = capturer ?: return
+        if (capturing || !_video.value.cameraOn) return
+        try { cap.startCapture(640, 480, 24); capturing = true } catch (_: Exception) {}
+    }
+
+    private fun stopCapture() {
+        val cap = capturer ?: return
+        if (!capturing) return
+        try { cap.stopCapture() } catch (_: Exception) {}
+        capturing = false
+    }
+
+    /** Camera on/off (the light goes off too, not just a black picture). */
+    fun setCameraEnabled(on: Boolean) {
+        if (capturer == null) return
+        _video.value = _video.value.copy(cameraOn = on)
+        localVideo?.setEnabled(on)
+        if (on && uiVisible) startCapture() else if (!on) stopCapture()
+    }
+
+    /** Front <-> back camera. */
+    fun switchCamera() {
+        val cap = capturer ?: return
+        try {
+            cap.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                    main.post { _video.value = _video.value.copy(front = isFrontCamera) }
+                }
+                override fun onCameraSwitchError(errorDescription: String?) {}
+            })
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Owner 2026-12-02 (privacy): the camera only runs while one of our screens is visible. Leaving
+     * the app pauses it (Android would cut it off in the background anyway); coming back resumes it.
+     * A COUNT of visible screens, not a flag: Android starts the new Activity before stopping the old
+     * one (e.g. MainActivity -> CallActivity), so a flag would wrongly pause the camera.
+     */
+    private fun applyUiVisibility() {
+        uiVisible = visibleScreens > 0
+        if (!isVideo) return
+        if (uiVisible) startCapture() else stopCapture()
+    }
+
+    companion object {
+        // Static: an Activity can start before the service has built the CallManager; its count still counts.
+        @Volatile private var visibleScreens = 0
+        @Volatile private var current: CallManager? = null
+
+        /** From each Activity's onStart (main thread). */
+        fun uiShown() {
+            visibleScreens++
+            current?.applyUiVisibility()
+        }
+
+        /** From each Activity's onStop (main thread). */
+        fun uiHidden() {
+            visibleScreens = maxOf(0, visibleScreens - 1)
+            current?.applyUiVisibility()
+        }
+    }
+
+    init {
+        current = this
+        uiVisible = visibleScreens > 0
     }
 
     private fun ensureKeyProvider(): FrameCryptorKeyProvider =
@@ -590,6 +751,11 @@ class CallManager(
         myShare?.fill(0); myShare = null
         remoteShare?.fill(0); remoteShare = null
         for (c in oldCryptors) try { c.setEnabled(false); c.dispose() } catch (_: Exception) {}
+        stopCapture()
+        val oldCap = capturer; val oldHelper = captureHelper; val oldVSrc = videoSource; val oldVTrack = localVideo
+        capturer = null; captureHelper = null; videoSource = null; localVideo = null
+        isVideo = false
+        _video.value = CallVideoUi()
         val oldPc = pc
         val oldAudio = localAudio
         val oldSrc = audioSource
@@ -600,6 +766,10 @@ class CallManager(
         try { oldPc?.dispose() } catch (_: Exception) {}
         try { oldAudio?.dispose() } catch (_: Exception) {}
         try { oldSrc?.dispose() } catch (_: Exception) {}
+        try { oldCap?.dispose() } catch (_: Exception) {}
+        try { oldVTrack?.dispose() } catch (_: Exception) {}
+        try { oldVSrc?.dispose() } catch (_: Exception) {}
+        try { oldHelper?.dispose() } catch (_: Exception) {}
         try { oldKp?.dispose() } catch (_: Exception) {}
         pendingRemoteIce.clear()
         remoteDescSet = false
@@ -612,9 +782,9 @@ class CallManager(
         main.post { onState(CallState.ENDED, null) }
     }
 
-    private fun audioOnlyConstraints() = MediaConstraints().apply {
+    private fun mediaConstraints() = MediaConstraints().apply {
         mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (isVideo) "true" else "false"))
     }
 
     // ICE candidate <-> payload: three newline-separated fields (sdpMid, sdpMLineIndex, candidate).

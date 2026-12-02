@@ -43,7 +43,7 @@ class CallActivity : ComponentActivity() {
         setContent {
             val ui by ChatForegroundService.callUi.collectAsState()
             var muted by remember { mutableStateOf(false) }
-            var speaker by remember { mutableStateOf(false) }
+            var speaker by remember { mutableStateOf(ChatForegroundService.currentCallManager?.video?.value?.video == true) }
             var peerName by remember { mutableStateOf("") }
             // Don't close on the very first IDLE (the state flow may still read IDLE for a moment right
             // as this launches); only close once we've actually seen the call active and then end.
@@ -80,11 +80,18 @@ class CallActivity : ComponentActivity() {
                         onHangup = { ChatForegroundService.currentCallManager?.hangup(); finish() },
                         onToggleMute = { muted = !muted; ChatForegroundService.currentCallManager?.setMuted(muted) },
                         onToggleSpeaker = { speaker = !speaker; ChatForegroundService.currentCallManager?.setSpeaker(speaker) },
+                        video = ChatForegroundService.currentCallManager?.video?.collectAsState()?.value ?: CallVideoUi(),
+                        eglContext = ChatForegroundService.currentCallManager?.eglContext,
+                        onToggleCamera = { ChatForegroundService.currentCallManager?.let { cm -> cm.setCameraEnabled(!cm.video.value.cameraOn) } },
+                        onSwitchCamera = { ChatForegroundService.currentCallManager?.switchCamera() },
                     )
                 }
             }
         }
     }
+
+    override fun onStart() { super.onStart(); CallManager.uiShown() }
+    override fun onStop() { CallManager.uiHidden(); super.onStop() }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)

@@ -49,6 +49,11 @@ fun CallScreen(
     onHangup: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    /** Video side of the call (owner 2026-12-02); default = voice call, unchanged layout. */
+    video: CallVideoUi = CallVideoUi(),
+    eglContext: org.webrtc.EglBase.Context? = null,
+    onToggleCamera: () -> Unit = {},
+    onSwitchCamera: () -> Unit = {},
 ) {
     val es = lang == "es"
     // A seconds counter once connected, so the call shows it is live.
@@ -61,13 +66,22 @@ fun CallScreen(
 
     val statusText = when (state) {
         CallState.OUTGOING -> if (es) "Llamando..." else "Calling..."
-        CallState.INCOMING -> if (es) "Te está llamando" else "Incoming call"
+        CallState.INCOMING -> if (video.video) (if (es) "Videollamada entrante" else "Incoming video call") else (if (es) "Te está llamando" else "Incoming call")
         CallState.CONNECTING -> if (es) "Conectando..." else "Connecting..."
         CallState.CONNECTED -> "%02d:%02d".format(seconds / 60, seconds % 60)
         else -> ""
     }
     val activeCall = state == CallState.CONNECTED || state == CallState.CONNECTING || state == CallState.OUTGOING
     val avatarChar = peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "📞"
+
+    if (video.video && eglContext != null && state != CallState.INCOMING) {
+        VideoCallLayout(
+            state = state, peerName = peerName, statusText = statusText, es = es, muted = muted, speaker = speaker,
+            video = video, eglContext = eglContext, onHangup = onHangup, onToggleMute = onToggleMute,
+            onToggleSpeaker = onToggleSpeaker, onToggleCamera = onToggleCamera, onSwitchCamera = onSwitchCamera,
+        )
+        return
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
@@ -151,6 +165,88 @@ fun CallScreen(
 }
 
 /**
+ * Video call (owner 2026-12-02): the other person full screen, yourself in a small box in the corner
+ * (mirrored with the front camera), name + timer on top, and the controls over the video at the
+ * bottom: camera on/off, flip camera, mute, speaker, hang up. Until their video arrives (or if their
+ * camera is off) the first letter of their name shows instead.
+ */
+@Composable
+private fun VideoCallLayout(
+    state: CallState,
+    peerName: String,
+    statusText: String,
+    es: Boolean,
+    muted: Boolean,
+    speaker: Boolean,
+    video: CallVideoUi,
+    eglContext: org.webrtc.EglBase.Context,
+    onHangup: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onToggleCamera: () -> Unit,
+    onSwitchCamera: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        val remote = video.remote
+        if (remote != null) {
+            CallVideoView(remote, eglContext, modifier = Modifier.fillMaxSize())
+        } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.size(132.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "🎥", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        }
+        val local = video.local
+        if (local != null && video.cameraOn) {
+            CallVideoView(
+                local, eglContext,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 16.dp).size(width = 108.dp, height = 152.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+                mirror = video.front,
+                overlay = true,
+            )
+        }
+        Column(modifier = Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 48.dp)) {
+            Text(peerName, style = MaterialTheme.typography.titleLarge, color = Color.White)
+            Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
+        }
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                CallRoundButton(
+                    emoji = if (video.cameraOn) "🎥" else "🚫",
+                    label = if (video.cameraOn) (if (es) "Cámara" else "Camera") else (if (es) "Encender" else "Turn on"),
+                    active = !video.cameraOn,
+                    onClick = onToggleCamera,
+                    lightLabel = true,
+                )
+                CallRoundButton(emoji = "🔄", label = if (es) "Girar" else "Flip", onClick = onSwitchCamera, lightLabel = true)
+                CallRoundButton(
+                    emoji = if (muted) "🔇" else "🎤",
+                    label = if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"),
+                    active = muted, onClick = onToggleMute, lightLabel = true,
+                )
+                CallRoundButton(
+                    emoji = if (speaker) "🔊" else "🔈", label = if (es) "Altavoz" else "Speaker",
+                    active = speaker, onClick = onToggleSpeaker, lightLabel = true,
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            CallRoundButton(
+                emoji = "📞", label = if (es) "Colgar" else "Hang up",
+                circleColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
+                onClick = onHangup, lightLabel = true,
+            )
+        }
+    }
+}
+
+/**
  * One round control button with a label beneath it, matching the WhatsApp call layout. [active] gives
  * the toggle buttons (speaker/mute) a filled look when on; [circleColor]/[contentColor] override the
  * circle for the coloured Accept (green) and Hang-up (red) buttons. Uses emoji glyphs on purpose, so
@@ -164,6 +260,8 @@ private fun CallRoundButton(
     active: Boolean = false,
     circleColor: Color? = null,
     contentColor: Color? = null,
+    /** White label, for buttons drawn over video. */
+    lightLabel: Boolean = false,
 ) {
     val bg = circleColor
         ?: if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
@@ -183,7 +281,7 @@ private fun CallRoundButton(
         Text(
             label,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (lightLabel) Color.White else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 8.dp),
         )
     }

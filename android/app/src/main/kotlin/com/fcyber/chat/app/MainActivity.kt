@@ -45,6 +45,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,10 @@ import kotlinx.coroutines.withTimeout
  * full wiring and the reasoning for not routing it through `:core:crypto`'s `Account` type.
  */
 class MainActivity : ComponentActivity() {
+    // Owner 2026-12-02: a video call's camera runs only while one of our screens is visible.
+    override fun onStart() { super.onStart(); CallManager.uiShown() }
+    override fun onStop() { CallManager.uiHidden(); super.onStop() }
+
     // Owner 2026-11-28: a tapped invite link (App Link https://.../add#CHAT1:... , or the
     // fcyberchat://add fallback) arrives as this Activity's intent. We stash the whole URL here --
     // the CHAT1 token is in the fragment -- and the composition adds the contact once the session
@@ -249,22 +254,42 @@ class MainActivity : ComponentActivity() {
             // and drives the call buttons through it; null until then. Its state is observed via
             // ChatForegroundService.onCallUi (wired in the same effect).
             var callManager by remember { mutableStateOf<CallManager?>(null) }
+            var pendingCallVideo by remember { mutableStateOf(false) }
+            fun hasPerm(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(context, p) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
             val callPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-            ) { granted ->
+                androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+            ) { _ ->
                 val p = pendingCallPeer
                 pendingCallPeer = null
-                if (granted && p != null) callManager?.startCall(p)
-                else if (!granted) sendError = if (lang == "es") "Se necesita permiso del micrófono para llamar" else "Microphone permission is needed to call"
+                // The mic is required; the camera is not (without it the video call still goes, our
+                // side just sends no picture).
+                if (hasPerm(android.Manifest.permission.RECORD_AUDIO) && p != null) callManager?.startCall(p, pendingCallVideo)
+                else sendError = if (lang == "es") "Se necesita permiso del micrófono para llamar" else "Microphone permission is needed to call"
             }
-            fun startCallWithPermission(peerUuid: String) {
-                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    callManager?.startCall(peerUuid)
+            /** Owner 2026-12-02: [video] = videollamada (1:1). */
+            fun startCallWithPermission(peerUuid: String, video: Boolean = false) {
+                val need = buildList {
+                    if (!hasPerm(android.Manifest.permission.RECORD_AUDIO)) add(android.Manifest.permission.RECORD_AUDIO)
+                    if (video && !hasPerm(android.Manifest.permission.CAMERA)) add(android.Manifest.permission.CAMERA)
+                }
+                if (need.isEmpty()) {
+                    callManager?.startCall(peerUuid, video)
                 } else {
                     pendingCallPeer = peerUuid
-                    callPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                    pendingCallVideo = video
+                    callPermLauncher.launch(need.toTypedArray())
+                }
+            }
+            // Answering a VIDEO call: ask for the camera first if needed; answer either way.
+            val acceptCamLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { _ -> callManager?.accept() }
+            fun acceptCall() {
+                if (callManager?.incomingIsVideo == true && !hasPerm(android.Manifest.permission.CAMERA)) {
+                    acceptCamLauncher.launch(android.Manifest.permission.CAMERA)
+                } else {
+                    callManager?.accept()
                 }
             }
             // The call-UI callbacks are static fields on the service (they must survive this Activity
@@ -516,7 +541,11 @@ class MainActivity : ComponentActivity() {
                         // Collapse ENDED to IDLE for the UI: the overlay hides and the call button
                         // reappears. callPeer is kept only while a call is live.
                         callState = if (st == CallState.ENDED) CallState.IDLE else st
-                        if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else { callPeer = p }
+                        if (callState == CallState.IDLE) { callPeer = null; callMuted = false; callSpeaker = false } else {
+                            // A video call starts on the loudspeaker (like WhatsApp): show the button as on.
+                            if (callPeer == null) callSpeaker = ChatForegroundService.currentCallManager?.video?.value?.video == true
+                            callPeer = p
+                        }
                     }
                     ChatForegroundService.onCallError = { msg ->
                         sendError = when {
@@ -658,10 +687,14 @@ class MainActivity : ComponentActivity() {
                                 lang = lang,
                                 muted = callMuted,
                                 speaker = callSpeaker,
-                                onAccept = { callManager?.accept() },
+                                onAccept = { acceptCall() },
                                 onHangup = { callManager?.hangup() },
                                 onToggleMute = { callMuted = !callMuted; callManager?.setMuted(callMuted) },
                                 onToggleSpeaker = { callSpeaker = !callSpeaker; callManager?.setSpeaker(callSpeaker) },
+                                video = callManager?.video?.collectAsState()?.value ?: CallVideoUi(),
+                                eglContext = callManager?.eglContext,
+                                onToggleCamera = { callManager?.let { cm -> cm.setCameraEnabled(!cm.video.value.cameraOn) } },
+                                onSwitchCamera = { callManager?.switchCamera() },
                             )
                         }
                     }
@@ -771,6 +804,9 @@ class MainActivity : ComponentActivity() {
                                         // Uses a phone emoji to avoid pulling in material-icons-extended (~33 MB).
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == false && callState == CallState.IDLE) {
                                             currentPeer?.let { p ->
+                                                IconButton(onClick = { startCallWithPermission(p, video = true) }) {
+                                                    Text("🎥", style = MaterialTheme.typography.titleLarge)
+                                                }
                                                 IconButton(onClick = { startCallWithPermission(p) }) {
                                                     Text("📞", style = MaterialTheme.typography.titleLarge)
                                                 }
