@@ -30,16 +30,25 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 74
-        versionName = "0.74.0-dev"
+        versionCode = 75
+        versionName = "0.75.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
         // android:testOnly="true", which real devices (and even `adb install` without `-t`)
         // refuse to install outside that IDE flow. This filter has the same size effect with none
         // of that side effect.
-        ndk {
-            abiFilters += "arm64-v8a"
+        // Owner 2026-12-01: a 32-bit phone (moto g play 2023, armeabi-v7a only) could not install the
+        // arm64-only APK. The ABI split below builds ONE APK PER ABI (each as small as the old
+        // arm64-only one) instead of a universal APK twice the size.
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 

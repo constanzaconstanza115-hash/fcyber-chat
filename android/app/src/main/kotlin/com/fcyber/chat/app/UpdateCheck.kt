@@ -17,6 +17,14 @@ object UpdateCheck {
     private val versionCodeRe = Regex("\"versionCode\"\\s*:\\s*(\\d+)")
     private val versionNameRe = Regex("\"versionName\"\\s*:\\s*\"([^\"]*)\"")
     private val urlRe = Regex("\"url\"\\s*:\\s*\"([^\"]*)\"")
+    // Owner 2026-12-01: the 32-bit (armeabi-v7a) build. Older apps' regex only matches "url" exactly.
+    private val urlV7aRe = Regex("\"url_v7a\"\\s*:\\s*\"([^\"]*)\"")
+
+    /** True on a phone that can only run 32-bit ARM code. */
+    private fun is32BitOnly(): Boolean {
+        val abis = android.os.Build.SUPPORTED_ABIS.toList()
+        return "arm64-v8a" !in abis && "armeabi-v7a" in abis
+    }
 
     fun fetch(): UpdateInfo? {
         return try {
@@ -28,7 +36,8 @@ object UpdateCheck {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             val versionCode = versionCodeRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
             val versionName = versionNameRe.find(text)?.groupValues?.get(1) ?: return null
-            val url = urlRe.find(text)?.groupValues?.get(1) ?: return null
+            val url = (if (is32BitOnly()) urlV7aRe.find(text)?.groupValues?.get(1) else null)
+                ?: urlRe.find(text)?.groupValues?.get(1) ?: return null
             if (!url.startsWith("https://")) return null
             UpdateInfo(versionCode, versionName, url)
         } catch (_: Exception) {
