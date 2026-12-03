@@ -20,6 +20,8 @@ enum class AccentColor(val id: String, val dark: Color, val light: Color) {
     PURPLE("purple", Color(0xFFB18CFF), Color(0xFF7B4FD1)),
     GREEN("green", Color(0xFF7ED99A), Color(0xFF1E8A56)),
     ORANGE("orange", Color(0xFFFF9F6B), Color(0xFFD1703A)),
+    /** Owner 2026-12-02: neon cyan on deep navy (dark) / on a pale blue-grey (light) -- the owner's design. */
+    NEON("neon", Color(0xFF00E0F0), Color(0xFF0891A6)),
     ;
 
     companion object {
@@ -49,7 +51,57 @@ private val OnSurfaceLight = Color(0xFF1A1F29)
 private val OnSurfaceVariantLight = Color(0xFF6B7280)
 private val OnAccentLight = Color(0xFFFFFFFF)
 
-private fun darkScheme(accent: AccentColor) = darkColorScheme(
+// "FCyber" neon look (owner's design 2026-12-02): flat deep navy, slightly lighter navy for the
+// search pill / avatars / FAB, cyan accent. Light mode keeps the same structure on pale blue-grey.
+private fun neonDark() = darkColorScheme(
+    primary = AccentColor.NEON.dark,
+    onPrimary = Color(0xFF00141A),
+    primaryContainer = Color(0xFF1C2A3B),
+    onPrimaryContainer = Color(0xFFEAF6FA),
+    secondary = Color(0xFF6FA8C8),
+    onSecondary = Color(0xFF0B1620),
+    secondaryContainer = Color(0xFF1C2A3B),
+    onSecondaryContainer = Color(0xFF9FD8E6),
+    background = Color(0xFF0E1824),
+    onBackground = Color(0xFFEFF4F8),
+    surface = Color(0xFF0E1824),
+    onSurface = Color(0xFFEFF4F8),
+    surfaceVariant = Color(0xFF1A2737),
+    onSurfaceVariant = Color(0xFF8FA3B8),
+    surfaceContainer = Color(0xFF111D2B),
+    surfaceContainerHigh = Color(0xFF16222F),
+    surfaceContainerHighest = Color(0xFF1A2737),
+    surfaceContainerLow = Color(0xFF0F1A27),
+    outline = Color(0xFF24344A),
+    outlineVariant = Color(0xFF1C2A3B),
+    error = Color(0xFFFF5C7A),
+)
+
+private fun neonLight() = lightColorScheme(
+    primary = AccentColor.NEON.light,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD5E7F0),
+    onPrimaryContainer = Color(0xFF0E1824),
+    secondary = Color(0xFF3F7F9E),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD5E7F0),
+    onSecondaryContainer = Color(0xFF0E3A4A),
+    background = Color(0xFFF1F6F9),
+    onBackground = Color(0xFF0E1824),
+    surface = Color(0xFFF1F6F9),
+    onSurface = Color(0xFF0E1824),
+    surfaceVariant = Color(0xFFE0EBF2),
+    onSurfaceVariant = Color(0xFF55687A),
+    surfaceContainer = Color(0xFFE7F0F5),
+    surfaceContainerHigh = Color(0xFFE2ECF2),
+    surfaceContainerHighest = Color(0xFFE0EBF2),
+    surfaceContainerLow = Color(0xFFEDF4F8),
+    outline = Color(0xFFC6D6E1),
+    outlineVariant = Color(0xFFD9E5EC),
+    error = Color(0xFFD1453A),
+)
+
+private fun darkScheme(accent: AccentColor) = if (accent == AccentColor.NEON) neonDark() else darkColorScheme(
     primary = accent.dark,
     onPrimary = OnAccentDark,
     background = BgDark,
@@ -62,7 +114,7 @@ private fun darkScheme(accent: AccentColor) = darkColorScheme(
     error = Color(0xFFF97066),
 )
 
-private fun lightScheme(accent: AccentColor) = lightColorScheme(
+private fun lightScheme(accent: AccentColor) = if (accent == AccentColor.NEON) neonLight() else lightColorScheme(
     primary = accent.light,
     onPrimary = OnAccentLight,
     background = BgLight,

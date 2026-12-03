@@ -53,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -780,7 +782,15 @@ class MainActivity : ComponentActivity() {
                                 // }
                                 TopAppBar(
                                     title = {
-                                        Text(
+                                        // Owner's design 2026-12-02: on the home screen, the shield + "FCyber Chat".
+                                        if (screen == "home") {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                NeonIcons.Shield?.let {
+                                                    Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(30.dp))
+                                                }
+                                                Text("FCyber Chat", modifier = Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleLarge)
+                                            }
+                                        } else Text(
                                             when (screen) {
                                                 "qr" -> "QR"
                                                 "settings" -> "Ajustes"
@@ -819,6 +829,11 @@ class MainActivity : ComponentActivity() {
                                         // Chat-list three-dot menu (WhatsApp-style): All/Groups/Direct
                                         // filter + New group, so they do not crowd the screen.
                                         if (screen == "home") {
+                                            Text(
+                                                "v" + BuildConfig.VERSION_CODE,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                             IconButton(onClick = { chatMenuOpen = true }) {
                                                 Icon(Icons.Filled.MoreVert, contentDescription = if (lang == "es") "Opciones" else "Options")
                                             }
@@ -890,7 +905,7 @@ class MainActivity : ComponentActivity() {
                                 // Just the add-contact FAB now; "New group" lives in the top-bar
                                 // three-dot menu (owner feedback: the big floating button, and later
                                 // the chip row, crowded the screen).
-                                FloatingActionButton(onClick = {
+                                FloatingActionButton(shape = androidx.compose.foundation.shape.CircleShape, onClick = {
                                     scanError = null
                                     scanAttempt += 1
                                     qrTab = 1 // open the QR screen straight on the Escanear tab
@@ -1338,12 +1353,19 @@ class MainActivity : ComponentActivity() {
                                     // Tor, whose first circuit takes ~10-25 s, so show "Conectando por
                                     // Tor…" meanwhile instead of looking frozen. Hidden once Ready.
                                     if (relayState != RelayState.Ready) {
-                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                                        // Owner's design 2026-12-02: a small glowing dot + the status, no banner.
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            androidx.compose.foundation.layout.Box(
+                                                Modifier.size(9.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f), androidx.compose.foundation.shape.CircleShape),
+                                            )
                                             Text(
                                                 relayStatusLabel(),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                                modifier = Modifier.padding(start = 10.dp),
                                             )
                                         }
                                     }

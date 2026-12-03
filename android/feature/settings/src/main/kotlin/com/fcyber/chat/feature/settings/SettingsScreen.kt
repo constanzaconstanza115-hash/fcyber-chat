@@ -41,6 +41,8 @@ private val ACCENT_SWATCHES: List<Pair<String, Color>> = listOf(
     "purple" to Color(0xFFB18CFF),
     "green" to Color(0xFF7ED99A),
     "orange" to Color(0xFFFF9F6B),
+    // Owner 2026-12-02: "FCyber" neon cyan on deep navy (its own dark AND light look, see :app Theme.kt).
+    "neon" to Color(0xFF00E0F0),
 )
 
 /** State-in/callbacks-out, same as every other A9 screen -- `:app` persists via `ProfileStore` and applies the real theme. */

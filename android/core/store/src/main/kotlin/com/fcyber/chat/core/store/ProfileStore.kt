@@ -4,7 +4,7 @@ import com.fcyber.chat.core.wire.Primitives.isValidAlias
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 val VALID_THEME_MODES = setOf("dark", "light", "auto")
-val VALID_ACCENTS = setOf("teal", "blue", "purple", "green", "orange")
+val VALID_ACCENTS = setOf("teal", "blue", "purple", "green", "orange", "neon")
 
 /** The owner's own onboarding choices: alias, UI language ("en"/"es"), disappear TTL (20 or 30s), appearance. */
 class Profile(val ownAlias: String, val lang: String, val ttlSeconds: Int, val themeMode: String, val accent: String)

@@ -68,14 +68,20 @@ fun ChatListScreen(
     // it used to appear only past 5 contacts). Rounded "pill" with a magnifier, like WhatsApp. The
     // filtering is purely in memory on the device -- nothing is sent anywhere.
     if (items.isNotEmpty()) {
-        OutlinedTextField(
+        // Owner's design 2026-12-02: a filled pill, no outline.
+        androidx.compose.material3.TextField(
             value = busqueda,
             onValueChange = { busqueda = it },
             placeholder = { Text(if (lang == "es") "Buscar" else "Search") },
-            leadingIcon = { Text("🔍") },
             singleLine = true,
             shape = CircleShape,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
 
@@ -92,19 +98,19 @@ fun ChatListScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
-                    // A group gets a rounded-square avatar in a secondary tint so it reads apart from
-                    // the round, primary-tinted 1:1 avatars at a glance.
-                    color = if (item.isGroup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                    shape = if (item.isGroup) RoundedCornerShape(12.dp) else CircleShape,
-                    modifier = Modifier.size(48.dp),
+                    // Owner's design 2026-12-02: a dark (surfaceVariant) avatar with the initial in a
+                    // per-contact color. A group keeps the rounded square so it reads apart.
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = if (item.isGroup) RoundedCornerShape(14.dp) else CircleShape,
+                    modifier = Modifier.size(54.dp),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                         Text(
                             item.alias.take(1).uppercase(),
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
-                            color = if (item.isGroup) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.titleMedium,
+                            color = avatarInitialColor(item.peerUuid),
+                            style = MaterialTheme.typography.headlineSmall,
                         )
                     }
                 }
@@ -150,11 +156,15 @@ fun ChatListScreen(
                     }
                 }
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 70.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
         }
     }
 }
+
+/** Owner's design 2026-12-02: each contact's initial in its own soft color, stable per contact. */
+private val AVATAR_COLORS = listOf(
+    androidx.compose.ui.graphics.Color(0xFF7FD3F0), androidx.compose.ui.graphics.Color(0xFFF2967E),
+    androidx.compose.ui.graphics.Color(0xFF9BE3B0), androidx.compose.ui.graphics.Color(0xFFC6A8FF),
+    androidx.compose.ui.graphics.Color(0xFFFFD27A), androidx.compose.ui.graphics.Color(0xFF7FB0FF),
+)
+
+private fun avatarInitialColor(key: String) = AVATAR_COLORS[(key.hashCode() and 0x7fffffff) % AVATAR_COLORS.size]
