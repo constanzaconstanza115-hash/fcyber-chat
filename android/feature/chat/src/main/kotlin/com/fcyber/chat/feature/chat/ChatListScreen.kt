@@ -109,7 +109,7 @@ fun ChatListScreen(
                             item.alias.take(1).uppercase(),
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
-                            color = avatarInitialColor(item.peerUuid),
+                            color = avatarInitialColor(item.alias),
                             style = MaterialTheme.typography.headlineSmall,
                         )
                     }
@@ -160,11 +160,25 @@ fun ChatListScreen(
     }
 }
 
-/** Owner's design 2026-12-02: each contact's initial in its own soft color, stable per contact. */
-private val AVATAR_COLORS = listOf(
-    androidx.compose.ui.graphics.Color(0xFF7FD3F0), androidx.compose.ui.graphics.Color(0xFFF2967E),
-    androidx.compose.ui.graphics.Color(0xFF9BE3B0), androidx.compose.ui.graphics.Color(0xFFC6A8FF),
-    androidx.compose.ui.graphics.Color(0xFFFFD27A), androidx.compose.ui.graphics.Color(0xFF7FB0FF),
+/**
+ * Owner 2026-12-02: the initial's color comes from the LETTER, like a phone's contact list -- every
+ * name starting with the same letter has the same color. Accents are folded (Á -> A, Ñ -> N); a digit
+ * or symbol gets a neutral grey.
+ */
+private val LETTER_COLORS = listOf(
+    androidx.compose.ui.graphics.Color(0xFF7FD3F0), // cyan
+    androidx.compose.ui.graphics.Color(0xFFF2967E), // salmon
+    androidx.compose.ui.graphics.Color(0xFF9BE3B0), // green
+    androidx.compose.ui.graphics.Color(0xFFC6A8FF), // lilac
+    androidx.compose.ui.graphics.Color(0xFFFFD27A), // amber
+    androidx.compose.ui.graphics.Color(0xFF7FB0FF), // blue
+    androidx.compose.ui.graphics.Color(0xFFFF9EC7), // pink
+    androidx.compose.ui.graphics.Color(0xFF8FE3D8), // teal
 )
 
-private fun avatarInitialColor(key: String) = AVATAR_COLORS[(key.hashCode() and 0x7fffffff) % AVATAR_COLORS.size]
+private fun avatarInitialColor(name: String): androidx.compose.ui.graphics.Color {
+    val c = java.text.Normalizer.normalize(name.trim().take(1), java.text.Normalizer.Form.NFD)
+        .firstOrNull()?.uppercaseChar() ?: return androidx.compose.ui.graphics.Color(0xFF9AA8B6)
+    if (c !in 'A'..'Z') return androidx.compose.ui.graphics.Color(0xFF9AA8B6)
+    return LETTER_COLORS[(c - 'A') % LETTER_COLORS.size]
+}
