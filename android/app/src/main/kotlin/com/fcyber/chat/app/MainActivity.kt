@@ -680,6 +680,13 @@ class MainActivity : ComponentActivity() {
                                 dismissOnClickOutside = false,
                             ),
                         ) {
+                            // Owner-reported 2026-12-02 (logcat on the A33): this dialog window was laid out
+                            // full-width but WRAP-height, so the video views got height 0 and never received
+                            // a surface ("EglRenderer: Dropping frame - No surface"). Force it full screen.
+                            val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                            androidx.compose.runtime.SideEffect {
+                                dialogWindow?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                            }
                             val callName = contacts.firstOrNull { it.peerUuid == callPeer }?.alias ?: (callPeer ?: "")
                             CallScreen(
                                 state = callState,
@@ -804,12 +811,9 @@ class MainActivity : ComponentActivity() {
                                         // Uses a phone emoji to avoid pulling in material-icons-extended (~33 MB).
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == false && callState == CallState.IDLE) {
                                             currentPeer?.let { p ->
-                                                IconButton(onClick = { startCallWithPermission(p, video = true) }) {
-                                                    Text("🎥", style = MaterialTheme.typography.titleLarge)
-                                                }
-                                                IconButton(onClick = { startCallWithPermission(p) }) {
-                                                    Text("📞", style = MaterialTheme.typography.titleLarge)
-                                                }
+                                                // Owner 2026-12-02: same neon style as the call buttons.
+                                                NeonTopButton(NeonIcons.Videocam, "🎥", "Videollamada") { startCallWithPermission(p, video = true) }
+                                                NeonTopButton(NeonIcons.Call, "📞", "Llamar") { startCallWithPermission(p) }
                                             }
                                         }
                                         // Chat-list three-dot menu (WhatsApp-style): All/Groups/Direct

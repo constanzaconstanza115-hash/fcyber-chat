@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -118,46 +127,25 @@ fun CallScreen(
             }
             Spacer(Modifier.weight(1f))
 
-            // In-call controls (speaker / mute) once the call is up or being set up.
-            if (activeCall) {
-                Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                    CallRoundButton(
-                        emoji = if (speaker) "🔊" else "🔈",
-                        label = if (es) "Altavoz" else "Speaker",
-                        active = speaker,
-                        onClick = onToggleSpeaker,
-                    )
-                    CallRoundButton(
-                        emoji = if (muted) "🔇" else "🎤",
-                        label = if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"),
-                        active = muted,
-                        onClick = onToggleMute,
-                    )
-                }
-                Spacer(Modifier.height(28.dp))
-            }
-
-            // Answer / hang-up row.
-            Row(horizontalArrangement = Arrangement.spacedBy(56.dp)) {
+            // Owner 2026-12-02: the neon "dock" buttons (same as the video call), one capsule at the bottom.
+            NeonDock {
                 if (state == CallState.INCOMING) {
-                    CallRoundButton(
-                        emoji = "📞",
-                        label = if (es) "Aceptar" else "Accept",
-                        circleColor = Color(0xFF2FA84F),
-                        contentColor = Color.White,
-                        onClick = onAccept,
-                    )
+                    NeonCallButton(NeonIcons.Call, "📞", if (es) "Aceptar" else "Accept", accent = NEON_GREEN, onClick = onAccept)
+                    NeonCallButton(NeonIcons.CallEnd, "📞", if (es) "Rechazar" else "Decline", accent = NEON_RED, hangup = true, onClick = onHangup)
+                } else {
+                    if (activeCall) {
+                        NeonCallButton(
+                            if (muted) NeonIcons.MicOff else NeonIcons.Mic, if (muted) "🔇" else "🎤",
+                            if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"),
+                            active = !muted, onClick = onToggleMute,
+                        )
+                        NeonCallButton(
+                            if (speaker) NeonIcons.VolumeUp else NeonIcons.VolumeOff, if (speaker) "🔊" else "🔈",
+                            if (es) "Altavoz" else "Speaker", active = speaker, onClick = onToggleSpeaker,
+                        )
+                    }
+                    NeonCallButton(NeonIcons.CallEnd, "📞", if (es) "Colgar" else "Hang up", accent = NEON_RED, hangup = true, onClick = onHangup)
                 }
-                CallRoundButton(
-                    emoji = "📞",
-                    label = when (state) {
-                        CallState.INCOMING -> if (es) "Rechazar" else "Decline"
-                        else -> if (es) "Colgar" else "Hang up"
-                    },
-                    circleColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                    onClick = onHangup,
-                )
             }
             Spacer(Modifier.height(48.dp))
         }
@@ -166,9 +154,10 @@ fun CallScreen(
 
 /**
  * Video call (owner 2026-12-02): the other person full screen, yourself in a small box in the corner
- * (mirrored with the front camera), name + timer on top, and the controls over the video at the
- * bottom: camera on/off, flip camera, mute, speaker, hang up. Until their video arrives (or if their
- * camera is off) the first letter of their name shows instead.
+ * (mirrored with the front camera). Owner asked the same day: ALL buttons in one row at the very
+ * bottom (hang-up included, like WhatsApp), and once the call is connected they hide after 5 seconds;
+ * a tap anywhere shows them again for another 5 seconds. Until their video arrives the first letter of
+ * their name shows instead.
  */
 @Composable
 private fun VideoCallLayout(
@@ -186,103 +175,187 @@ private fun VideoCallLayout(
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    var showControls by remember { mutableStateOf(true) }
+    var touches by remember { mutableStateOf(0) }
+    // Hide 5 s after the last touch, only once the call is connected (while ringing they stay).
+    LaunchedEffect(showControls, touches, state) {
+        if (showControls && state == CallState.CONNECTED) {
+            delay(5_000)
+            showControls = false
+        }
+    }
+    fun touched(action: () -> Unit): () -> Unit = { touches++; action() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+            ) { showControls = !showControls; touches++ },
+    ) {
         val remote = video.remote
-        if (remote != null) {
-            CallVideoView(remote, eglContext, modifier = Modifier.fillMaxSize())
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val local = video.local?.takeIf { video.cameraOn }
+        // Owner 2026-12-02: double-tap the small box to swap who is full screen (again to swap back),
+        // and drag it anywhere. Without our own picture there is nothing to swap.
+        var swapped by remember { mutableStateOf(false) }
+        if (local == null) swapped = false
+        val big = if (swapped) local else remote
+        val small = if (swapped) remote else local
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val boxW = 104.dp; val boxH = 148.dp; val margin = 12.dp
+            val maxX = with(density) { (maxWidth - boxW - margin).toPx() }
+            val maxY = with(density) { (maxHeight - boxH - margin).toPx() }
+            val minPx = with(density) { margin.toPx() }
+            // Starts top-right, under the status bar area.
+            var pos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(maxX, with(density) { 56.dp.toPx() })) }
+
+            if (big != null) {
+                CallVideoView(big, eglContext, modifier = Modifier.fillMaxSize(), mirror = swapped && video.front)
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.size(132.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "🎥", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
+            if (small != null) {
                 Box(
-                    modifier = Modifier.size(132.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }
+                        .size(width = boxW, height = boxH)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                pos = androidx.compose.ui.geometry.Offset(
+                                    (pos.x + drag.x).coerceIn(minPx, maxOf(minPx, maxX)),
+                                    (pos.y + drag.y).coerceIn(minPx, maxOf(minPx, maxY)),
+                                )
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { swapped = !swapped })
+                        },
                 ) {
-                    Text(peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "🎥", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    CallVideoView(small, eglContext, modifier = Modifier.fillMaxSize(), mirror = !swapped && video.front)
                 }
             }
         }
-        val local = video.local
-        if (local != null && video.cameraOn) {
-            CallVideoView(
-                local, eglContext,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 16.dp).size(width = 108.dp, height = 152.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
-                mirror = video.front,
-                overlay = true,
-            )
-        }
-        Column(modifier = Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 48.dp)) {
-            Text(peerName, style = MaterialTheme.typography.titleLarge, color = Color.White)
-            Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
-        }
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showControls,
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                CallRoundButton(
-                    emoji = if (video.cameraOn) "🎥" else "🚫",
-                    label = if (video.cameraOn) (if (es) "Cámara" else "Camera") else (if (es) "Encender" else "Turn on"),
-                    active = !video.cameraOn,
-                    onClick = onToggleCamera,
-                    lightLabel = true,
-                )
-                CallRoundButton(emoji = "🔄", label = if (es) "Girar" else "Flip", onClick = onSwitchCamera, lightLabel = true)
-                CallRoundButton(
-                    emoji = if (muted) "🔇" else "🎤",
-                    label = if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"),
-                    active = muted, onClick = onToggleMute, lightLabel = true,
-                )
-                CallRoundButton(
-                    emoji = if (speaker) "🔊" else "🔈", label = if (es) "Altavoz" else "Speaker",
-                    active = speaker, onClick = onToggleSpeaker, lightLabel = true,
-                )
+            Column(modifier = Modifier.statusBarsPadding().padding(start = 16.dp, top = 12.dp)) {
+                Text(peerName, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
             }
-            Spacer(Modifier.height(24.dp))
-            CallRoundButton(
-                emoji = "📞", label = if (es) "Colgar" else "Hang up",
-                circleColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
-                onClick = onHangup, lightLabel = true,
-            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showControls,
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            NeonDock {
+                NeonCallButton(
+                    if (video.cameraOn) NeonIcons.Videocam else NeonIcons.VideocamOff, if (video.cameraOn) "🎥" else "🚫",
+                    if (es) "Cámara" else "Camera", active = video.cameraOn, onClick = touched(onToggleCamera),
+                )
+                NeonCallButton(NeonIcons.Flip, "🔄", if (es) "Girar" else "Flip", onClick = touched(onSwitchCamera))
+                NeonCallButton(
+                    if (muted) NeonIcons.MicOff else NeonIcons.Mic, if (muted) "🔇" else "🎤",
+                    if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"),
+                    active = !muted, onClick = touched(onToggleMute),
+                )
+                NeonCallButton(
+                    if (speaker) NeonIcons.VolumeUp else NeonIcons.VolumeOff, if (speaker) "🔊" else "🔈",
+                    if (es) "Altavoz" else "Speaker", active = speaker, onClick = touched(onToggleSpeaker),
+                )
+                NeonCallButton(NeonIcons.CallEnd, "📞", if (es) "Colgar" else "Hang up", accent = NEON_RED, hangup = true, onClick = onHangup)
+            }
         }
     }
 }
 
+private val NEON_CYAN = Color(0xFF00F0FF)
+private val NEON_RED = Color(0xFFFF2A55)
+private val NEON_GREEN = Color(0xFF2BFF88)
+
 /**
- * One round control button with a label beneath it, matching the WhatsApp call layout. [active] gives
- * the toggle buttons (speaker/mute) a filled look when on; [circleColor]/[contentColor] override the
- * circle for the coloured Accept (green) and Hang-up (red) buttons. Uses emoji glyphs on purpose, so
- * the app never has to pull in material-icons-extended (~33 MB) just for a handful of call icons.
+ * Owner's design 2026-12-02: a dark glass capsule with a cyan neon edge and glow, holding the call
+ * buttons in one row at the bottom (voice and video calls alike).
  */
 @Composable
-private fun CallRoundButton(
-    emoji: String,
+private fun NeonDock(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp)
+    Box(
+        modifier = Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 20.dp)
+            .fillMaxWidth()
+            .shadow(20.dp, shape, ambientColor = NEON_CYAN, spotColor = NEON_CYAN)
+            .clip(shape)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF132030).copy(alpha = 0.92f), Color(0xFF09101A).copy(alpha = 0.96f)),
+                ),
+            )
+            .border(1.5.dp, NEON_CYAN.copy(alpha = 0.7f), shape)
+            .padding(vertical = 14.dp, horizontal = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+/** One neon round button: icon in a ringed circle, label under it. [active] = lit; [hangup] = red. */
+@Composable
+private fun NeonCallButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    fallback: String,
     label: String,
+    active: Boolean = true,
+    hangup: Boolean = false,
+    accent: Color = NEON_CYAN,
     onClick: () -> Unit,
-    active: Boolean = false,
-    circleColor: Color? = null,
-    contentColor: Color? = null,
-    /** White label, for buttons drawn over video. */
-    lightLabel: Boolean = false,
 ) {
-    val bg = circleColor
-        ?: if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-    val fg = contentColor
-        ?: if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val bg = when {
+        hangup -> accent.copy(alpha = 0.25f)
+        active -> accent.copy(alpha = 0.15f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val stroke = if (active || hangup) accent else Color.Gray.copy(alpha = 0.5f)
+    val tint = if (hangup || accent != NEON_CYAN) accent else Color.White
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
         Box(
-            modifier = Modifier
-                .size(68.dp)
-                .clip(CircleShape)
-                .background(bg)
-                .clickable(onClick = onClick),
+            modifier = Modifier.size(48.dp).clip(CircleShape).background(bg).border(1.5.dp, stroke, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(emoji, fontSize = 26.sp)
+            if (icon != null) {
+                androidx.compose.material3.Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+            } else {
+                Text(fallback, fontSize = 20.sp)
+            }
         }
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (lightLabel) Color.White else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
     }
 }

@@ -70,7 +70,9 @@ fun CallVideoView(
     @Suppress("UNUSED_PARAMETER") overlay: Boolean = false,
 ) {
     val context = LocalContext.current
-    val view = remember(eglContext) { TextureVideoView(context, eglContext) }
+    // One view for the life of this composable (never re-created on recomposition: AndroidView only
+    // ever shows the FIRST view its factory returned).
+    val view = remember { TextureVideoView(context, eglContext) }
     DisposableEffect(view) {
         onDispose { view.releaseRenderer() }
     }

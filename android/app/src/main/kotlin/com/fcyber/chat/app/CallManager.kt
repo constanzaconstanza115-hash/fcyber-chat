@@ -149,7 +149,11 @@ class CallManager(
     /** Observed by the call screen to draw the video. */
     val video: StateFlow<CallVideoUi> = _video
     /** The GL context the video views must share with the encoder/decoder; null until the first call. */
-    val eglContext: EglBase.Context? get() = egl?.eglBaseContext
+    // Owner-reported 2026-12-02 (logcat): EglBase.eglBaseContext returns a NEW wrapper object on every
+    // call, so the video views (keyed on it) were recreated on every recomposition -- the visible view
+    // got released and the frames went to a view that was never on screen ("No surface"). Cached once.
+    @Volatile private var eglCtxCached: EglBase.Context? = null
+    val eglContext: EglBase.Context? get() = eglCtxCached
     /** True while an INCOMING call's offer carries video (so the ring screen can say "Videollamada"). */
     val incomingIsVideo: Boolean get() = isVideo
     private var localAudio: AudioTrack? = null
@@ -188,7 +192,7 @@ class CallManager(
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
             .createAudioDeviceModule()
-        val egl = EglBase.create().also { this.egl = it }
+        val egl = EglBase.create().also { this.egl = it; eglCtxCached = it.eglBaseContext }
         val f = PeerConnectionFactory.builder()
             .setOptions(PeerConnectionFactory.Options())
             .setAudioDeviceModule(adm)
