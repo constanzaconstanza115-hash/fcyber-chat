@@ -396,6 +396,12 @@ class CallManager(
                 remoteDescSet = true
                 drainRemoteIce()
                 attachReceiverCryptors()
+                if (isVideo) factory?.let { preferVp8(it, pc) }
+                // The callee's remote video track exists as soon as the offer is applied.
+                if (isVideo) pc.receivers.firstOrNull { (it.track() as? VideoTrack) != null }?.let { r ->
+                    val t = r.track() as VideoTrack
+                    main.post { if (this@CallManager.pc != null) _video.value = _video.value.copy(remote = t) }
+                }
                 pc.createAnswer(object : SdpAdapter() {
                     override fun onCreateSuccess(answer: SessionDescription) {
                         pc.setLocalDescription(SdpAdapter(), answer)
@@ -417,7 +423,13 @@ class CallManager(
         if (!installMediaKey(CallMediaCrypto.deriveKey(mine, theirs, id))) return fail("media_key_failed")
         post(CallState.CONNECTING)
         pc.setRemoteDescription(object : SdpAdapter() {
-            override fun onSetSuccess() { remoteDescSet = true; drainRemoteIce(); attachReceiverCryptors() }
+            override fun onSetSuccess() {
+                remoteDescSet = true; drainRemoteIce(); attachReceiverCryptors()
+                if (isVideo) pc.receivers.firstOrNull { (it.track() as? VideoTrack) != null }?.let { r ->
+                    val t = r.track() as VideoTrack
+                    main.post { if (this@CallManager.pc != null) _video.value = _video.value.copy(remote = t) }
+                }
+            }
             override fun onSetFailure(error: String?) = fail("set_answer_failed")
         }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
     }
@@ -542,7 +554,28 @@ class CallManager(
         localAudio = track
         // Encrypt our outgoing audio frames. Until installMediaKey() runs, frames are dropped.
         if (sender == null || !attachSenderCryptor(factory, sender)) { fail("media_crypto_failed"); return }
-        if (isVideo) addLocalVideo(factory, pc)
+        if (isVideo) { addLocalVideo(factory, pc); preferVp8(factory, pc) }
+    }
+
+    /**
+     * Video codec = VP8 first (owner-reported 2026-12-02: no remote picture on v82). The end-to-end
+     * FrameCryptor layer is most reliable on VP8, and every phone has a software VP8 codec, so it no
+     * longer depends on each brand's hardware H.264 encoder. Applied to every video transceiver: ours
+     * (caller) and the one created from the offer (callee, before answering). Best effort.
+     */
+    private fun preferVp8(factory: PeerConnectionFactory, pc: PeerConnection) {
+        try {
+            val caps = factory.getRtpSenderCapabilities(org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs ?: return
+            val vp8 = caps.filter { it.name.equals("VP8", ignoreCase = true) }
+            if (vp8.isEmpty()) return
+            val rest = caps.filter { c -> c.name.equals("rtx", true) || c.name.equals("red", true) || c.name.equals("ulpfec", true) }
+            val ordered = vp8 + rest
+            for (t in pc.transceivers) {
+                if (t.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO) t.setCodecPreferences(ordered)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "codec prefs: ${e.javaClass.simpleName}")
+        }
     }
 
     /**
