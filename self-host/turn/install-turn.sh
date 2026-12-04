@@ -72,9 +72,9 @@ denied-peer-ip=192.168.0.0-192.168.255.255
 denied-peer-ip=::1
 denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
-# voice only: cap bandwidth per session and sessions per user
+# cap bandwidth per session; sessions per user: a group call (8 people, mesh) needs up to 7 links x 3 transports = 21 (owner 2026-12-03: 4 left group calls stuck "conectando")
 max-bps=256000
-user-quota=4
+user-quota=30
 total-quota=200
 stale-nonce=600
 # no logs at all
