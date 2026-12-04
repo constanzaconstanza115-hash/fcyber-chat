@@ -92,6 +92,17 @@ class GroupCallManager(
         var connected = false
     }
     private val links = HashMap<String, Link>()
+    /** Owner 2026-12-03: someone was actually connected at some point -- being left alone then ends the call. */
+    private var hadPeers = false
+    private val dropTimers = HashMap<String, Runnable>()
+
+    /** Removes [peer]; if that leaves us alone in a call that had people, the call ends (like WhatsApp). */
+    private fun peerGone(peer: String) {
+        dropTimers.remove(peer)?.let { main.removeCallbacks(it) }
+        closeLink(peer)
+        if (state == GroupCallUi.State.ACTIVE && links.isEmpty() && hadPeers) { endLocal(); return }
+        publish()
+    }
 
     val state: GroupCallUi.State get() = _ui.value.state
 
@@ -183,10 +194,8 @@ class GroupCallManager(
             }
             GroupCallWire.Kind.LEAVE -> {
                 if (!sameCall) return@onMain
-                closeLink(from)
-                if (state == GroupCallUi.State.RINGING && from == inviter && links.isEmpty()) endLocal()
-                else if (state == GroupCallUi.State.ACTIVE && links.isEmpty()) main.postDelayed(aloneTimeout, ALONE_TIMEOUT_MS)
-                publish()
+                if (state == GroupCallUi.State.RINGING && from == inviter && links.isEmpty()) { endLocal(); return@onMain }
+                peerGone(from)
             }
         }
     }
@@ -267,9 +276,20 @@ class GroupCallManager(
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 main.post {
                     when (newState) {
-                        PeerConnection.PeerConnectionState.CONNECTED -> { l.connected = true; publish() }
+                        PeerConnection.PeerConnectionState.CONNECTED -> {
+                            dropTimers.remove(peer)?.let { main.removeCallbacks(it) }
+                            l.connected = true; hadPeers = true; publish()
+                        }
+                        // Lost without a goodbye (app killed, no signal): 10 s to come back, then out.
+                        PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                            if (peer !in dropTimers) {
+                                val r = Runnable { if (links[peer] === l) peerGone(peer) }
+                                dropTimers[peer] = r
+                                main.postDelayed(r, 10_000L)
+                            }
+                        }
                         PeerConnection.PeerConnectionState.FAILED,
-                        PeerConnection.PeerConnectionState.CLOSED -> { closeLink(peer); publish() }
+                        PeerConnection.PeerConnectionState.CLOSED -> { if (links[peer] === l) peerGone(peer) }
                         else -> {}
                     }
                 }
@@ -396,6 +416,9 @@ class GroupCallManager(
     private fun endLocal() {
         main.removeCallbacks(ringTimeout)
         main.removeCallbacks(aloneTimeout)
+        for (r in dropTimers.values) main.removeCallbacks(r)
+        dropTimers.clear()
+        hadPeers = false
         stopRinging()
         for (p in links.keys.toList()) closeLink(p)
         try { localAudio?.dispose() } catch (_: Exception) {}
