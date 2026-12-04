@@ -36,6 +36,20 @@ object InnerWire {
      */
     const val MAX_VOICE_SECONDS = 60
 
+    /**
+     * Owner 2026-12-02: documents (PDF, Word, Excel...) and short videos. Bound by the relay's own
+     * MAX_BODY (1.5 MB, packages/server/src/wire.ts) minus sealing/padding headroom -- raising it
+     * means raising the relay limit too (and its per-inbox memory), a separate decision.
+     */
+    const val MAX_FILE_BYTES = 1_300_000
+    const val MAX_VIDEO_BYTES = 1_300_000
+
+    /** A delivery receipt carries 1..[MAX_RECEIPT_MIDS] 16-byte message ids, concatenated. */
+    const val MAX_RECEIPT_MIDS = 32
+
+    /** A reaction = the 16-byte target message id + the emoji as UTF-8 (empty = reaction removed). */
+    const val MAX_REACTION_EMOJI_BYTES = 32
+
     /** Wire v2 knows exactly these two languages; a new language needs a wire version bump. */
     enum class Lang(val code: String) { EN("en"), ES("es") }
 
@@ -71,7 +85,14 @@ object InnerWire {
          * window, so this reuses that unchanged; only the UI layer treats the bytes as an image
          * instead of UTF-8 text.
          */
-        enum class Kind(val wire: String) { TEXT("text"), WIPE("wipe"), IMAGE("image"), VOICE("voice") }
+        enum class Kind(val wire: String) {
+            TEXT("text"), WIPE("wipe"), IMAGE("image"), VOICE("voice"),
+            // Owner 2026-12-02 (an older app drops these silently: unknown kind -> not decoded):
+            RECEIPT("rcpt"), // "delivered to the phone" (never "read"): body = 16-byte mids
+            REACTION("react"), // body = 16-byte target mid || UTF-8 emoji
+            FILE("file"), // body = FileWire layout (name, type, bytes)
+            VIDEO("video"), // body = an MP4 clip
+        }
     }
 
     data class Decoded(val meta: Meta, val text: ByteArray, val quote: ByteArray?)
@@ -128,6 +149,10 @@ object InnerWire {
             "wipe" -> Meta.Kind.WIPE
             "image" -> Meta.Kind.IMAGE
             "voice" -> Meta.Kind.VOICE
+            "rcpt" -> Meta.Kind.RECEIPT
+            "react" -> Meta.Kind.REACTION
+            "file" -> Meta.Kind.FILE
+            "video" -> Meta.Kind.VIDEO
             else -> return null
         }
         val langStr = strField("lang") ?: return null
@@ -157,6 +182,10 @@ object InnerWire {
         val maxTl = when (kind) {
             Meta.Kind.IMAGE -> MAX_IMAGE_BYTES.toLong()
             Meta.Kind.VOICE -> MAX_VOICE_BYTES.toLong()
+            Meta.Kind.FILE -> MAX_FILE_BYTES.toLong() + FileWire.MAX_HEADER
+            Meta.Kind.VIDEO -> MAX_VIDEO_BYTES.toLong()
+            Meta.Kind.RECEIPT -> 16L * MAX_RECEIPT_MIDS
+            Meta.Kind.REACTION -> 16L + MAX_REACTION_EMOJI_BYTES
             else -> 4L * MAX_TEXT_CHARS
         }
         if (tl > maxTl || ql > 4 * MAX_TEXT_CHARS) return null
@@ -164,6 +193,10 @@ object InnerWire {
         if (kind == Meta.Kind.WIPE && (tl != 0L || ql != 0L || qmid != null)) return null
         if (kind == Meta.Kind.IMAGE && (ql != 0L || qmid != null)) return null // no quoting a photo
         if (kind == Meta.Kind.VOICE && (ql != 0L || qmid != null)) return null // no quoting a voice note
+        // Control-ish and media kinds never carry a quote.
+        if (kind in setOf(Meta.Kind.RECEIPT, Meta.Kind.REACTION, Meta.Kind.FILE, Meta.Kind.VIDEO) && (ql != 0L || qmid != null)) return null
+        if (kind == Meta.Kind.RECEIPT && (tl == 0L || tl % 16 != 0L)) return null
+        if (kind == Meta.Kind.REACTION && tl < 16) return null
 
         val tlInt = tl.toInt(); val qlInt = ql.toInt()
         val text = buf.copyOfRange(4 + mlInt, 4 + mlInt + tlInt)

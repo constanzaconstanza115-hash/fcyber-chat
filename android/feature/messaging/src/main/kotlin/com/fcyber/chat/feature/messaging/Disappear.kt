@@ -23,7 +23,12 @@ private class Entry(
     var opened: Boolean, // text already handed to the UI by open()
     var timer: Any?,
     val sender: String? = null, // group only: who actually sent an incoming message (for per-sender labels); null in a 1:1 thread, where the thread IS the sender
-)
+) {
+    /** Owner 2026-12-02: an OUTGOING message reached the other phone (a delivery receipt came back). */
+    var delivered: Boolean = false
+    /** Owner 2026-12-02: emoji reactions, by who reacted ("me" for ourselves). Gone with the message. */
+    val reactions: MutableMap<String, String> = LinkedHashMap()
+}
 
 sealed class LogItem {
     data class Msg(val mid: String) : LogItem()
@@ -35,7 +40,18 @@ sealed class LogItem {
 enum class ViewStatus { NEW, OPENED, SENT }
 
 sealed class ViewItem {
-    data class Msg(val mid: String, val dir: Dir, val status: ViewStatus, val text: ByteArray? = null, val quote: ByteArray? = null, val sender: String? = null) : ViewItem()
+    data class Msg(
+        val mid: String,
+        val dir: Dir,
+        val status: ViewStatus,
+        val text: ByteArray? = null,
+        val quote: ByteArray? = null,
+        val sender: String? = null,
+        /** Outgoing only: ✓✓ once the other phone confirmed it arrived (never "read"). */
+        val delivered: Boolean = false,
+        /** Emoji reactions on this message, one per person. */
+        val reactions: List<String> = emptyList(),
+    ) : ViewItem()
     data class Gone(val count: Int) : ViewItem()
     data class Expired(val count: Int) : ViewItem()
     data object PeerWiped : ViewItem()
@@ -188,7 +204,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
                     ViewItem.Msg(e.mid, Dir.IN, ViewStatus.NEW, sender = e.sender)
                 } else {
                     val status = if (e.state == EntryState.SENT) ViewStatus.SENT else ViewStatus.OPENED
-                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote, e.sender)
+                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote, e.sender, e.delivered, e.reactions.values.toList())
                 }
             }
         }
@@ -209,6 +225,28 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         log(peer).count { it is LogItem.Msg && entries[it.mid]?.state == EntryState.UNOPENED }
 
     @Synchronized fun has(mid: String): Boolean = entries.containsKey(mid)
+
+    /** A delivery receipt for one of OUR messages arrived (owner 2026-12-02). Unknown mid = ignored. */
+    @Synchronized fun markDelivered(mid: String) {
+        val e = entries[mid] ?: return
+        if (e.dir != Dir.OUT || e.delivered) return
+        e.delivered = true
+        onChange(e.peer)
+    }
+
+    /**
+     * Sets (or, with an empty [emoji], removes) [who]'s reaction on [mid]. Only on a message that is
+     * still alive; a reaction to a message already gone is simply dropped. Returns the thread changed.
+     */
+    @Synchronized fun setReaction(mid: String, who: String, emoji: String): String? {
+        val e = entries[mid] ?: return null
+        if (emoji.isEmpty()) e.reactions.remove(who) else e.reactions[who] = emoji
+        onChange(e.peer)
+        return e.peer
+    }
+
+    /** The thread a live message belongs to, or null. */
+    @Synchronized fun threadOf(mid: String): String? = entries[mid]?.peer
     @Synchronized fun size(): Int = entries.size
 
     /**

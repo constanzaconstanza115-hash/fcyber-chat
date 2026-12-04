@@ -4,6 +4,9 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +55,7 @@ import java.io.File
  * reveal via [onOpenMessage] or an outgoing [onSend] -- see `Labels.kt` for why that is
  * structural, not just careful wiring.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ConversationScreen(
     items: List<ViewItem>,
@@ -101,6 +105,23 @@ fun ConversationScreen(
     /** Group photos/voice notes are a later step; a group conversation passes false to hide the
      * attach menu and the mic, so those never misroute through the 1:1 sendImage/sendVoice path. */
     allowMedia: Boolean = true,
+    // ---- owner 2026-12-02: documents, videos, reactions, security-key warning ----
+    isFile: (mid: String) -> Boolean = { false },
+    isVideo: (mid: String) -> Boolean = { false },
+    /** Opens a document/video once (bytes in memory); [onMediaFinished] deletes it when its viewer closes. */
+    onOpenMedia: (mid: String) -> ByteArray? = { null },
+    onMediaFinished: (mid: String) -> Unit = {},
+    onPickFile: () -> Unit = {},
+    onRecordVideo: () -> Unit = {},
+    onPickVideo: () -> Unit = {},
+    /** Opens a received document in another app / saves it where the user chooses (`:app` owns the Intents). */
+    onOpenFileWith: (name: String, mime: String, bytes: ByteArray) -> Unit = { _, _, _ -> },
+    onSaveFile: (name: String, mime: String, bytes: ByteArray) -> Unit = { _, _, _ -> },
+    onReact: (mid: String, emoji: String) -> Unit = { _, _ -> },
+    /** Non-null = this contact's security key changed: show the warning with these two choices. */
+    keyChangedName: String? = null,
+    onAcceptNewKey: () -> Unit = {},
+    onBlockKeyChange: () -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -115,6 +136,25 @@ fun ConversationScreen(
     // keep its mid too so we can tell `onVoiceFinished` which note to delete when playback ends.
     var viewingVoice by remember { mutableStateOf<ByteArray?>(null) }
     var viewingVoiceMid by remember { mutableStateOf<String?>(null) }
+
+    // Owner 2026-12-02: an opened document / video, kept only while its viewer is open.
+    var viewingFile by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
+    var viewingVideo by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
+    var reactingTo by remember { mutableStateOf<String?>(null) }
+    viewingFile?.let { (mid, body) ->
+        FileViewerDialog(
+            body = body,
+            onOpenWith = onOpenFileWith,
+            onSave = onSaveFile,
+            onDismiss = { onMediaFinished(mid); viewingFile = null },
+        )
+    }
+    viewingVideo?.let { (mid, bytes) ->
+        VideoViewerDialog(bytes = bytes, onDismiss = { onMediaFinished(mid); viewingVideo = null })
+    }
+    reactingTo?.let { mid ->
+        ReactionPickerDialog(onPick = { emoji -> onReact(mid, emoji); reactingTo = null }, onDismiss = { reactingTo = null })
+    }
 
     viewingImage?.let { bytes ->
         ImageViewerDialog(bytes = bytes, ttlSeconds = ttlSeconds, onDismiss = { viewingImage = null })
@@ -194,54 +234,156 @@ fun ConversationScreen(
             }
         }
 
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+        // Owner 2026-12-02: never accept a changed security key silently -- the owner decides.
+        keyChangedName?.let { name ->
+            androidx.compose.material3.Surface(
+                color = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        "⚠️ " + (if (lang == "es") "Cambió la llave de seguridad de $name" else "$name's security key changed"),
+                        style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        if (lang == "es") "Puede ser que reinstaló la app o cambió de teléfono. Si no estás seguro, confirmalo en persona antes de aceptar. Hasta entonces sus mensajes nuevos no llegan."
+                        else "They may have reinstalled the app or changed phones. If unsure, confirm in person before accepting. Until then their new messages are not received.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onBlockKeyChange) { Text(if (lang == "es") "Bloquear" else "Block") }
+                        Button(onClick = onAcceptNewKey) { Text(if (lang == "es") "Aceptar nueva llave" else "Accept new key") }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp)) {
             items(itemsSinContador) { item ->
-                Row(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                    // See rowKind's doc comment (Labels.kt): the photo/voice checks must come
-                    // before the generic "unopened message" one, or a voice note gets opened as
-                    // text and never plays.
-                    val msg = item as? ViewItem.Msg
-                    Column {
-                    val senderUuid = msg?.sender
-                    if (senderUuid != null && msg.dir == Dir.IN && resolveSender != null) {
+                val msg = item as? ViewItem.Msg
+                if (msg == null) {
+                    // Placeholder (e.g. "the other person deleted the chat"): a small centred pill.
+                    Box(modifier = Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.Surface(
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(
+                                placeholderLabel(item, lang) ?: "",
+                                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    return@items
+                }
+                val out = msg.dir == Dir.OUT
+                val unopened = isUnopenedIncoming(msg)
+                val kindFile = isFile(msg.mid)
+                val kindVideo = isVideo(msg.mid)
+                // Modern bubbles (owner 2026-12-02): ours on the right in the accent tint, theirs on the left.
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                    horizontalAlignment = if (out) Alignment.End else Alignment.Start,
+                ) {
+                    val senderUuid = msg.sender
+                    if (senderUuid != null && !out && resolveSender != null) {
                         Text(
                             resolveSender(senderUuid),
                             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                             color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
                         )
                     }
-                    when (rowKind(item, msg != null && isImage(msg.mid), msg != null && isVoice(msg.mid))) {
-                        RowKind.PLACEHOLDER -> Text(placeholderLabel(item, lang) ?: "")
-                        RowKind.IMAGE_UNOPENED ->
-                            Text(
-                                tapToOpenImageLabel(lang),
-                                modifier = Modifier.clickable { onOpenImage(msg!!.mid)?.let { viewingImage = it } },
-                            )
-                        // Owner decision 2026-11-09: an already-opened/sent photo is NEVER shown
-                        // again here, even though `item.text` holds the real bytes at this point
-                        // (same as text) -- that label-not-bytes rule is what `imageOpenedLabel`
-                        // exists to enforce (see Labels.kt), so re-viewing is structurally
-                        // impossible from this screen, not just something the UI happens not to do.
-                        RowKind.IMAGE_DONE -> Text(imageOpenedLabel(msg!!.status, lang))
-                        RowKind.VOICE_UNOPENED ->
-                            Text(
-                                tapToOpenVoiceLabel(lang),
-                                modifier = Modifier.clickable {
-                                    onOpenVoice(msg!!.mid)?.let { viewingVoice = it; viewingVoiceMid = msg.mid }
+                    val bubbleShape = if (out) RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp) else RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
+                    val bubbleColor = if (out) androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    else androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+                    androidx.compose.material3.Surface(
+                        color = bubbleColor,
+                        shape = bubbleShape,
+                        modifier = Modifier
+                            .widthIn(max = 300.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    when {
+                                        kindFile && unopened -> onOpenMedia(msg.mid)?.let { viewingFile = msg.mid to it }
+                                        kindVideo && unopened -> onOpenMedia(msg.mid)?.let { viewingVideo = msg.mid to it }
+                                        isImage(msg.mid) && unopened -> onOpenImage(msg.mid)?.let { viewingImage = it }
+                                        isVoice(msg.mid) && unopened -> onOpenVoice(msg.mid)?.let { viewingVoice = it; viewingVoiceMid = msg.mid }
+                                        unopened -> onOpenMessage(msg.mid)
+                                        !out && !kindFile && !kindVideo && !isImage(msg.mid) && !isVoice(msg.mid) -> onSetQuote(msg.mid)
+                                    }
                                 },
-                            )
-                        // Same "label, never the bytes" rule as IMAGE_DONE above.
-                        RowKind.VOICE_DONE -> Text(voiceOpenedLabel(msg!!.status, lang))
-                        RowKind.TEXT_UNOPENED ->
-                            Text(tapToOpenLabel(lang), modifier = Modifier.clickable { onOpenMessage(msg!!.mid) })
-                        RowKind.TEXT -> {
-                            val m = msg!!
-                            Column(modifier = Modifier.clickable(enabled = m.dir == Dir.IN) { onSetQuote(m.mid) }) {
-                                m.quote?.let { q -> Text(String(q, Charsets.UTF_8)) }
-                                m.text?.let { b -> Text(String(b, Charsets.UTF_8)) }
+                                onLongClick = { if (!unopened) reactingTo = msg.mid },
+                            ),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            when {
+                                kindFile -> Text(
+                                    "📄 " + when {
+                                        unopened -> if (lang == "es") "Documento · toca para abrir" else "Document · tap to open"
+                                        out -> if (lang == "es") "Documento enviado" else "Document sent"
+                                        else -> if (lang == "es") "Documento abierto" else "Document opened"
+                                    },
+                                )
+                                kindVideo -> Text(
+                                    "🎬 " + when {
+                                        unopened -> if (lang == "es") "Video · toca para ver" else "Video · tap to watch"
+                                        out -> if (lang == "es") "Video enviado" else "Video sent"
+                                        else -> if (lang == "es") "Video visto" else "Video watched"
+                                    },
+                                )
+                                else -> when (rowKind(item, isImage(msg.mid), isVoice(msg.mid))) {
+                                    RowKind.PLACEHOLDER -> Text(placeholderLabel(item, lang) ?: "")
+                                    RowKind.IMAGE_UNOPENED -> Text("📷 " + tapToOpenImageLabel(lang))
+                                    RowKind.IMAGE_DONE -> Text("📷 " + imageOpenedLabel(msg.status, lang))
+                                    RowKind.VOICE_UNOPENED -> Text("🎤 " + tapToOpenVoiceLabel(lang))
+                                    RowKind.VOICE_DONE -> Text("🎤 " + voiceOpenedLabel(msg.status, lang))
+                                    RowKind.TEXT_UNOPENED -> Text("✉️ " + tapToOpenLabel(lang))
+                                    RowKind.TEXT -> {
+                                        msg.quote?.let { q ->
+                                            androidx.compose.material3.Surface(
+                                                color = androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.padding(bottom = 4.dp),
+                                            ) {
+                                                Text(
+                                                    String(q, Charsets.UTF_8),
+                                                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                                    maxLines = 3,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                        msg.text?.let { b -> Text(String(b, Charsets.UTF_8)) }
+                                    }
+                                }
+                            }
+                            if (out) {
+                                // ✓ = left this phone, ✓✓ (accent) = arrived on theirs. Never "read".
+                                Text(
+                                    if (msg.delivered) "✓✓" else "✓",
+                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                    color = if (msg.delivered) androidx.compose.material3.MaterialTheme.colorScheme.primary
+                                    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.End),
+                                )
                             }
                         }
                     }
+                    if (msg.reactions.isNotEmpty()) {
+                        androidx.compose.material3.Surface(
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp),
+                        ) {
+                            Text(msg.reactions.joinToString(" "), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
                     }
                 }
             }
@@ -282,6 +424,21 @@ fun ConversationScreen(
                                 text = { Text(t(ChatKey.PICK_PHOTO_BUTTON)) },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_photo), contentDescription = null) },
                                 onClick = { showAttachMenu = false; onPickImage() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (lang == "es") "Documento" else "Document") },
+                                leadingIcon = { Text("📄") },
+                                onClick = { showAttachMenu = false; onPickFile() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (lang == "es") "Grabar video" else "Record video") },
+                                leadingIcon = { Text("🎬") },
+                                onClick = { showAttachMenu = false; onRecordVideo() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (lang == "es") "Elegir video" else "Choose video") },
+                                leadingIcon = { Text("🎞️") },
+                                onClick = { showAttachMenu = false; onPickVideo() },
                             )
                         }
                     }
@@ -397,3 +554,114 @@ private fun VoiceViewerDialog(bytes: ByteArray, maxSeconds: Int, onDismiss: () -
         }
     }
 }
+
+/** Owner 2026-12-02: long-press a message to react. One reaction per person; tapping the same again removes it (sent as ""). */
+@Composable
+private fun ReactionPickerDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant,
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+        ) {
+            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (e in listOf("👍", "❤️", "😂", "😮", "😢", "🙏")) {
+                    Text(e, fontSize = androidx.compose.ui.unit.TextUnit(28f, androidx.compose.ui.unit.TextUnitType.Sp), modifier = Modifier.clickable { onPick(e) }.padding(6.dp))
+                }
+                Text("✖", modifier = Modifier.clickable { onPick("") }.padding(10.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Owner 2026-12-02: an opened document. Its bytes exist only while this is open; "Listo" (or closing)
+ * deletes it. Opening it in another app or saving it is the user's explicit choice -- from then on
+ * that copy is outside this app's control.
+ */
+@Composable
+private fun FileViewerDialog(
+    body: ByteArray,
+    onOpenWith: (String, String, ByteArray) -> Unit,
+    onSave: (String, String, ByteArray) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val f = remember(body) { com.fcyber.chat.core.wire.FileWire.decode(body) }
+    Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Surface(shape = RoundedCornerShape(24.dp), color = androidx.compose.material3.MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (f == null) {
+                    Text("No se pudo leer el documento")
+                } else {
+                    val name = com.fcyber.chat.core.wire.FileWire.safeName(f.name)
+                    Text("📄", fontSize = androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp))
+                    Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    Text("%.1f KB".format(f.bytes.size / 1024.0), style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Se borra de FCyber cuando cierres esto. Si lo guardás o lo abrís con otra app, esa copia queda en tu teléfono.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onOpenWith(name, f.mime, f.bytes) }) { Text("Abrir") }
+                        Button(onClick = { onSave(name, f.mime, f.bytes) }) { Text("Guardar") }
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 6.dp)) { Text("Listo") }
+            }
+        }
+    }
+}
+
+/**
+ * Owner 2026-12-02: watch-once video. Same file handling as the voice note (a private cache file,
+ * deleted when the viewer closes); drawn on a TextureView so it shows inside the dialog.
+ */
+@Composable
+private fun VideoViewerDialog(bytes: ByteArray, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val tempFile = remember { File.createTempFile("video-play-", ".mp4", context.cacheDir).also { it.writeBytes(bytes) } }
+    val player = remember { MediaPlayer() }
+    // The clip's own shape (portrait or landscape), known once the player reads it.
+    var ratio by remember { mutableStateOf(9f / 16f) }
+    DisposableEffect(Unit) {
+        player.setOnVideoSizeChangedListener { _, w, h -> if (w > 0 && h > 0) ratio = w.toFloat() / h }
+        onDispose {
+            try { player.stop() } catch (_: Exception) {}
+            player.release()
+            tempFile.delete()
+        }
+    }
+    Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier.fillMaxSize().clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxWidth().aspectRatio(ratio, matchHeightConstraintsFirst = true),
+                factory = { ctx ->
+                    android.view.TextureView(ctx).apply {
+                        surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                                try {
+                                    player.setSurface(android.view.Surface(st))
+                                    player.setDataSource(tempFile.absolutePath)
+                                    player.setOnCompletionListener { onDismiss() }
+                                    player.setOnErrorListener { _, _, _ -> onDismiss(); true }
+                                    player.setOnPreparedListener { it.start() }
+                                    player.prepareAsync()
+                                } catch (_: Exception) {
+                                    onDismiss()
+                                }
+                            }
+                            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean = true
+                            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+

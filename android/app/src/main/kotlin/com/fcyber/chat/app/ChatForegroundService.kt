@@ -158,7 +158,7 @@ class ChatForegroundService : Service() {
         serviceScope.launch {
             if (!sessionDeferred.isCompleted) {
                 val s = openSessionWhenUnlocked()
-                s.onIncomingMessage = { postNewMessageNotification() }
+                s.onIncomingMessage = { thread -> if (!s.isMuted(thread)) postNewMessageNotification() } // owner 2026-12-02: silenced chats don't notify
                 // The ONE CallManager lives here (see awaitCallManager's doc). Wiring s.onCallSignal
                 // here -- not in MainActivity -- is what lets a call ring with the app fully closed.
                 val cm = CallManager(

@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 9
+    const val VERSION = 10
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -32,6 +32,9 @@ object Schema {
         "invites", "pending_intros",
         // VERSION 8 (owner 2026-12-02): message requests from non-contacts -- uuid, typed name, time.
         "message_requests",
+        // VERSION 10 (owner 2026-12-02): per-chat pin/mute/archive flags, and "this contact's security
+        // key changed" notices (uuid + the new public key + when). No message content.
+        "chat_prefs", "key_changes",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -123,7 +126,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS + V10_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -269,6 +272,31 @@ object Schema {
      */
     val ALTER_STATEMENTS: List<String> get() = V9_STATEMENTS
 
+    /**
+     * Added in VERSION 10 (owner 2026-12-02). `chat_prefs`: per thread (a contact uuid or a group
+     * thread key) whether it is pinned, muted (no notification) or archived. `key_changes`: a contact
+     * whose identity key differs from the one pinned when they were added -- the owner decides
+     * (accept the new key or block). Flags, ids and public keys only.
+     */
+    private val V10_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE chat_prefs (
+                thread_key TEXT PRIMARY KEY,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                muted INTEGER NOT NULL DEFAULT 0,
+                archived INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE key_changes (
+                uuid TEXT PRIMARY KEY,
+                new_ik BLOB NOT NULL,
+                seen_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
     private val V9_STATEMENTS: List<String>
         get() = listOf(
             "ALTER TABLE group_members ADD COLUMN ik BLOB",
@@ -328,6 +356,9 @@ object Schema {
         }
         if (oldVersion < 9) {
             for (sql in V9_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 10) {
+            for (sql in V10_STATEMENTS) db.execSQL(sql)
         }
     }
 }

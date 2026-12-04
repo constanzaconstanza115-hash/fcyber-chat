@@ -391,6 +391,76 @@ class MainActivity : ComponentActivity() {
                 androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
             ) { success -> if (success) pendingImageUri = pendingCameraUri }
 
+            // ---- owner 2026-12-02: documents and short videos ----
+            var mediaError by remember { mutableStateOf<String?>(null) }
+            fun readUri(uri: android.net.Uri): ByteArray? = try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    // Read at most one byte over the limit, so a huge file is refused without loading it all.
+                    val limit = com.fcyber.chat.core.wire.InnerWire.MAX_FILE_BYTES + 1
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    while (buf.size() < limit) {
+                        val n = input.read(chunk, 0, minOf(chunk.size, limit - buf.size()))
+                        if (n < 0) break
+                        buf.write(chunk, 0, n)
+                    }
+                    buf.toByteArray()
+                }
+            } catch (_: Exception) { null }
+            fun uriName(uri: android.net.Uri): String = try {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            } catch (_: Exception) { null } ?: "documento"
+            fun sendMedia(isVideo: Boolean, bytes: ByteArray?, name: String, mime: String) {
+                val s = session; val peer = currentPeer
+                if (s == null || peer == null) { mediaError = "No hay una conversación abierta"; return }
+                if (bytes == null || bytes.isEmpty()) { mediaError = "No se pudo leer el archivo"; return }
+                if (bytes.size > com.fcyber.chat.core.wire.InnerWire.MAX_FILE_BYTES) {
+                    mediaError = if (isVideo) "El video pesa más de 1,3 MB. Grabalo más corto (unos 20 segundos)." else "El documento pesa más de 1,3 MB, todavía no se puede enviar."
+                    return
+                }
+                mediaError = null
+                ChatForegroundService.launchDurable {
+                    try {
+                        if (isVideo) s.sendVideo(peer, bytes) else s.sendFile(peer, name, mime, bytes)
+                    } catch (e: Throwable) {
+                        mediaError = friendlySendError(if (isVideo) "No se pudo enviar el video" else "No se pudo enviar el documento", e)
+                    }
+                }
+            }
+            val pickFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+            ) { uri -> if (uri != null) sendMedia(false, readUri(uri), uriName(uri), context.contentResolver.getType(uri) ?: "application/octet-stream") }
+            val pickVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+            ) { uri -> if (uri != null) sendMedia(true, readUri(uri), "video.mp4", "video/mp4") }
+            var pendingVideoFile by rememberSaveable { mutableStateOf<String?>(null) }
+            val recordVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                val path = pendingVideoFile
+                pendingVideoFile = null
+                if (path != null) {
+                    val f = java.io.File(path)
+                    if (result.resultCode == android.app.Activity.RESULT_OK && f.exists()) sendMedia(true, runCatching { f.readBytes() }.getOrNull(), "video.mp4", "video/mp4")
+                    f.delete() // never keep a plaintext copy of what was sent
+                }
+            }
+            // Saving a received document where the user chooses (its bytes held only until then).
+            var pendingSave by remember { mutableStateOf<ByteArray?>(null) }
+            val saveFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                val bytes = pendingSave
+                pendingSave = null
+                val uri = result.data?.data
+                if (result.resultCode == android.app.Activity.RESULT_OK && uri != null && bytes != null) {
+                    runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+                        .onFailure { mediaError = "No se pudo guardar el documento" }
+                }
+            }
+
             var isRecordingVoice by remember { mutableStateOf(false) }
             var recordingSecondsLeft by remember { mutableStateOf(0) }
             var voiceError by remember { mutableStateOf<String?>(null) }
@@ -471,7 +541,16 @@ class MainActivity : ComponentActivity() {
                     val tk = groupThreadKey(g.groupId)
                     ChatListItem(tk, g.name, s.disappear.preview(tk), isGroup = true)
                 }
-                contacts = groups + direct
+                // Owner 2026-12-02: pin / mute / archive flags and the security-key warning, per chat.
+                val prefs = s.chatPrefs()
+                val changed = s.keyChangedContacts()
+                contacts = (groups + direct).map { it ->
+                    val p = prefs[it.peerUuid]
+                    it.copy(
+                        pinned = p?.pinned == true, muted = p?.muted == true, archived = p?.archived == true,
+                        keyChanged = it.peerUuid in changed,
+                    )
+                }
             }
 
             /** If [newUuid]'s display name matches an already-known contact, prompts to rename the new one so the two can be told apart. */
@@ -531,6 +610,7 @@ class MainActivity : ComponentActivity() {
                     }
                     s.onGroupsChanged = { reloadContacts(s) }
                     s.onInviteUsed = { inviteRev++ }
+                    s.onKeyChanged = { reloadContacts(s) }
                     s.onRequestsChanged = { requests = s.messageRequests() }
                     requests = s.messageRequests()
                     // The live-call engine is owned by the service now (so a call rings / can be
@@ -1235,6 +1315,7 @@ class MainActivity : ComponentActivity() {
                                             sendError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             imageError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             voiceError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+                                            mediaError?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
                                             ConversationScreen(
                                                 items = items,
                                                 lang = lang,
@@ -1260,6 +1341,68 @@ class MainActivity : ComponentActivity() {
                                                     val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                                                     pendingCameraUri = uri
                                                     takePhotoLauncher.launch(uri)
+                                                },
+                                                isFile = { mid -> s.isFile(mid) },
+                                                isVideo = { mid -> s.isVideo(mid) },
+                                                onOpenMedia = { mid -> s.openMediaMessage(mid)?.text },
+                                                onMediaFinished = { mid ->
+                                                    s.finishVoiceMessage(mid)
+                                                    context.cacheDir.listFiles { f -> f.name.startsWith("share-") }?.forEach { it.delete() }
+                                                },
+                                                onPickFile = { mediaError = null; pickFileLauncher.launch(arrayOf("*/*")) },
+                                                onPickVideo = { mediaError = null; pickVideoLauncher.launch(arrayOf("video/*")) },
+                                                onRecordVideo = {
+                                                    mediaError = null
+                                                    val f = java.io.File.createTempFile("videorec-", ".mp4", context.cacheDir)
+                                                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                                                    pendingVideoFile = f.absolutePath
+                                                    val i = android.content.Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                                                        putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                                                        putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 20)
+                                                        putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT, com.fcyber.chat.core.wire.InnerWire.MAX_VIDEO_BYTES.toLong())
+                                                        putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 0)
+                                                        addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    runCatching { recordVideoLauncher.launch(i) }.onFailure { mediaError = "No hay una app de cámara para grabar video" }
+                                                },
+                                                onOpenFileWith = { name, mime, bytes ->
+                                                    runCatching {
+                                                        val f = java.io.File(context.cacheDir, "share-" + name)
+                                                        f.writeBytes(bytes)
+                                                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                                                        val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                                            setDataAndType(uri, mime.ifBlank { "application/octet-stream" })
+                                                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        context.startActivity(android.content.Intent.createChooser(view, "Abrir con"))
+                                                    }.onFailure { mediaError = "No hay una app para abrir este documento" }
+                                                },
+                                                onSaveFile = { name, mime, bytes ->
+                                                    pendingSave = bytes
+                                                    val i = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                                                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                                                        type = mime.ifBlank { "application/octet-stream" }
+                                                        putExtra(android.content.Intent.EXTRA_TITLE, name)
+                                                    }
+                                                    runCatching { saveFileLauncher.launch(i) }.onFailure { pendingSave = null; mediaError = "No se pudo abrir el selector para guardar" }
+                                                },
+                                                onReact = { mid, emoji ->
+                                                    ChatForegroundService.launchDurable { runCatching { s.sendReaction(peer, mid, emoji) } }
+                                                },
+                                                keyChangedName = if (!isGroupThread(peer) && contacts.firstOrNull { it.peerUuid == peer }?.keyChanged == true)
+                                                    contacts.firstOrNull { it.peerUuid == peer }?.alias else null,
+                                                onAcceptNewKey = {
+                                                    coroutineScope.launch {
+                                                        val ok = runCatching { s.acceptNewKey(peer) }.getOrDefault(false)
+                                                        reloadContacts(s)
+                                                        if (!ok) mediaError = "No se pudo verificar la llave nueva ahora. Probá de nuevo con conexión."
+                                                    }
+                                                },
+                                                onBlockKeyChange = {
+                                                    s.blockPeer(peer)
+                                                    reloadContacts(s)
+                                                    currentPeer = null
+                                                    screen = "home"
                                                 },
                                                 isVoice = { mid -> s.isVoice(mid) },
                                                 onOpenVoice = { mid -> s.openVoiceMessage(mid)?.text },
@@ -1412,6 +1555,9 @@ class MainActivity : ComponentActivity() {
                                                 renamingPeer = uuid
                                             },
                                             filter = chatFilter,
+                                            onTogglePin = { k -> session?.let { s -> s.setPinned(k, contacts.firstOrNull { it.peerUuid == k }?.pinned != true); reloadContacts(s) } },
+                                            onToggleMute = { k -> session?.let { s -> s.setMuted(k, contacts.firstOrNull { it.peerUuid == k }?.muted != true); reloadContacts(s) } },
+                                            onToggleArchive = { k -> session?.let { s -> s.setArchived(k, contacts.firstOrNull { it.peerUuid == k }?.archived != true); reloadContacts(s) } },
                                         )
                                     }
                                 }

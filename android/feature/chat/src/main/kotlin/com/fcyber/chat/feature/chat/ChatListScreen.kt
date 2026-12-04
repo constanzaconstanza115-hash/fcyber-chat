@@ -32,7 +32,17 @@ import androidx.compose.ui.unit.dp
 import com.fcyber.chat.feature.messaging.Preview
 
 /** [isGroup] marks a group thread (B.7 step 5); the UI shows a badge and offers the groups/direct filter. */
-data class ChatListItem(val peerUuid: String, val alias: String, val preview: Preview, val isGroup: Boolean = false)
+data class ChatListItem(
+    val peerUuid: String,
+    val alias: String,
+    val preview: Preview,
+    val isGroup: Boolean = false,
+    // Owner 2026-12-02:
+    val pinned: Boolean = false,
+    val muted: Boolean = false,
+    val archived: Boolean = false,
+    val keyChanged: Boolean = false,
+)
 
 /** All/Groups/Direct filter for the chat list. The selected value is held by the caller
  * (MainActivity) so it can be chosen from the three-dot overflow menu in the top bar
@@ -54,15 +64,23 @@ fun ChatListScreen(
     onOpenPeer: (String) -> Unit,
     onRenamePeer: ((String) -> Unit)? = null,
     filter: ChatFilter = ChatFilter.ALL,
+    // Owner 2026-12-02: per-chat pin / mute / archive.
+    onTogglePin: (String) -> Unit = {},
+    onToggleMute: (String) -> Unit = {},
+    onToggleArchive: (String) -> Unit = {},
 ) {
     var busqueda by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
 
     val porTipo = when (filter) {
         ChatFilter.ALL -> items
         ChatFilter.GROUPS -> items.filter { it.isGroup }
         ChatFilter.DIRECT -> items.filter { !it.isGroup }
     }
-    val filtrados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
+    val buscados = if (busqueda.isBlank()) porTipo else porTipo.filter { it.alias.contains(busqueda, ignoreCase = true) }
+    // Archived chats live behind their own row; pinned ones float to the top (stable order otherwise).
+    val archivedCount = buscados.count { it.archived }
+    val filtrados = buscados.filter { it.archived == showArchived }.sortedByDescending { it.pinned }
 
     // Search box, always shown when there is at least one chat (owner 2026-11-30, WhatsApp-style:
     // it used to appear only past 5 contacts). Rounded "pill" with a magnifier, like WhatsApp. The
@@ -86,6 +104,22 @@ fun ChatListScreen(
     }
 
     LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        if (archivedCount > 0 || showArchived) {
+            item(key = "__archived__") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showArchived = !showArchived }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (showArchived) "←" else "🗄", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(end = 18.dp))
+                    Text(
+                        if (showArchived) (if (lang == "es") "Volver a los chats" else "Back to chats")
+                        else (if (lang == "es") "Archivados ($archivedCount)" else "Archived ($archivedCount)"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
         items(filtrados, key = { it.peerUuid }) { item ->
             // Flat row, modern-messenger style (owner 2026-11-30: "que se vea moderno como WhatsApp").
             // No boxy card -- just avatar + name/preview + a hairline divider between rows.
@@ -117,6 +151,9 @@ fun ChatListScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(item.alias, style = MaterialTheme.typography.titleMedium)
+                        if (item.keyChanged) Text("⚠️", style = MaterialTheme.typography.labelLarge)
+                        if (item.pinned) Text("📌", style = MaterialTheme.typography.labelMedium)
+                        if (item.muted) Text("🔕", style = MaterialTheme.typography.labelMedium)
                         if (item.isGroup) {
                             Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
                                 Text(
@@ -141,16 +178,33 @@ fun ChatListScreen(
                 // A group has no local nickname to rename (owner decision: nicknames are a 1:1 concept).
                 // Rename lives inside a per-row three-dot menu (owner 2026-12-01: the visible
                 // "Rename" button cluttered every row).
-                if (onRenamePeer != null && !item.isGroup) {
+                run {
                     var menuAbierto by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menuAbierto = true }) {
                             Text("⋮", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = menuAbierto, onDismissRequest = { menuAbierto = false }) {
+                            if (onRenamePeer != null && !item.isGroup) {
+                                DropdownMenuItem(
+                                    text = { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) },
+                                    onClick = { menuAbierto = false; onRenamePeer(item.peerUuid) },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(ChatStrings.t(lang, ChatKey.RENAME_BUTTON)) },
-                                onClick = { menuAbierto = false; onRenamePeer(item.peerUuid) },
+                                text = { Text(if (item.pinned) (if (lang == "es") "Desfijar" else "Unpin") else (if (lang == "es") "Fijar arriba" else "Pin")) },
+                                leadingIcon = { Text("📌") },
+                                onClick = { menuAbierto = false; onTogglePin(item.peerUuid) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (item.muted) (if (lang == "es") "Quitar silencio" else "Unmute") else (if (lang == "es") "Silenciar" else "Mute")) },
+                                leadingIcon = { Text("🔕") },
+                                onClick = { menuAbierto = false; onToggleMute(item.peerUuid) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (item.archived) (if (lang == "es") "Desarchivar" else "Unarchive") else (if (lang == "es") "Archivar" else "Archive")) },
+                                leadingIcon = { Text("🗄") },
+                                onClick = { menuAbierto = false; onToggleArchive(item.peerUuid) },
                             )
                         }
                     }

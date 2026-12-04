@@ -35,6 +35,7 @@ import com.fcyber.chat.core.wire.GroupWire
 import com.fcyber.chat.core.wire.IntroWire
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
+import com.fcyber.chat.core.wire.Primitives
 import com.fcyber.chat.core.wire.Primitives.b64u
 import com.fcyber.chat.core.wire.Primitives.isValidAlias
 import com.fcyber.chat.core.wire.Primitives.normalizeAlias
@@ -220,6 +221,14 @@ class ChatSession(context: Context) {
     private val voiceMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     fun isImage(mid: String): Boolean = imageMids.contains(mid)
     fun isVoice(mid: String): Boolean = voiceMids.contains(mid)
+    // Owner 2026-12-02: documents and short videos.
+    private val fileMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val videoMids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun isFile(mid: String): Boolean = fileMids.contains(mid)
+    fun isVideo(mid: String): Boolean = videoMids.contains(mid)
+
+    /** Fires when a contact's security key changed (owner 2026-12-02), so the UI can warn. */
+    var onKeyChanged: (uuid: String) -> Unit = {}
 
     init {
         restoreUnopened()
@@ -531,7 +540,7 @@ class ChatSession(context: Context) {
      * single member that can't be prepared (unknown/unverified) is skipped without aborting the
      * rest. Only an all-members failure surfaces an error.
      */
-    private suspend fun sendGroupKind(groupId: ByteArray, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
+    private suspend fun sendGroupKind(groupId: ByteArray, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?, showOwnCopy: Boolean = true): String {
         val group = upgradeRosterIfNeeded(stores.groups.get(groupId) ?: throw ChatError("unknown_group"))
         val memberRows = stores.groups.members(groupId).associateBy { it.uuid }
         val recipients = memberRows.keys.filter { it != uuid }
@@ -576,7 +585,7 @@ class ChatSession(context: Context) {
         // Our own copy, shown in the group thread (step 5). Reached only if at least one member was
         // sent to (an all-members failure threw above) -- same place sendText adds its 1:1 copy.
         val midB64 = b64u(mid)
-        disappear.addOutgoing(groupThreadKey(groupId), midB64, body, quote)
+        if (showOwnCopy) disappear.addOutgoing(groupThreadKey(groupId), midB64, body, quote)
         return midB64
     }
 
@@ -916,6 +925,92 @@ class ChatSession(context: Context) {
         return mid
     }
 
+    // ---- documents, videos, reactions (owner 2026-12-02) --------------------------------------
+
+    /** Sends a document to a 1:1 contact or a group thread ([threadKey]). */
+    suspend fun sendFile(threadKey: String, name: String, mime: String, bytes: ByteArray): String {
+        if (bytes.size > InnerWire.MAX_FILE_BYTES) throw ChatError("file_too_big")
+        val body = com.fcyber.chat.core.wire.FileWire.encode(com.fcyber.chat.core.wire.FileWire.safeName(name), mime.take(100), bytes)
+        val mid = if (isGroupThread(threadKey)) {
+            sendGroupKind(groupIdFromThreadKey(threadKey)!!, InnerWire.Meta.Kind.FILE, body, null)
+        } else {
+            sendKind(threadKey, InnerWire.Meta.Kind.FILE, body, null).also { disappear.addOutgoing(threadKey, it, body, null) }
+        }
+        fileMids.add(mid)
+        return mid
+    }
+
+    /** Sends a short video clip (already under [InnerWire.MAX_VIDEO_BYTES]). */
+    suspend fun sendVideo(threadKey: String, bytes: ByteArray): String {
+        if (bytes.size > InnerWire.MAX_VIDEO_BYTES) throw ChatError("video_too_big")
+        val mid = if (isGroupThread(threadKey)) {
+            sendGroupKind(groupIdFromThreadKey(threadKey)!!, InnerWire.Meta.Kind.VIDEO, bytes, null)
+        } else {
+            sendKind(threadKey, InnerWire.Meta.Kind.VIDEO, bytes, null).also { disappear.addOutgoing(threadKey, it, bytes, null) }
+        }
+        videoMids.add(mid)
+        return mid
+    }
+
+    /** Reacts to (or, with "", un-reacts) message [targetMid] in [threadKey]. Shown at once on our side. */
+    suspend fun sendReaction(threadKey: String, targetMid: String, emoji: String) {
+        val target = Primitives.fromB64u(targetMid, 16) ?: return
+        val e = emoji.toByteArray(Charsets.UTF_8)
+        if (e.size > InnerWire.MAX_REACTION_EMOJI_BYTES) return
+        disappear.setReaction(targetMid, "me", emoji)
+        val body = target + e
+        if (isGroupThread(threadKey)) {
+            sendGroupKind(groupIdFromThreadKey(threadKey)!!, InnerWire.Meta.Kind.REACTION, body, null, showOwnCopy = false)
+        } else {
+            sendKind(threadKey, InnerWire.Meta.Kind.REACTION, body, null)
+        }
+    }
+
+    /** A document or video opened for viewing: memory-only, deleted by [finishVoiceMessage] or a 5-minute backstop. */
+    fun openMediaMessage(mid: String): OpenedMessage? {
+        val m = disappear.openVoice(mid, 5 * 60_000L)
+        stores.unopened.delete(mid)
+        return m
+    }
+
+    // ---- chat preferences: pin / mute / archive (owner 2026-12-02) -----------------------------
+
+    fun chatPrefs(): Map<String, com.fcyber.chat.core.store.ChatPrefsStore.Prefs> = stores.chatPrefs.all()
+    fun isMuted(threadKey: String): Boolean = stores.chatPrefs.get(threadKey).muted
+    fun setPinned(threadKey: String, on: Boolean) = stores.chatPrefs.set(threadKey, stores.chatPrefs.get(threadKey).copy(pinned = on))
+    fun setMuted(threadKey: String, on: Boolean) = stores.chatPrefs.set(threadKey, stores.chatPrefs.get(threadKey).copy(muted = on))
+    fun setArchived(threadKey: String, on: Boolean) = stores.chatPrefs.set(threadKey, stores.chatPrefs.get(threadKey).copy(archived = on))
+
+    // ---- security key changes (owner 2026-12-02) -------------------------------------------------
+
+    fun keyChangedContacts(): Set<String> = stores.keyChanges.all()
+
+    /**
+     * The owner accepts a contact's NEW security key (they reinstalled or changed phones). Their
+     * current bundle is fetched by that key and accepted only if it really is theirs (same uuid,
+     * same key, both hybrid signatures valid); then it replaces the pinned keys and the old sessions
+     * are dropped. Returns false if it could not be done right now (no connection / not verifiable).
+     */
+    suspend fun acceptNewKey(peer: String): Boolean {
+        val newIk = stores.keyChanges.get(peer) ?: return false
+        val frame = try { relay.getBundle(sha256(newIk)) } catch (_: Exception) { return false }
+        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: return false
+        val bundle = BundleWire.parseBundle(bundleBytes) ?: return false
+        if (bundle.fields.uuid != peer || !bundle.fields.ik.contentEquals(newIk)) return false
+        if (verifyHybridBundle(bundle, pinned = null) !is VerifyResult.Ok) return false
+        val old = stores.contacts.get(peer) ?: return false
+        stores.contacts.upsert(
+            Contact(peer, old.alias, old.nickname, bundle.fields.ik, bundle.fields.pqik, bundle.fields.iat, old.isContact),
+        )
+        synchronized(cryptoLock) {
+            stores.session.deleteAllSessions(peer)
+            stores.identity.retrust(addressOf(peer), org.signal.libsignal.protocol.IdentityKey(bundle.fields.ik))
+        }
+        stores.keyChanges.remove(peer)
+        onContactAdded(peer)
+        return true
+    }
+
     private val outboxMutex = Mutex()
 
     /**
@@ -1036,6 +1131,8 @@ class ChatSession(context: Context) {
             when (r.kind) {
                 InnerWire.Meta.Kind.IMAGE.wire -> imageMids.add(r.mid)
                 InnerWire.Meta.Kind.VOICE.wire -> voiceMids.add(r.mid)
+                InnerWire.Meta.Kind.FILE.wire -> fileMids.add(r.mid)
+                InnerWire.Meta.Kind.VIDEO.wire -> videoMids.add(r.mid)
             }
             disappear.addIncoming(r.peer, r.mid, r.payload, r.quote, maxOf(0L, (now - r.queuedAt) / 60_000L))
         }
@@ -1049,8 +1146,18 @@ class ChatSession(context: Context) {
     private suspend fun handleDelivery(body: ByteArray, ageMin: Long): Boolean {
         val u = try {
             synchronized(cryptoLock) { unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis()) }
+        } catch (e: org.signal.libsignal.metadata.ProtocolUntrustedIdentityException) {
+            // Owner 2026-12-02: a CONTACT now writes with a different security key (reinstall, new
+            // phone... or someone else). Never accepted silently: recorded, and the owner decides.
+            val from = try { e.senderAci?.toString()?.removePrefix("ACI:") ?: e.sender } catch (_: Exception) { e.sender }
+            val newIk = try { e.unidentifiedSenderMessageContent.orElse(null)?.senderCertificate?.key?.serialize() } catch (_: Exception) { null }
+            if (from != null && newIk != null && stores.contacts.get(from)?.isContact == true && !stores.blocked.isBlocked(from)) {
+                stores.keyChanges.put(from, newIk, System.currentTimeMillis())
+                onKeyChanged(from)
+            }
+            return true
         } catch (_: Exception) {
-            return true // genuinely undecryptable (wrong key, corrupt, expired cert, untrusted identity) -- will never succeed later either
+            return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
         // Owner 2026-11-28: drop everything from a blocked sender here -- before it is shown, stored,
@@ -1137,7 +1244,26 @@ class ChatSession(context: Context) {
             }
             InnerWire.Meta.Kind.IMAGE -> imageMids.add(midB64)
             InnerWire.Meta.Kind.VOICE -> voiceMids.add(midB64)
+            InnerWire.Meta.Kind.FILE -> fileMids.add(midB64)
+            InnerWire.Meta.Kind.VIDEO -> videoMids.add(midB64)
             InnerWire.Meta.Kind.TEXT -> Unit
+            InnerWire.Meta.Kind.RECEIPT -> {
+                // "Delivered" for our messages (1:1 only). Never shown as a bubble.
+                if (group == null) {
+                    var i = 0
+                    while (i + 16 <= decoded.text.size) {
+                        disappear.markDelivered(b64u(decoded.text.copyOfRange(i, i + 16)))
+                        i += 16
+                    }
+                }
+                return true
+            }
+            InnerWire.Meta.Kind.REACTION -> {
+                val target = b64u(decoded.text.copyOfRange(0, 16))
+                val emoji = String(decoded.text, 16, decoded.text.size - 16, Charsets.UTF_8)
+                disappear.setReaction(target, senderUuid, emoji)
+                return true
+            }
         }
         // Stored BEFORE the relay is told it was delivered (the caller acks after this returns),
         // so a killed app still has it on the next start. Copies: Disappear zero-fills its own.
@@ -1147,6 +1273,11 @@ class ChatSession(context: Context) {
         stores.unopened.put(UnopenedRow(midB64, threadKey, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
         disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, ageMin, sender = if (group != null) senderUuid else null)
         onIncomingMessage(threadKey)
+        // Owner 2026-12-02: tell a 1:1 sender it ARRIVED (✓✓) -- not that it was read.
+        if (group == null) {
+            val ackMid = decoded.meta.mid.copyOf()
+            bgScope.launch { runCatching { sendKind(senderUuid, InnerWire.Meta.Kind.RECEIPT, ackMid, null) } }
+        }
         return true
     }
 

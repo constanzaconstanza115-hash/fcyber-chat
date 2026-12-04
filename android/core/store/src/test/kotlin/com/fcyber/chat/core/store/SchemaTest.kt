@@ -26,7 +26,7 @@ class SchemaTest {
     @Test
     fun `no message tables at all`() {
         for (table in Schema.TABLES) assertFalse(table.lowercase() in forbiddenTableNames, "table name looks like a message table: $table")
-        assertEquals(19, Schema.TABLES.size)
+        assertEquals(21, Schema.TABLES.size)
         assertEquals(Schema.TABLES.toSet(), Schema.CREATE_STATEMENTS.map(::tableName).toSet())
     }
 
@@ -69,6 +69,7 @@ class SchemaTest {
                 "uuid", // VERSION 6: blocked.uuid
                 "uuid", // VERSION 7: pending_intros.uuid (invites has no TEXT column)
                 "uuid", "alias", // VERSION 8: message_requests.uuid + the name the stranger typed
+                "thread_key", "uuid", // VERSION 10: chat_prefs.thread_key, key_changes.uuid
             ).sorted(),
             freeTextColumns.sorted(),
         )
