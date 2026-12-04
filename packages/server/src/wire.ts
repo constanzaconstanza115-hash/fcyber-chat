@@ -36,7 +36,7 @@ export const ML_DSA_65_SIG_LEN = 3309;
 
 // ---- client -> server frames ----
 export type ClientFrame =
-  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf; pqk?: Buf; pqsig?: Buf }
+  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf; pqk?: Buf; pqsig?: Buf; cv?: number }
   | { t: 'listen' }
   | { t: 'put_bundle'; bundle: Buf }
   | { t: 'get_bundle'; inbox: Buf }
@@ -65,16 +65,24 @@ export function parseClientFrame(raw: unknown): ClientFrame | null {
   if (typeof o.t !== 'string') return null;
   switch (o.t) {
     case 'auth': {
-      const n = Object.keys(o).length;
-      if (n !== 4 && n !== 6) return null; // 4 = classical only (apps < v70), 6 = hybrid
+      // Owner 2026-12-02: an optional `cv` (the app's version code) lets the relay refuse outdated
+      // apps (MIN_CLIENT_VERSION). 4 = classical only (apps < v70), 6 = hybrid; +1 each with `cv`.
+      let n = Object.keys(o).length;
+      let cv: number | undefined;
+      if ('cv' in o) {
+        if (typeof o.cv !== 'number' || !Number.isSafeInteger(o.cv) || o.cv < 0 || o.cv > 1_000_000_000) return null;
+        cv = o.cv;
+        n -= 1;
+      }
+      if (n !== 4 && n !== 6) return null;
       const ik = fromB64u(o.ik, 33);
       const sig = fromB64u(o.sig, 64);
       if (!ik || !sig || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
-      if (n === 4) return { t: 'auth', ik, uuid: o.uuid, sig };
+      if (n === 4) return cv === undefined ? { t: 'auth', ik, uuid: o.uuid, sig } : { t: 'auth', ik, uuid: o.uuid, sig, cv };
       const pqk = fromB64u(o.pqk, ML_DSA_65_PUB_LEN);
       const pqsig = fromB64u(o.pqsig, ML_DSA_65_SIG_LEN);
       if (!pqk || !pqsig) return null;
-      return { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig };
+      return cv === undefined ? { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig } : { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig, cv };
     }
     case 'listen':
     case 'cert':

@@ -78,7 +78,11 @@ class RelayClient(
      * JVM test leaves it empty. Kept as a plain lambda so `:core:net` never depends on the Tor lib.
      */
     private val anonClientConfig: (OkHttpClient.Builder) -> Unit = {},
+    /** Owner 2026-12-02: this app's version code, sent at login so the relay can refuse outdated apps. */
+    private val clientVersion: Long? = null,
 ) {
+    /** Last reason the relay refused our login ("outdated" = this app must be updated). */
+    @Volatile private var lastAuthError: String? = null
     init {
         // wss:// everywhere, EXCEPT a Tor onion address: over Tor the onion layer already
         // authenticates and encrypts the hop end to end, so ws:// to a *.onion is safe (and onion
@@ -208,7 +212,7 @@ class RelayClient(
             failAllPending("disconnected")
             ws = null
             if (closedByUser) break
-            setState(RelayState.Failed("disconnected"))
+            setState(RelayState.Failed(lastAuthError ?: "disconnected"))
             delay(backoffMs())
         }
     }
@@ -220,7 +224,8 @@ class RelayClient(
         val sig = signInboxAuth(identity, serverName, uuid, challengeFrame.nonce)
         val ik = identity.classical.publicKey.serialize()
         val pqsig = signInboxAuthPq(identity, serverName, uuid, challengeFrame.nonce)
-        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig, identity.pq.publicKey, pqsig))
+        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig, identity.pq.publicKey, pqsig, clientVersion))
+        lastAuthError = (authReply as? ServerFrame.Error)?.reason
         if (authReply !is ServerFrame.Ok) return false
         val listenReply = sendAndWait(socket, ClientFrame.Listen)
         return listenReply is ServerFrame.Ok

@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? '8800');
   const dbUrl = process.env.DATABASE_URL;
   const store: Store = dbUrl ? await PgStore.connect(dbUrl) : new MemStore();
-  const relay = new Relay({ store, trust: trustFromEnv(), requirePqAuth: process.env.REQUIRE_PQ_AUTH === '1', turn: turnFromEnv() });
+  const relay = new Relay({ store, trust: trustFromEnv(), requirePqAuth: process.env.REQUIRE_PQ_AUTH === '1', turn: turnFromEnv(), minClientVersion: Number(process.env.MIN_CLIENT_VERSION ?? 0) || 0 });
   const wss = createWsServer(relay, '127.0.0.1', port);
   const sweeper = startSweeper(relay);
 

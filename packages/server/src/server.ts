@@ -57,6 +57,8 @@ export interface RelayOptions {
   certTtlMs?: number;
   /** When true, classical-only auth is refused for everyone (turn on once every app is >= v70). */
   requirePqAuth?: boolean;
+  /** Owner 2026-12-02: refuse apps whose version code is lower than this (0 = off). */
+  minClientVersion?: number;
   /** Self-hosted TURN for calls (owner 2026-12-01). Absent = the relay answers `turn` with `no_turn`. */
   turn?: TurnConfig;
 }
@@ -90,6 +92,7 @@ export class Relay {
   private readonly certTtlMs: number;
   private readonly listeners = new Map<string, Conn>();
   private readonly requirePqAuth: boolean;
+  private readonly minClientVersion: number;
   private readonly turn: TurnConfig | undefined;
   // uuid -> ML-DSA-65 public key, pinned on the first successful hybrid auth (RAM only, like
   // everything else here). Once pinned, that account can ONLY log in with both signatures.
@@ -102,6 +105,7 @@ export class Relay {
     this.trust = opts.trust ?? createTrust();
     this.certTtlMs = opts.certTtlMs ?? 24 * 3600_000;
     this.requirePqAuth = opts.requirePqAuth ?? false;
+    this.minClientVersion = opts.minClientVersion ?? 0;
     this.turn = opts.turn;
   }
 
@@ -144,6 +148,10 @@ export class Relay {
   }
 
   private async onAuth(conn: Conn, f: ClientFrame & { t: 'auth' }): Promise<void> {
+    // An outdated app (or one too old to say its version) is told so, and nothing else happens.
+    if (this.minClientVersion > 0 && (f.cv ?? 0) < this.minClientVersion) {
+      return this.send(conn, { t: 'error', reason: 'outdated' });
+    }
     if (!verifyAuth(this.serverName, f.uuid, f.ik, conn.challenge, f.sig)) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }

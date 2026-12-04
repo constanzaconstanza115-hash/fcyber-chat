@@ -174,6 +174,7 @@ class ChatSession(context: Context) {
             uuid = uuid,
             httpClient = authClient,
             anonClientConfig = { b -> if (torInstance != null) b.tor(torInstance) },
+            clientVersion = BuildConfig.VERSION_CODE.toLong(),
         )
     }
 

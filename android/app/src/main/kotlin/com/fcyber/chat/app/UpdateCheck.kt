@@ -6,7 +6,11 @@ import java.net.URL
 /** Static JSON file next to the distributed APK (`chat-distrib`, A8), hand-updated on every release this app isn't on Play Store yet. */
 const val VERSION_CHECK_URL = "https://chat-distrib-production.up.railway.app/version.json"
 
-data class UpdateInfo(val versionCode: Int, val versionName: String, val url: String)
+/**
+ * [minVersion] (owner 2026-12-02): versions below it must update before the app works again.
+ * [sha256] = the expected hash of the APK at [url]; the installer refuses a download that differs.
+ */
+data class UpdateInfo(val versionCode: Int, val versionName: String, val url: String, val minVersion: Int = 0, val sha256: String? = null)
 
 /**
  * No JSON library pulled in for one tiny fixed-shape file -- a plain regex extraction of the
@@ -19,6 +23,9 @@ object UpdateCheck {
     private val urlRe = Regex("\"url\"\\s*:\\s*\"([^\"]*)\"")
     // Owner 2026-12-01: the 32-bit (armeabi-v7a) build. Older apps' regex only matches "url" exactly.
     private val urlV7aRe = Regex("\"url_v7a\"\\s*:\\s*\"([^\"]*)\"")
+    private val minVersionRe = Regex("\"min_version\"\\s*:\\s*(\\d+)")
+    private val sha256Re = Regex("\"sha256\"\\s*:\\s*\"([0-9a-f]{64})\"")
+    private val sha256V7aRe = Regex("\"sha256_v7a\"\\s*:\\s*\"([0-9a-f]{64})\"")
 
     /** True on a phone that can only run 32-bit ARM code. */
     private fun is32BitOnly(): Boolean {
@@ -36,10 +43,13 @@ object UpdateCheck {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             val versionCode = versionCodeRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
             val versionName = versionNameRe.find(text)?.groupValues?.get(1) ?: return null
-            val url = (if (is32BitOnly()) urlV7aRe.find(text)?.groupValues?.get(1) else null)
+            val v7a = is32BitOnly() && urlV7aRe.containsMatchIn(text)
+            val url = (if (v7a) urlV7aRe.find(text)?.groupValues?.get(1) else null)
                 ?: urlRe.find(text)?.groupValues?.get(1) ?: return null
             if (!url.startsWith("https://")) return null
-            UpdateInfo(versionCode, versionName, url)
+            val minVersion = minVersionRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val sha = (if (v7a) sha256V7aRe else sha256Re).find(text)?.groupValues?.get(1)
+            UpdateInfo(versionCode, versionName, url, minVersion, sha)
         } catch (_: Exception) {
             null
         }

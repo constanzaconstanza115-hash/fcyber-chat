@@ -101,6 +101,9 @@
             android:taskAffinity=".CallActivity"
             android:theme="@style/Theme.FCyberChat" />
 
+        <!-- Owner 2026-12-02: result of a self-update (PackageInstaller). Not exported. -->
+        <receiver android:name=".UpdateResultReceiver" android:exported="false" />
+
         <service
             android:name=".ChatForegroundService"
             android:exported="false"

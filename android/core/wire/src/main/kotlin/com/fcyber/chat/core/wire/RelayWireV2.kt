@@ -55,6 +55,8 @@ object RelayWireV2 {
             val sig: ByteArray,
             val pqk: ByteArray? = null,
             val pqsig: ByteArray? = null,
+            /** Owner 2026-12-02: this app's version code, so the relay can refuse outdated apps. */
+            val cv: Long? = null,
         ) : ClientFrame()
         data object Listen : ClientFrame()
         data class PutBundle(val bundle: ByteArray) : ClientFrame()
@@ -88,6 +90,7 @@ object RelayWireV2 {
                     sb.append(",\"pqk\":").append(FlatJson.writeString(b64u(f.pqk)))
                     sb.append(",\"pqsig\":").append(FlatJson.writeString(b64u(f.pqsig)))
                 }
+                if (f.cv != null) sb.append(",\"cv\":").append(f.cv)
                 sb.append('}')
             }
             is ClientFrame.Listen -> sb.append("{\"t\":\"listen\"}")
@@ -146,15 +149,21 @@ object RelayWireV2 {
         fun strField(key: String): String? = (o[key] as? FlatJson.Value.Str)?.value
         return when (t) {
             "auth" -> {
-                if (o.size != 4 && o.size != 6) return null
+                val cv: Long? = if (o.containsKey("cv")) {
+                    val v = (o["cv"] as? FlatJson.Value.Num)?.value ?: return null
+                    if (v < 0 || v > 1_000_000_000L) return null
+                    v
+                } else null
+                val n = o.size - (if (cv != null) 1 else 0)
+                if (n != 4 && n != 6) return null
                 val ik = fromB64u(strField("ik"), 33) ?: return null
                 val sig = fromB64u(strField("sig"), 64) ?: return null
                 val uuid = strField("uuid") ?: return null
                 if (!isValidUuid(uuid)) return null
-                if (o.size == 4) return ClientFrame.Auth(ik, uuid, sig)
+                if (n == 4) return ClientFrame.Auth(ik, uuid, sig, cv = cv)
                 val pqk = fromB64u(strField("pqk"), ML_DSA_65_PUB_LEN) ?: return null
                 val pqsig = fromB64u(strField("pqsig"), ML_DSA_65_SIG_LEN) ?: return null
-                ClientFrame.Auth(ik, uuid, sig, pqk, pqsig)
+                ClientFrame.Auth(ik, uuid, sig, pqk, pqsig, cv)
             }
             "listen" -> if (o.size == 1) ClientFrame.Listen else null
             "put_bundle" -> {

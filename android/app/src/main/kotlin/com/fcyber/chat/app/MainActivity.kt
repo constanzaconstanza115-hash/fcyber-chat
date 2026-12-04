@@ -664,7 +664,25 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 val info = withContext(Dispatchers.IO) { UpdateCheck.fetch() }
-                if (info != null && info.versionCode > BuildConfig.VERSION_CODE) updateInfo = info
+                if (info != null && info.versionCode > BuildConfig.VERSION_CODE) {
+                    updateInfo = info
+                    // Owner 2026-12-02: install by itself (no tap) when not in a call. From the second
+                    // self-update on Android usually skips the confirmation entirely.
+                    if (callState == CallState.IDLE) {
+                        updating = true
+                        val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
+                        updating = false
+                        if (!ok) updateError = "No se pudo descargar la actualización -- tocá Actualizar para intentar de nuevo"
+                    }
+                }
+            }
+            // Android wants the user to confirm this update (first self-update): show its screen.
+            val confirmIntent by UpdateInstaller.pendingConfirm.collectAsState()
+            LaunchedEffect(confirmIntent) {
+                confirmIntent?.let { i ->
+                    runCatching { context.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    UpdateInstaller.confirmShown()
+                }
             }
 
             LaunchedEffect(relayState, session, alias, inviteRev, profileLoaded, needsOnboarding) {
@@ -751,6 +769,38 @@ class MainActivity : ComponentActivity() {
 
             FCyberChatTheme(themeModeFromString(themeModeStr), AccentColor.fromId(accentStr)) {
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                    // Owner 2026-12-02: a mandatory update -- version.json's min_version, or the relay
+                    // refusing this version ("outdated") -- blocks the whole app until it is updated.
+                    val mustUpdate = (updateInfo?.minVersion ?: 0) > BuildConfig.VERSION_CODE ||
+                        (relayState as? RelayState.Failed)?.reason == "outdated"
+                    if (mustUpdate) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            NeonIcons.Shield?.let { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp)) }
+                            Text("Actualización obligatoria", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+                            Text(
+                                "Hay una versión nueva de FCyber Chat que es obligatoria. Actualizá para seguir usándola.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                            Button(enabled = !updating, onClick = {
+                                updating = true
+                                updateError = null
+                                coroutineScope.launch {
+                                    val info = updateInfo ?: withContext(Dispatchers.IO) { UpdateCheck.fetch() }?.also { updateInfo = it }
+                                    val ok = info != null && withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
+                                    updating = false
+                                    if (!ok) updateError = "No se pudo descargar -- revisá tu conexión e intentá de nuevo"
+                                }
+                            }) { Text(if (updating) "Descargando..." else "Actualizar") }
+                            updateError?.let { Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp)) }
+                        }
+                        return@Surface
+                    }
                     // Live-call overlay: a full-screen dialog on top of whatever is below. Shown only
                     // while a call exists; back/outside taps are ignored so a tap can't drop a call.
                     if (callState != CallState.IDLE) {
@@ -1046,7 +1096,7 @@ class MainActivity : ComponentActivity() {
                                             updating = true
                                             updateError = null
                                             coroutineScope.launch {
-                                                val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url) }
+                                                val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                                                 updating = false
                                                 if (!ok) updateError = "No se pudo descargar -- revisa tu conexión e intenta de nuevo"
                                             }
