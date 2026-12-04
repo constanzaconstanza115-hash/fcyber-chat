@@ -26,6 +26,8 @@ private class Entry(
 ) {
     /** Owner 2026-12-02: an OUTGOING message reached the other phone (a delivery receipt came back). */
     var delivered: Boolean = false
+    /** Owner 2026-12-03: the other person OPENED it (✓✓). */
+    var seen: Boolean = false
     /** Owner 2026-12-02: emoji reactions, by who reacted ("me" for ourselves). Gone with the message. */
     val reactions: MutableMap<String, String> = LinkedHashMap()
 }
@@ -47,8 +49,9 @@ sealed class ViewItem {
         val text: ByteArray? = null,
         val quote: ByteArray? = null,
         val sender: String? = null,
-        /** Outgoing only: ✓✓ once the other phone confirmed it arrived (never "read"). */
+        /** Outgoing only: ✓ once it arrived on the other phone, ✓✓ ([seen]) once they opened it. */
         val delivered: Boolean = false,
+        val seen: Boolean = false,
         /** Emoji reactions on this message, one per person. */
         val reactions: List<String> = emptyList(),
     ) : ViewItem()
@@ -204,7 +207,7 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
                     ViewItem.Msg(e.mid, Dir.IN, ViewStatus.NEW, sender = e.sender)
                 } else {
                     val status = if (e.state == EntryState.SENT) ViewStatus.SENT else ViewStatus.OPENED
-                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote, e.sender, e.delivered, e.reactions.values.toList())
+                    ViewItem.Msg(e.mid, e.dir, status, e.text, e.quote, e.sender, e.delivered, e.seen, e.reactions.values.toList())
                 }
             }
         }
@@ -225,6 +228,15 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         log(peer).count { it is LogItem.Msg && entries[it.mid]?.state == EntryState.UNOPENED }
 
     @Synchronized fun has(mid: String): Boolean = entries.containsKey(mid)
+
+    /** The other person opened one of OUR messages (owner 2026-12-03). Unknown mid = ignored. */
+    @Synchronized fun markSeen(mid: String) {
+        val e = entries[mid] ?: return
+        if (e.dir != Dir.OUT || e.seen) return
+        e.delivered = true
+        e.seen = true
+        onChange(e.peer)
+    }
 
     /** A delivery receipt for one of OUR messages arrived (owner 2026-12-02). Unknown mid = ignored. */
     @Synchronized fun markDelivered(mid: String) {

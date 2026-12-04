@@ -904,7 +904,7 @@ class ChatSession(context: Context) {
         fanOutRoster(revoked, adminOnly, extraRecipients = others)
         // Wipe it on the admin's own device.
         stores.groups.delete(groupId)
-        wipePeer(groupThreadKey(groupId))
+        wipePeer(groupThreadKey(groupId)); stores.chatPrefs.remove(groupThreadKey(groupId))
         onGroupsChanged()
     }
 
@@ -929,7 +929,7 @@ class ChatSession(context: Context) {
         }
         stores.groups.markLeft(groupId, group.epoch)
         stores.groups.delete(groupId)
-        wipePeer(groupThreadKey(groupId))
+        wipePeer(groupThreadKey(groupId)); stores.chatPrefs.remove(groupThreadKey(groupId))
         onGroupsChanged()
     }
 
@@ -1003,6 +1003,7 @@ class ChatSession(context: Context) {
     fun openMediaMessage(mid: String): OpenedMessage? {
         val m = disappear.openVoice(mid, 5 * 60_000L)
         stores.unopened.delete(mid)
+        if (m != null) tellSeen(m.peer, mid)
         return m
     }
 
@@ -1098,7 +1099,15 @@ class ChatSession(context: Context) {
     fun openMessage(mid: String): OpenedMessage? {
         val m = disappear.open(mid)
         stores.unopened.delete(mid)
+        if (m != null) tellSeen(m.peer, mid)
         return m
+    }
+
+    /** Owner 2026-12-03: when we OPEN a 1:1 message, its sender gets ✓✓. Best effort, never for groups. */
+    private fun tellSeen(thread: String, mid: String) {
+        if (isGroupThread(thread)) return
+        val raw = Primitives.fromB64u(mid, 16) ?: return
+        bgScope.launch { runCatching { sendKind(thread, InnerWire.Meta.Kind.SEEN, raw, null) } }
     }
 
     /**
@@ -1111,6 +1120,7 @@ class ChatSession(context: Context) {
         val safetyMs = (InnerWire.MAX_VOICE_SECONDS + 10) * 1000L
         val m = disappear.openVoice(mid, safetyMs)
         stores.unopened.delete(mid)
+        if (m != null) tellSeen(m.peer, mid)
         return m
     }
 
@@ -1143,6 +1153,9 @@ class ChatSession(context: Context) {
     fun removeContact(peer: String) {
         wipePeer(peer)
         stores.contacts.remove(peer)
+        // Owner 2026-12-03: no trace left -- its pin/mute/archive flags and any key-change notice go too.
+        stores.chatPrefs.remove(peer)
+        stores.keyChanges.remove(peer)
         synchronized(cryptoLock) { stores.session.deleteAllSessions(peer) }
     }
 
@@ -1300,6 +1313,16 @@ class ChatSession(context: Context) {
                 }
                 return true
             }
+            InnerWire.Meta.Kind.SEEN -> {
+                if (group == null) {
+                    var i = 0
+                    while (i + 16 <= decoded.text.size) {
+                        disappear.markSeen(b64u(decoded.text.copyOfRange(i, i + 16)))
+                        i += 16
+                    }
+                }
+                return true
+            }
             InnerWire.Meta.Kind.REACTION -> {
                 val target = b64u(decoded.text.copyOfRange(0, 16))
                 val emoji = String(decoded.text, 16, decoded.text.size - 16, Charsets.UTF_8)
@@ -1363,7 +1386,7 @@ class ChatSession(context: Context) {
             // stale/forged removal: ignore it.
             if (existing != null && existing.adminUuid == senderUuid && rec.epoch > existing.epoch) {
                 stores.groups.delete(rec.groupId)
-                wipePeer(groupThreadKey(rec.groupId))
+                wipePeer(groupThreadKey(rec.groupId)); stores.chatPrefs.remove(groupThreadKey(rec.groupId))
                 onGroupsChanged()
             }
             return

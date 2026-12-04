@@ -364,11 +364,11 @@ fun ConversationScreen(
                                 }
                             }
                             if (out) {
-                                // ✓ = left this phone, ✓✓ (accent) = arrived on theirs. Never "read".
+                                // Owner 2026-12-03: 🕓 not arrived yet, ✓ arrived on their phone, ✓✓ (accent) they opened it.
                                 Text(
-                                    if (msg.delivered) "✓✓" else "✓",
+                                    when { msg.seen -> "✓✓"; msg.delivered -> "✓"; else -> "🕓" },
                                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                    color = if (msg.delivered) androidx.compose.material3.MaterialTheme.colorScheme.primary
+                                    color = if (msg.seen) androidx.compose.material3.MaterialTheme.colorScheme.primary
                                     else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.align(Alignment.End),
                                 )

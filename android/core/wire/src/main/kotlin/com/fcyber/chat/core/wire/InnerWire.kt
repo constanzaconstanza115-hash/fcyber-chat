@@ -92,6 +92,7 @@ object InnerWire {
             REACTION("react"), // body = 16-byte target mid || UTF-8 emoji
             FILE("file"), // body = FileWire layout (name, type, bytes)
             VIDEO("video"), // body = an MP4 clip
+            SEEN("seen"), // owner 2026-12-03: "the other person OPENED it" (✓✓); body = 16-byte mids
         }
     }
 
@@ -153,6 +154,7 @@ object InnerWire {
             "react" -> Meta.Kind.REACTION
             "file" -> Meta.Kind.FILE
             "video" -> Meta.Kind.VIDEO
+            "seen" -> Meta.Kind.SEEN
             else -> return null
         }
         val langStr = strField("lang") ?: return null
@@ -184,7 +186,7 @@ object InnerWire {
             Meta.Kind.VOICE -> MAX_VOICE_BYTES.toLong()
             Meta.Kind.FILE -> MAX_FILE_BYTES.toLong() + FileWire.MAX_HEADER
             Meta.Kind.VIDEO -> MAX_VIDEO_BYTES.toLong()
-            Meta.Kind.RECEIPT -> 16L * MAX_RECEIPT_MIDS
+            Meta.Kind.RECEIPT, Meta.Kind.SEEN -> 16L * MAX_RECEIPT_MIDS
             Meta.Kind.REACTION -> 16L + MAX_REACTION_EMOJI_BYTES
             else -> 4L * MAX_TEXT_CHARS
         }
@@ -194,8 +196,8 @@ object InnerWire {
         if (kind == Meta.Kind.IMAGE && (ql != 0L || qmid != null)) return null // no quoting a photo
         if (kind == Meta.Kind.VOICE && (ql != 0L || qmid != null)) return null // no quoting a voice note
         // Control-ish and media kinds never carry a quote.
-        if (kind in setOf(Meta.Kind.RECEIPT, Meta.Kind.REACTION, Meta.Kind.FILE, Meta.Kind.VIDEO) && (ql != 0L || qmid != null)) return null
-        if (kind == Meta.Kind.RECEIPT && (tl == 0L || tl % 16 != 0L)) return null
+        if (kind in setOf(Meta.Kind.RECEIPT, Meta.Kind.SEEN, Meta.Kind.REACTION, Meta.Kind.FILE, Meta.Kind.VIDEO) && (ql != 0L || qmid != null)) return null
+        if ((kind == Meta.Kind.RECEIPT || kind == Meta.Kind.SEEN) && (tl == 0L || tl % 16 != 0L)) return null
         if (kind == Meta.Kind.REACTION && tl < 16) return null
 
         val tlInt = tl.toInt(); val qlInt = ql.toInt()

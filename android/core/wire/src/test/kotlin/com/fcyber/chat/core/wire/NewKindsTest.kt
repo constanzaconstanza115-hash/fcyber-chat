@@ -19,6 +19,8 @@ class NewKindsTest {
     fun `receipt, reaction, file and video round-trip`() {
         val rcpt = ByteArray(32) { it.toByte() }
         assertEquals(InnerWire.Meta.Kind.RECEIPT, roundTrip(InnerWire.Meta.Kind.RECEIPT, rcpt)!!.meta.kind)
+        assertEquals(InnerWire.Meta.Kind.SEEN, roundTrip(InnerWire.Meta.Kind.SEEN, rcpt)!!.meta.kind)
+        assertNull(roundTrip(InnerWire.Meta.Kind.SEEN, ByteArray(17)))
         val react = ByteArray(16) { 1 } + "👍".toByteArray()
         assertArrayEquals(react, roundTrip(InnerWire.Meta.Kind.REACTION, react)!!.text)
         val file = FileWire.encode("informe.pdf", "application/pdf", ByteArray(1000) { 3 })
