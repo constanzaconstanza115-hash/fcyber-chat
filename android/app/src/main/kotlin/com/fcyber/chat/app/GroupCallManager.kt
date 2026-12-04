@@ -90,6 +90,26 @@ class GroupCallManager(
         var remoteDescSet = false
         val pendingIce = ArrayList<IceCandidate>()
         var connected = false
+        /** Owner 2026-12-03 (slow to connect): our SDP is sent ONCE, with every candidate inside. */
+        var onGathered: (() -> Unit)? = null
+    }
+
+    /**
+     * Sends [l]'s local description once ICE gathering finished (relay-only gathering takes about a
+     * second), so a pair needs 2 messages over Tor instead of ~8 (offer, answer and each candidate
+     * separately). A 4 s backstop sends whatever was gathered by then.
+     */
+    private fun sendWhenGathered(l: Link, kind: GroupCallWire.Kind, share: ByteArray) {
+        var sent = false
+        val fire = {
+            if (!sent && links[l.peer] === l) {
+                sent = true
+                l.pc?.localDescription?.let { d -> send(l.peer, kind, CallWire.packSdpWithShare(share, d.description)) }
+            }
+        }
+        l.onGathered = { main.post(fire) }
+        main.postDelayed(fire, 4_000L)
+        if (l.pc?.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) main.post(fire)
     }
     private val links = HashMap<String, Link>()
     /** Owner 2026-12-03: someone was actually connected at some point -- being left alone then ends the call. */
@@ -208,8 +228,9 @@ class GroupCallManager(
         val share = l.myShare ?: return
         pc.createOffer(object : Sdp() {
             override fun onCreateSuccess(sdp: SessionDescription) {
-                pc.setLocalDescription(Sdp(), sdp)
-                send(peer, GroupCallWire.Kind.OFFER, CallWire.packSdpWithShare(share, sdp.description))
+                pc.setLocalDescription(object : Sdp() {
+                    override fun onSetSuccess() { main.post { sendWhenGathered(l, GroupCallWire.Kind.OFFER, share) } }
+                }, sdp)
             }
         }, audioConstraints())
     }
@@ -233,8 +254,9 @@ class GroupCallManager(
                     attachReceiverCryptors(l)
                     pc.createAnswer(object : Sdp() {
                         override fun onCreateSuccess(answer: SessionDescription) {
-                            pc.setLocalDescription(Sdp(), answer)
-                            send(peer, GroupCallWire.Kind.ANSWER, CallWire.packSdpWithShare(mine, answer.description))
+                            pc.setLocalDescription(object : Sdp() {
+                                override fun onSetSuccess() { main.post { sendWhenGathered(l, GroupCallWire.Kind.ANSWER, mine) } }
+                            }, answer)
                         }
                     }, audioConstraints())
                 }
@@ -267,11 +289,15 @@ class GroupCallManager(
         l.myShare = ByteArray(CallWire.MEDIA_SHARE_LEN).also { SecureRandom().nextBytes(it) }
         val config = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // Gather once, then put every candidate in the SDP (no per-candidate messages over Tor).
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             iceTransportsType = PeerConnection.IceTransportsType.RELAY // never a direct connection
         }
         val pc = f.createPeerConnection(config, object : Obs() {
-            override fun onIceCandidate(candidate: IceCandidate) { send(peer, GroupCallWire.Kind.ICE, encodeCandidate(candidate)) }
+            // Candidates now travel inside the SDP; v88 peers that still trickle ICE are handled on receive.
+            override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) {
+                if (newState == PeerConnection.IceGatheringState.COMPLETE) l.onGathered?.invoke()
+            }
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) { main.post { attachReceiverCryptors(l) } }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 main.post {
