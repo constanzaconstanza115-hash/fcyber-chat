@@ -228,6 +228,38 @@ class ChatSession(context: Context) {
     fun isFile(mid: String): Boolean = fileMids.contains(mid)
     fun isVideo(mid: String): Boolean = videoMids.contains(mid)
 
+    /** A group voice-call record from a verified member of that group (owner 2026-12-02). */
+    var onGroupCallSignal: (senderUuid: String, signal: com.fcyber.chat.core.wire.GroupCallWire.Signal) -> Unit = { _, _ -> }
+
+    /** The other members of a group we are in (for group calls). */
+    fun groupMembersExceptMe(groupId: ByteArray): List<String> = stores.groups.members(groupId).map { it.uuid }.filter { it != uuid }
+
+    /**
+     * Sends a group-call record to one member over our E2EE 1:1 channel with them -- their pinned keys
+     * if they are a contact, otherwise the keys the admin signed for them (group v2).
+     */
+    suspend fun sendGroupCallSignal(toUuid: String, record: ByteArray, groupId: ByteArray) {
+        val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact }
+        if (contact != null) { sendKind(toUuid, InnerWire.Meta.Kind.TEXT, record, null); return }
+        val m = stores.groups.members(groupId).firstOrNull { it.uuid == toUuid && it.ik != null } ?: return
+        ensureSessionWithMember(m)
+        val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val meta = InnerWire.Meta(mid = mid, kind = InnerWire.Meta.Kind.TEXT, lang = InnerWire.Lang.ES, sent = System.currentTimeMillis(), qmid = null, tl = record.size, ql = 0)
+        val padded = InnerWire.pad(InnerWire.encodeInner(meta, record, null))
+        val cert = ensureCert()
+        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
+        padded.fill(0)
+        deliver(sha256(m.ik!!), ByteArray(16).also { SecureRandom().nextBytes(it) }, blob)
+    }
+
+    /** True if [sender] is on [groupId]'s roster and, for a keyed roster, writes with the key the admin signed. */
+    private fun isVerifiedMember(groupId: ByteArray, sender: String): Boolean {
+        val m = stores.groups.members(groupId).firstOrNull { it.uuid == sender } ?: return false
+        val signedIk = m.ik ?: return true
+        val seen = stores.identity.getIdentity(addressOf(sender))?.publicKey?.serialize() ?: return false
+        return seen.contentEquals(signedIk)
+    }
+
     /** Fires when a contact's security key changed (owner 2026-12-02), so the UI can warn. */
     var onKeyChanged: (uuid: String) -> Unit = {}
 
@@ -1191,6 +1223,15 @@ class ChatSession(context: Context) {
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && CallWire.isCallRecord(decoded.text)) {
             // Only contacts can ring this phone (owner 2026-12-01): a stranger holding an old link can't.
             if (stores.contacts.get(senderUuid)?.isContact == true) CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
+            return true
+        }
+
+        // Group voice call (owner 2026-12-02): only from a verified member of the named group.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && com.fcyber.chat.core.wire.GroupCallWire.isRecord(decoded.text)) {
+            val sig = com.fcyber.chat.core.wire.GroupCallWire.decode(decoded.text) ?: return true
+            if (stores.groups.get(sig.groupId) != null && isVerifiedMember(sig.groupId, senderUuid) && !stores.blocked.isBlocked(senderUuid)) {
+                onGroupCallSignal(senderUuid, sig)
+            }
             return true
         }
 

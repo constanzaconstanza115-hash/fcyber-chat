@@ -287,6 +287,27 @@ class MainActivity : ComponentActivity() {
             val acceptCamLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
             ) { _ -> callManager?.accept() }
+            // ---- group voice calls (owner 2026-12-02) ----
+            var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+            val micLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                val a = pendingMicAction
+                pendingMicAction = null
+                if (granted) a?.invoke() else sendError = "Se necesita permiso del micrófono para la llamada"
+            }
+            fun withMicPermission(action: () -> Unit) {
+                if (hasPerm(android.Manifest.permission.RECORD_AUDIO)) action()
+                else { pendingMicAction = action; micLauncher.launch(android.Manifest.permission.RECORD_AUDIO) }
+            }
+            val groupCallManager by ChatForegroundService.groupCallManagerFlow.collectAsState()
+            val groupCallUi = groupCallManager?.ui?.collectAsState()?.value ?: GroupCallUi()
+            var groupMuted by remember { mutableStateOf(false) }
+            var groupSpeaker by remember { mutableStateOf(true) }
+            LaunchedEffect(groupCallUi.state) {
+                if (groupCallUi.state == GroupCallUi.State.IDLE) { groupMuted = false; groupSpeaker = true }
+            }
+
             fun acceptCall() {
                 if (callManager?.incomingIsVideo == true && !hasPerm(android.Manifest.permission.CAMERA)) {
                     acceptCamLauncher.launch(android.Manifest.permission.CAMERA)
@@ -803,6 +824,35 @@ class MainActivity : ComponentActivity() {
                     }
                     // Live-call overlay: a full-screen dialog on top of whatever is below. Shown only
                     // while a call exists; back/outside taps are ignored so a tap can't drop a call.
+                    if (groupCallUi.state != GroupCallUi.State.IDLE) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false),
+                        ) {
+                            val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                            androidx.compose.runtime.SideEffect {
+                                dialogWindow?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                            }
+                            val gid = groupCallUi.groupId
+                            val gname = gid?.let { g -> session?.stores?.groups?.get(g)?.name } ?: "Grupo"
+                            GroupCallScreen(
+                                ui = groupCallUi,
+                                groupName = gname,
+                                nameOf = { u ->
+                                    gid?.let { g -> session?.groupMemberAlias(g, u) }
+                                        ?: contacts.firstOrNull { it.peerUuid == u }?.alias
+                                        ?: ("Miembro · " + u.take(4))
+                                },
+                                muted = groupMuted,
+                                speaker = groupSpeaker,
+                                onAccept = { withMicPermission { groupCallManager?.accept() } },
+                                onDecline = { groupCallManager?.decline() },
+                                onHangup = { groupCallManager?.hangup() },
+                                onToggleMute = { groupMuted = !groupMuted; groupCallManager?.setMuted(groupMuted) },
+                                onToggleSpeaker = { groupSpeaker = !groupSpeaker; groupCallManager?.setSpeaker(groupSpeaker) },
+                            )
+                        }
+                    }
                     if (callState != CallState.IDLE) {
                         androidx.compose.ui.window.Dialog(
                             onDismissRequest = { },
@@ -943,6 +993,12 @@ class MainActivity : ComponentActivity() {
                                     actions = {
                                         // In a group conversation, offer the manage-group screen (B.7 step 6).
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == true) {
+                                            // Owner 2026-12-02: group VOICE call (neon, like the 1:1 buttons).
+                                            currentPeer?.let { p ->
+                                                NeonTopButton(NeonIcons.Call, "📞", "Llamada grupal") {
+                                                    groupIdFromThreadKey(p)?.let { gid -> withMicPermission { ChatForegroundService.currentGroupCallManager?.start(gid) } }
+                                                }
+                                            }
                                             IconButton(onClick = { screen = "managegroup" }) {
                                                 Icon(Icons.Filled.Info, contentDescription = if (lang == "es") "Administrar grupo" else "Manage group")
                                             }

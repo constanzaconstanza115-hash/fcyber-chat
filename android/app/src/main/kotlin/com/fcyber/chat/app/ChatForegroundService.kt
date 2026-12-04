@@ -49,6 +49,7 @@ class ChatForegroundService : Service() {
         // honour the ringer switch); this channel only provides the pop-up + lock-screen visibility.
         const val CALLS_CHANNEL_ID = "fcyber_chat_calls"
         const val CONNECTION_NOTIFICATION_ID = 1
+        const val GROUP_CALL_NOTIFICATION_ID = 7
         const val NEW_MESSAGE_NOTIFICATION_ID = 2
         const val UPDATE_NOTIFICATION_ID = 3
         const val CALL_NOTIFICATION_ID = 4
@@ -89,6 +90,11 @@ class ChatForegroundService : Service() {
          * Activity instead (it needs the mic in the foreground), so there is no accept() here.
          */
         @Volatile var currentCallManager: CallManager? = null
+
+        /** Owner 2026-12-02: the group voice-call engine (same service, one call of either kind at a time). */
+        @Volatile var currentGroupCallManager: GroupCallManager? = null
+        private val _groupCallReady = kotlinx.coroutines.flow.MutableStateFlow<GroupCallManager?>(null)
+        val groupCallManagerFlow: kotlinx.coroutines.flow.StateFlow<GroupCallManager?> = _groupCallReady
 
         /**
          * The live-call state as a flow, for the dedicated [CallActivity] (the WhatsApp-style
@@ -174,6 +180,7 @@ class ChatForegroundService : Service() {
                         _callUi.value = CallUiSnapshot(lastCallState, lastCallPeer)
                     },
                     onError = { msg -> onCallError?.invoke(msg) },
+                    isBusyElsewhere = { (currentGroupCallManager?.state ?: GroupCallUi.State.IDLE) != GroupCallUi.State.IDLE },
                     relayIce = {
                         s.currentTurn()?.let { t ->
                             t.urls.map { u ->
@@ -200,6 +207,38 @@ class ChatForegroundService : Service() {
                 }
                 currentCallManager = cm
                 if (!callManagerDeferred.isCompleted) callManagerDeferred.complete(cm)
+                // Owner 2026-12-02: group voice calls (mesh over the same TURN relay).
+                val gcm = GroupCallManager(
+                    appContext = applicationContext,
+                    selfUuid = s.uuid,
+                    sendSignal = { to, kind, callId, gid, payload ->
+                        val rec = com.fcyber.chat.core.wire.GroupCallWire.encode(kind, callId, gid, payload)
+                        launchDurable { runCatching { s.sendGroupCallSignal(to, rec, gid) } }
+                    },
+                    membersOf = { gid -> s.groupMembersExceptMe(gid) },
+                    relayIce = {
+                        s.currentTurn()?.let { t ->
+                            t.urls.map { u ->
+                                PeerConnection.IceServer.builder(u).setUsername(t.user).setPassword(t.pass)
+                                    .setTlsCertPolicy(PeerConnection.TlsCertPolicy.TLS_CERT_POLICY_INSECURE_NO_CHECK)
+                                    .createIceServer()
+                            }
+                        }
+                    },
+                    isBusyElsewhere = { cm.currentState != CallState.IDLE },
+                    onError = { msg -> onCallError?.invoke(msg) },
+                )
+                s.onGroupCallSignal = { sender, sig -> gcm.onSignal(sender, sig) }
+                currentGroupCallManager = gcm
+                _groupCallReady.value = gcm
+                serviceScope.launch {
+                    gcm.ui.collect { ui ->
+                        main.post {
+                            setMicForeground(ui.state == GroupCallUi.State.ACTIVE || lastCallState.let { it == CallState.OUTGOING || it == CallState.CONNECTING || it == CallState.CONNECTED })
+                            if (ui.state == GroupCallUi.State.RINGING) postGroupCallNotification() else cancelGroupCallNotification()
+                        }
+                    }
+                }
                 // Wait for embedded Tor to finish bootstrapping before the first relay attempt, so it
                 // connects over a live Tor circuit at once instead of failing/retrying while Tor rises.
                 TorManager.awaitReady()
@@ -298,6 +337,26 @@ class ChatForegroundService : Service() {
     }
 
     /** Never names the sender or shows the text -- only that something arrived. */
+    /** Owner 2026-12-02: an incoming group call while the app may be closed -- content-free, opens the app. */
+    private fun postGroupCallNotification() {
+        val openIntent = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val notif = NotificationCompat.Builder(this, CALLS_CHANNEL_ID)
+            .setContentTitle("FCyber Chat")
+            .setContentText("Llamada grupal entrante")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setFullScreenIntent(openIntent, true)
+            .setContentIntent(openIntent)
+            .build()
+        runCatching { getSystemService(NotificationManager::class.java).notify(GROUP_CALL_NOTIFICATION_ID, notif) }
+    }
+
+    private fun cancelGroupCallNotification() {
+        runCatching { getSystemService(NotificationManager::class.java).cancel(GROUP_CALL_NOTIFICATION_ID) }
+    }
+
     private fun postNewMessageNotification() {
         val openIntent = PendingIntent.getActivity(
             this, 1,

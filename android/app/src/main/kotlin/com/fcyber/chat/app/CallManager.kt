@@ -91,6 +91,8 @@ class CallManager(
     private val onState: (CallState, peerUuid: String?) -> Unit,
     private val onError: (String) -> Unit = {},
     private val relayIce: () -> List<PeerConnection.IceServer>? = { null },
+    /** Owner 2026-12-02: a group call is running -- a 1:1 call can't start and an incoming one gets BUSY. */
+    private val isBusyElsewhere: () -> Boolean = { false },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -217,7 +219,7 @@ class CallManager(
 
     /** Starts calling [toUuid]: builds the PeerConnection, makes an offer and sends it. [video] = videollamada. */
     fun startCall(toUuid: String, video: Boolean = false) {
-        if (state != CallState.IDLE) return
+        if (state != CallState.IDLE || isBusyElsewhere()) return
         peer = toUuid
         isVideo = video
         _video.value = CallVideoUi(video = video)
@@ -242,7 +244,7 @@ class CallManager(
 
     /** An offer arrived. If we are busy with a different call, reply BUSY; otherwise ring (await Accept). */
     fun onRemoteOffer(fromUuid: String, id: ByteArray, payload: String) {
-        if (state != CallState.IDLE) {
+        if (state != CallState.IDLE || isBusyElsewhere()) {
             if (!id.contentEquals(callId)) sendSignal(fromUuid, CallWire.Kind.BUSY, id, "")
             return
         }

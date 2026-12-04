@@ -359,3 +359,77 @@ private fun NeonCallButton(
         Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
     }
 }
+
+/**
+ * Group VOICE call screen (owner 2026-12-02), same modern neon dock as the 1:1 call: group name and
+ * how many are in, then everyone connected or connecting (✓ once their audio flows), then the
+ * capsule with Silenciar / Altavoz / Colgar -- or Aceptar / Rechazar while it is ringing.
+ */
+@Composable
+fun GroupCallScreen(
+    ui: GroupCallUi,
+    groupName: String,
+    nameOf: (String) -> String,
+    muted: Boolean,
+    speaker: Boolean,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onHangup: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+) {
+    var seconds by remember(ui.state) { mutableStateOf(0) }
+    LaunchedEffect(ui.state) {
+        if (ui.state == GroupCallUi.State.ACTIVE) while (true) { delay(1000); seconds++ }
+    }
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(48.dp))
+            Box(
+                modifier = Modifier.size(96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.5.dp, NEON_CYAN.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(groupName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "👥", style = MaterialTheme.typography.displaySmall, color = NEON_CYAN)
+            }
+            Text(groupName, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 14.dp))
+            Text(
+                when (ui.state) {
+                    GroupCallUi.State.RINGING -> "Llamada grupal entrante" + (ui.inviter?.let { " · " + nameOf(it) } ?: "")
+                    else -> if (ui.participants.isEmpty()) "Llamando al grupo..." else "%02d:%02d · %d en la llamada".format(seconds / 60, seconds % 60, ui.participants.size + 1)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(20.dp))
+            Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                for ((uuid, connected) in ui.participants) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(nameOf(uuid).trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?", color = NEON_CYAN) }
+                        Text(nameOf(uuid), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Text(
+                            if (connected) "✓" else "conectando…",
+                            color = if (connected) NEON_CYAN else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+            NeonDock {
+                if (ui.state == GroupCallUi.State.RINGING) {
+                    NeonCallButton(NeonIcons.Call, "📞", "Aceptar", accent = NEON_GREEN, onClick = onAccept)
+                    NeonCallButton(NeonIcons.CallEnd, "📞", "Rechazar", accent = NEON_RED, hangup = true, onClick = onDecline)
+                } else {
+                    NeonCallButton(if (muted) NeonIcons.MicOff else NeonIcons.Mic, if (muted) "🔇" else "🎤", if (muted) "Activar" else "Silenciar", active = !muted, onClick = onToggleMute)
+                    NeonCallButton(if (speaker) NeonIcons.VolumeUp else NeonIcons.VolumeOff, if (speaker) "🔊" else "🔈", "Altavoz", active = speaker, onClick = onToggleSpeaker)
+                    NeonCallButton(NeonIcons.CallEnd, "📞", "Colgar", accent = NEON_RED, hangup = true, onClick = onHangup)
+                }
+            }
+        }
+    }
+}
