@@ -21,7 +21,7 @@ Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, wh
 - Public bundles (contain the user's uuid and public keys by design) are served by the relay. To obtain a sender certificate the client authenticates to the relay, so the relay learns the uuid and public identity key of each connected account.
 - The relay holds the trust-root private key (`TRUST_ROOT_PRIV`) and issues sender certificates (24 h). Whoever controls the server can mint sender certificates. This is a trust assumption of the design today.
 - A relay operator could withhold, delay or drop messages. Stale bundles are rejected by their expiry and the QR hash.
-- Network level: connections arrive over a Tor onion service we operate, so the server does not see client IP addresses. A hosting provider or the operating system of the machine can still see Tor traffic from the Tor network, not client addresses.
+- Network level: the app connects through a Tor onion service we operate, so our server does not see client IP addresses (it only sees traffic coming from Tor).
 - Calls go only through our own TURN relay (coturn, no logs, short-lived credentials, VPS in Finland). **The TURN relay sees the IP addresses of the participants during a call** (the phones never see each other's IP).
 - Today the relay and Tor run on a home PC whose disk is NOT encrypted at rest. A real server is planned. An encrypted volume is planned, not done.
 
@@ -42,5 +42,5 @@ Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, wh
 Paid access and anonymous tokens, device-key registration and ban list, owner control panel, country blocking, a managed (non-home) server, encrypted disk on the server, group video calls, any independent audit, iOS.
 
 ## Known issues
-- The default Android build is signed with our own release key; verify the fingerprint published with each release.
+- The Android app is signed with our own release key (not a debug key); the key fingerprint is pinned in our Digital Asset Links file.
 - `docs/THREAT_MODEL_PHASE1.md` and `docs/PHASE*_RESULTS.md` are historical records of earlier phases and are kept as written.
