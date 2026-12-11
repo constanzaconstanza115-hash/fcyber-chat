@@ -60,7 +60,14 @@ object SettingsStrings {
             "We do not ask for your phone number, your real name, or access to your contacts. You " +
                 "sign in with an alias and connect with people through a QR code or link.\n\n" +
                 "Messages and calls are end-to-end encrypted: we cannot read or listen to them. " +
-                "Messages are set to delete themselves and are not stored on any server.\n\n" +
+                "Messages delete themselves after you open them. If the other phone is offline, " +
+                "the server holds the message only encrypted, in memory, for up to 1 hour.\n\n" +
+                "Message contents use a hybrid post-quantum key exchange; authentication and the " +
+                "network transport are still classical. This app has not had an independent " +
+                "security audit yet.\n\n" +
+                "Calls go through our own relay server, which can see the IP addresses of the " +
+                "people on the call (never what is said). Messages go through Tor, so our server " +
+                "does not see your IP address.\n\n" +
                 "We do not sell, rent, or monetize your data -- we have no access to it. We do not " +
                 "use third-party advertising or tracking.\n\n" +
                 "If we ever change this policy, we will tell you inside the app.",
@@ -131,8 +138,15 @@ object SettingsStrings {
             "No te pedimos número de teléfono, nombre real, ni acceso a tu agenda. Entrás con un " +
                 "alias y te conectás con la gente por un código QR o un link.\n\n" +
                 "Los mensajes y las llamadas van cifrados de extremo a extremo: no podemos leerlos " +
-                "ni escucharlos. Los mensajes se autodestruyen y no se guardan en ningún " +
-                "servidor.\n\n" +
+                "ni escucharlos. Los mensajes se autodestruyen al abrirlos. Si el otro teléfono " +
+                "está apagado, el servidor guarda el mensaje solo cifrado, en memoria, hasta 1 " +
+                "hora.\n\n" +
+                "El contenido de los mensajes usa un intercambio de llaves poscuántico híbrido; la " +
+                "autenticación y el transporte de red siguen siendo clásicos. Esta app todavía no " +
+                "ha tenido una auditoría de seguridad independiente.\n\n" +
+                "Las llamadas pasan por nuestro servidor de relevo, que puede ver las direcciones " +
+                "IP de quienes están en la llamada (nunca lo que se dice). Los mensajes van por " +
+                "Tor, así que nuestro servidor no ve tu dirección IP.\n\n" +
                 "No vendemos, rentamos ni monetizamos tus datos -- no tenemos acceso a ellos. No " +
                 "usamos publicidad ni rastreo de terceros.\n\n" +
                 "Si alguna vez cambiamos esta política, te lo avisaremos dentro de la app.",

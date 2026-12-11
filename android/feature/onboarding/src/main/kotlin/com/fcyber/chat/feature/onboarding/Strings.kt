@@ -33,7 +33,7 @@ object OnboardingStrings {
                 "confirm that you are 18 years of age or older; this app is not intended for minors.",
         OnboardingKey.CONSENT_ACCEPT to "I am 18 or older, and I have read and accept this",
         OnboardingKey.CONTINUE_BUTTON to "Continue",
-        OnboardingKey.TEST_BUILD_BANNER to "TEST BUILD -- not for real secrets. You alone are responsible for what you send and receive.",
+        OnboardingKey.TEST_BUILD_BANNER to "No independent security audit yet. You alone are responsible for what you send and receive.",
     )
 
     val es: Map<OnboardingKey, String> = mapOf(
@@ -58,7 +58,7 @@ object OnboardingStrings {
                 "esta app no está destinada a menores de edad.",
         OnboardingKey.CONSENT_ACCEPT to "Tengo 18 años o más, y leí y acepto esto",
         OnboardingKey.CONTINUE_BUTTON to "Continuar",
-        OnboardingKey.TEST_BUILD_BANNER to "VERSIÓN DE PRUEBA -- no la uses para secretos reales. Tú, y solo tú, eres responsable de lo que envíes y recibas.",
+        OnboardingKey.TEST_BUILD_BANNER to "Todavía sin auditoría de seguridad independiente. Tú, y solo tú, eres responsable de lo que envíes y recibas.",
     )
 
     fun t(lang: String, key: OnboardingKey): String = (if (lang == "es") es else en)[key]!!
