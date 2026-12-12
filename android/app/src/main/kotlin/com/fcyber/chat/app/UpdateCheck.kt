@@ -62,6 +62,7 @@ object UpdateCheck {
             PqEnvelopeGate.enabled = minVersion >= PqEnvelopeGate.MIN_VERSION
             PqEnvelopeGate.enforce = Regex("\"pq_enforce\"\\s*:\\s*true").containsMatchIn(text)
             PqTunnelGate.enabled = Regex("\"pq_tunnel\"\\s*:\\s*true").containsMatchIn(text)
+            PqTunnelGate.persist()
             UpdateInfo(versionCode, versionName, url, minVersion, sha)
         } catch (_: Exception) {
             null

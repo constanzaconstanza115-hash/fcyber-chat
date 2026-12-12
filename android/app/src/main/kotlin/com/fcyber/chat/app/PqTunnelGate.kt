@@ -9,6 +9,29 @@ package com.fcyber.chat.app
  */
 object PqTunnelGate {
     @Volatile var enabled: Boolean = false
+
+    private const val PREFS = "pq_flags"
+    @Volatile private var appCtx: android.content.Context? = null
+
+    /**
+     * Restores the flags of the LAST manifest whose signature verified, so the very first relay connection
+     * after the app starts already uses them (the manifest is only fetched after the connection is opened).
+     * Only [persist] writes them, and it is called only after a verified manifest.
+     */
+    fun load(ctx: android.content.Context) {
+        appCtx = ctx.applicationContext
+        val p = ctx.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        enabled = p.getBoolean("tunnel", false)
+        PqEnvelopeGate.enabled = p.getBoolean("envelope", false)
+        PqEnvelopeGate.enforce = p.getBoolean("enforce", false)
+    }
+
+    fun persist() {
+        val c = appCtx ?: return
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("tunnel", enabled).putBoolean("envelope", PqEnvelopeGate.enabled)
+            .putBoolean("enforce", PqEnvelopeGate.enforce).apply()
+    }
 }
 
 /** The relay's PQ endpoint: a second virtual port on the same onion service, and the SHA-256 of its certificate's public key (SPKI). */
