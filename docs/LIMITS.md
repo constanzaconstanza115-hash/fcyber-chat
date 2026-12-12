@@ -22,7 +22,7 @@ Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, wh
 - The relay holds the trust-root private key (`TRUST_ROOT_PRIV`) and issues sender certificates (24 h). Whoever controls the server can mint sender certificates. This is a trust assumption of the design today.
 - A relay operator could withhold, delay or drop messages. Stale bundles are rejected by their expiry and the QR hash.
 - Network level: the app connects through a Tor onion service we operate, so our server does not see client IP addresses (it only sees traffic coming from Tor).
-- Calls go only through our own TURN relay (coturn, no logs, short-lived credentials, VPS in Finland). **The TURN relay sees the IP addresses of the participants during a call** (the phones never see each other's IP).
+- Calls go only through our own TURN relay (coturn, no logs, short-lived credentials, VPS in Finland). **The TURN relay sees the IP addresses of the participants while a call lasts** (the phones never see each other's IP). Per `self-host/turn/install-turn.sh` it writes no log (`log-file=/dev/null`), the system journal is RAM-only and there is no database, so nothing is kept after the call ends; the hosting provider's own network view is outside our control.
 - Today the relay and Tor run on a home PC whose disk is NOT encrypted at rest. A real server is planned. An encrypted volume is planned, not done.
 
 ## What the phone keeps
