@@ -28,6 +28,9 @@ dependencies {
     // module's public API surface uses, not for any crypto operation of its own.
     implementation(libs.libsignal.android)
     implementation(libs.okhttp)
+    // Post-quantum TLS (X25519MLKEM768) for the relay transport: Bouncy Castle JSSE, used as an explicit provider object (never registered system-wide).
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.bouncycastle.tls)
     implementation(libs.kotlinx.coroutines.android)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 

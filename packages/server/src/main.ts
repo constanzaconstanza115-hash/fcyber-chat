@@ -11,7 +11,8 @@
 // A10 (2026-11-08): DATABASE_URL, if set, switches the store from `MemStore` to `PgStore` so a
 // server restart keeps queued ciphertext (A10 scenario 3). Every local/test run omits it and
 // behaves exactly as A7 left it: in-memory, nothing persisted.
-import { Relay, createWsServer, startSweeper, type TurnConfig } from './server.ts';
+import { Relay, createWsServer, createTlsWsServer, startSweeper, type TurnConfig } from './server.ts';
+import { readFileSync } from 'node:fs';
 import { MemStore } from './store.ts';
 import { PgStore } from './pgStore.ts';
 import type { Store } from './store.ts';
@@ -60,6 +61,11 @@ async function main(): Promise<void> {
   const store: Store = dbUrl ? await PgStore.connect(dbUrl) : new MemStore();
   const relay = new Relay({ store, trust: trustFromEnv(), requirePqAuth: process.env.REQUIRE_PQ_AUTH === '1', turn: turnFromEnv(), minClientVersion: Number(process.env.MIN_CLIENT_VERSION ?? 0) || 0 });
   const wss = createWsServer(relay, '127.0.0.1', port);
+  // Optional post-quantum transport (TLS 1.3, X25519MLKEM768 only) on a second loopback port; off unless all three are set.
+  const tlsPort = Number(process.env.TLS_PORT ?? '0');
+  const tlsWss = tlsPort > 0 && process.env.TLS_KEY_FILE && process.env.TLS_CERT_FILE
+    ? createTlsWsServer(relay, tlsPort, readFileSync(process.env.TLS_KEY_FILE), readFileSync(process.env.TLS_CERT_FILE))
+    : undefined;
   const sweeper = startSweeper(relay);
 
   const shutdown = async () => {
@@ -70,6 +76,7 @@ async function main(): Promise<void> {
     }
     if (store instanceof PgStore) await store.close();
     wss.close();
+    tlsWss?.close();
     process.exit(0);
   };
 

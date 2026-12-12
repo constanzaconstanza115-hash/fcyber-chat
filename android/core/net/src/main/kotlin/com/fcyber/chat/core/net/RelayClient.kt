@@ -59,6 +59,9 @@ private fun isOnionWs(u: String): Boolean =
  *    the network address and timing; hiding that needs a network-layer mix (Tor) on top, which
  *    only helps at all because of this split.
  */
+private const val PQ_RETRY_MS = 10 * 60_000L
+private const val PQ_ATTEMPT_MS = 20_000L
+
 class RelayClient(
     private val url: String,
     private val identity: HybridIdentity,
@@ -80,7 +83,25 @@ class RelayClient(
     private val anonClientConfig: (OkHttpClient.Builder) -> Unit = {},
     /** Owner 2026-12-02: this app's version code, sent at login so the relay can refuse outdated apps. */
     private val clientVersion: Long? = null,
+    /**
+     * Owner 2026-12-11, optional post-quantum transport: the same relay protocol over TLS 1.3 with the
+     * hybrid X25519MLKEM768 key exchange ([PqTls]) on a second port. Tried first whenever [pqEnabled]
+     * says so; if it cannot even complete the handshake (port not published, old relay, no support),
+     * the client falls back at once to the plain [url] exactly as before and retries the PQ port
+     * only every 10 minutes. [pqHttpClient] is the authenticated-connection client for [pqUrl],
+     * [pqAnonClientConfig] configures the per-request anonymous clients for it.
+     */
+    private val pqUrl: String? = null,
+    private val pqHttpClient: OkHttpClient? = null,
+    private val pqAnonClientConfig: ((OkHttpClient.Builder) -> Unit)? = null,
+    private val pqEnabled: () -> Boolean = { false },
 ) {
+    @Volatile private var pqRetryAfterMs = 0L
+    private fun pqActive(): Boolean = pqUrl != null && pqHttpClient != null && pqAnonClientConfig != null && pqEnabled() && System.currentTimeMillis() >= pqRetryAfterMs
+    private fun pqFailed() { pqRetryAfterMs = System.currentTimeMillis() + PQ_RETRY_MS }
+    /** The post-quantum attempt failed before the relay's first frame: nothing was sent, so trying the plain port is safe. */
+    private class PqUnreachable : Exception()
+
     /** Last reason the relay refused our login ("outdated" = this app must be updated). */
     @Volatile private var lastAuthError: String? = null
     init {
@@ -173,8 +194,10 @@ class RelayClient(
         while (!closedByUser) {
             setState(RelayState.Connecting)
             val closedOrFailed = CompletableDeferred<String>()
-            val request = Request.Builder().url(url).build()
-            val socket = httpClient.newWebSocket(
+            val viaPq = pqActive()
+            var reachedReady = false
+            val request = Request.Builder().url(if (viaPq) pqUrl!! else url).build()
+            val socket = (if (viaPq) pqHttpClient!! else httpClient).newWebSocket(
                 request,
                 object : WebSocketListener() {
                     override fun onMessage(webSocket: WebSocket, text: String) {
@@ -199,6 +222,7 @@ class RelayClient(
             try {
                 val authResult = authenticateAndListen(socket)
                 if (authResult) {
+                    reachedReady = true
                     reconnectAttempt = 0
                     setState(RelayState.Ready)
                     scope.launch { flushOfflineQueue() }
@@ -212,6 +236,11 @@ class RelayClient(
             failAllPending("disconnected")
             ws = null
             if (closedByUser) break
+            if (viaPq && !reachedReady) {
+                // the PQ transport did not work: go straight to the plain port (no backoff), try PQ again in 10 min
+                pqFailed()
+                continue
+            }
             setState(RelayState.Failed(lastAuthError ?: "disconnected"))
             delay(backoffMs())
         }
@@ -269,8 +298,9 @@ class RelayClient(
     // ---- anonymous one-shot connections -----------------------------------------------------
 
     /** A brand-new client with its own TLS context per request: no shared connection pool, no TLS session cache shared with the authenticated connection. */
-    private fun anonHttpClient(): OkHttpClient {
+    private fun anonHttpClient(viaPq: Boolean = false): OkHttpClient {
         val b = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        if (viaPq) { pqAnonClientConfig!!(b); return b.build() }
         if (url.startsWith("wss://")) {
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
             val tm = tmf.trustManagers.first { it is X509TrustManager } as X509TrustManager
@@ -282,10 +312,28 @@ class RelayClient(
     }
 
     private suspend fun anonRequest(frame: ClientFrame, timeoutMs: Long = 30_000): ServerFrame {
-        val client = anonHttpClient()
+        if (pqActive()) {
+            try {
+                return anonRequestOnce(frame, minOf(timeoutMs, PQ_ATTEMPT_MS), true)
+            } catch (_: PqUnreachable) {
+                pqFailed()
+            } catch (e: RelayError) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pqFailed() // the PQ client could not even be built on this phone: use the plain port
+            }
+        }
+        return anonRequestOnce(frame, timeoutMs, false)
+    }
+
+    private suspend fun anonRequestOnce(frame: ClientFrame, timeoutMs: Long, viaPq: Boolean): ServerFrame {
+        val client = anonHttpClient(viaPq)
         val replies = Channel<ServerFrame>(Channel.UNLIMITED)
+        var sawFirstFrame = false
         val socket = client.newWebSocket(
-            Request.Builder().url(url).build(),
+            Request.Builder().url(if (viaPq) pqUrl!! else url).build(),
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     RelayWireV2.parseServerFrame(text)?.let { replies.trySend(it) }
@@ -301,14 +349,17 @@ class RelayClient(
         try {
             return withTimeoutOrNull(timeoutMs) {
                 if (replies.receive() !is ServerFrame.Challenge) throw RelayError("unexpected_frame")
+                sawFirstFrame = true
                 socket.send(String(RelayWireV2.encodeClientFrame(frame), Charsets.UTF_8))
                 replies.receive()
             } ?: throw RelayError("timeout")
         } catch (e: RelayError) {
+            if (viaPq && !sawFirstFrame) throw PqUnreachable()
             throw e
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
+            if (viaPq && !sawFirstFrame) throw PqUnreachable()
             throw RelayError("network_error")
         } finally {
             socket.close(1000, null)

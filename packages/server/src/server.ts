@@ -6,6 +6,7 @@
 import type { WebSocket, WebSocketServer } from 'ws';
 import { WebSocketServer as WSS } from 'ws';
 import { createHmac, randomBytes } from 'node:crypto';
+import { createServer as createHttpsServer } from 'node:https';
 import {
   createTrust, issueSenderCert, PublicKey, type Trust,
 } from '@chat/protocol';
@@ -280,5 +281,23 @@ export function startSweeper(relay: Relay): NodeJS.Timeout {
 export function createWsServer(relay: Relay, host: string, port: number): WebSocketServer {
   const wss = new WSS({ host, port, maxPayload: WS_HARD_LIMIT });
   wss.on('connection', (ws) => { void relay.connection(ws); });
+  return wss;
+}
+
+/**
+ * Post-quantum transport (owner 2026-12-11): the SAME relay protocol over TLS 1.3 whose key exchange
+ * is the standard hybrid X25519MLKEM768 and NOTHING else. A client that cannot offer that group
+ * fails the handshake (it never silently falls back to a classical TLS key exchange); it simply uses
+ * the plain `createWsServer` port as before. Loopback only, like every listener of this process: it
+ * sits behind the Tor hidden service, which adds its own (classical) layer, so a recording of the Tor
+ * traffic cannot later reveal the relay-protocol content. Self-signed certificate; clients pin its
+ * public key. Standard TLS only: no protocol of ours.
+ */
+export function createTlsWsServer(relay: Relay, port: number, key: string | Buffer, cert: string | Buffer): WebSocketServer {
+  const https = createHttpsServer({ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' });
+  const wss = new WSS({ server: https, maxPayload: WS_HARD_LIMIT });
+  wss.on('connection', (ws) => { void relay.connection(ws); });
+  https.listen(port, '127.0.0.1');
+  wss.on('close', () => { https.close(); });
   return wss;
 }

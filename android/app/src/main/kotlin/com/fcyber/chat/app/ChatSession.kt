@@ -172,6 +172,20 @@ class ChatSession(context: Context) {
             .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
             .apply { if (torInstance != null) tor(torInstance) }
             .build()
+        // Owner 2026-12-11: optional post-quantum transport (TLS 1.3 + X25519MLKEM768, inside Tor) on a
+        // second onion port; used first only while the signed manifest enables it, otherwise (or if the
+        // port is unreachable) exactly the plain connection above.
+        val pqPin = PQ_RELAY_PIN_HEX.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        // Built defensively: if anything about the PQ stack fails to initialise on this phone, the app simply has no PQ client and behaves as before.
+        val pqAuthClient = try {
+            okhttp3.OkHttpClient.Builder()
+                .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
+                .apply { if (torInstance != null) tor(torInstance) }
+                .also { com.fcyber.chat.core.net.PqTls.apply(it, pqPin) }
+                .build()
+        } catch (_: Throwable) {
+            null
+        }
         RelayClient(
             url = ONION_RELAY_URL,
             identity = identity,
@@ -179,6 +193,13 @@ class ChatSession(context: Context) {
             httpClient = authClient,
             anonClientConfig = { b -> if (torInstance != null) b.tor(torInstance) },
             clientVersion = BuildConfig.VERSION_CODE.toLong(),
+            pqUrl = if (pqAuthClient != null) PQ_RELAY_URL else null,
+            pqHttpClient = pqAuthClient,
+            pqAnonClientConfig = { b ->
+                if (torInstance != null) b.tor(torInstance)
+                com.fcyber.chat.core.net.PqTls.apply(b, pqPin)
+            },
+            pqEnabled = { PqTunnelGate.enabled },
         )
     }
 

@@ -38,6 +38,12 @@ Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, wh
 - Calls: 1:1 voice and video; group calls are VOICE ONLY, up to 8 people, full mesh through our TURN relay.
 - Mandatory minimum app version and automatic update (fingerprint SHA-256 verified) are enforced by the relay.
 
+## Built but switched off until rollout (code in the repo, enabled by the signed update manifest)
+- Post-quantum envelope around sealed sender (ML-KEM-1024 + AES-256-GCM, `SealedEnvelope.kt`): receiving always works; sending is enabled when the manifest forces every phone to app v90+ (`min_version`). Hides who-writes-to-whom from a future quantum attacker who recorded traffic.
+- Post-quantum relay transport (`PqTls.kt`, relay `createTlsWsServer`): standard TLS 1.3 with the hybrid X25519MLKEM768 group only, on a second onion port, key pinned in the app, inside Tor. Falls back to the plain port if unreachable. Enabled by `"pq_tunnel": true` in the signed manifest.
+- Update manifest signed with Ed25519 + ML-DSA-65 (both must verify; the app ignores an update announcement otherwise).
+- Still classical after this: authentication inside a libsignal session, sender-certificate signatures, Tor's own layers, WebRTC DTLS (call content is protected by an extra post-quantum key).
+
 ## Not built yet
 Paid access and anonymous tokens, device-key registration and ban list, owner control panel, country blocking, a managed (non-home) server, encrypted disk on the server, group video calls, any independent audit, iOS.
 

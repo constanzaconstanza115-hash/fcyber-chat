@@ -273,3 +273,9 @@ Tests: TS 222/222 (3 new relay tests T18-T20); Android `gradlew test` green; `:c
 Symptom reported by the owner: on EVERY app open a red "Error al iniciar: The coroutine scope left the composition" banner, which then never cleared. Not a real failure. At startup the keys of the two startup `LaunchedEffect`s in `MainActivity.kt` change in quick succession (session loaded, then the alias loaded from the profile); Compose cancels the run already in flight and starts a new one. The old `catch (e: Exception)` caught that `CancellationException` and showed it as an error. Fix: a `catch (e: kotlinx.coroutines.CancellationException) { throw e }` before the generic catch in both blocks (let the cancellation propagate), and `startupError = null` on a successful QR build. versionCode 30 -> 31.
 
 Deploy: release APK rebuilt (`:app:assembleRelease`, 161,185,321 B) and redeployed with `railway up --ci --no-gitignore` from `distrib/` (same gotcha as v30: the first `up` without `--no-gitignore` left the APK out and the link 404'd for ~5 min until redeployed with the flag). Verified live: `version.json` = 31, APK serves HTTP 200 with the right length. Commit `12cdbf6` (branch `master`). Owner still to confirm on a real phone that the banner is gone.
+
+## Android additions (2026-12-11)
+
+| Package | Version | License | Reason | Where |
+|---|---|---|---|---|
+| org.bouncycastle:bctls-jdk18on, bcutil-jdk18on | 1.86 | MIT | TLS 1.3 with the hybrid X25519MLKEM768 group for the relay transport (explicit provider object, never registered system-wide). SHA-256 of jars and poms checked against Maven Central and recorded in android/gradle/verification-metadata.xml | android/core/net |

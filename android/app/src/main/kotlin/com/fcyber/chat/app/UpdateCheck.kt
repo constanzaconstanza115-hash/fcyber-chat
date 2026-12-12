@@ -60,6 +60,7 @@ object UpdateCheck {
             val minVersion = minVersionRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val sha = (if (v7a) sha256V7aRe else sha256Re).find(text)?.groupValues?.get(1)
             PqEnvelopeGate.enabled = minVersion >= PqEnvelopeGate.MIN_VERSION
+            PqTunnelGate.enabled = Regex("\"pq_tunnel\"\\s*:\\s*true").containsMatchIn(text)
             UpdateInfo(versionCode, versionName, url, minVersion, sha)
         } catch (_: Exception) {
             null

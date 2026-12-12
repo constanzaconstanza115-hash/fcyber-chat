@@ -5,7 +5,7 @@ import java.net.ServerSocket
 import java.net.Socket
 
 /** TEST ONLY: spawns the real A7 server (packages/server/src/main.ts) as a subprocess, plain ws:// (no TLS locally). */
-class NodeServerProcess(val port: Int) {
+class NodeServerProcess(val port: Int, private val extraEnv: Map<String, String> = emptyMap()) {
     private var process: Process? = null
 
     companion object {
@@ -17,8 +17,8 @@ class NodeServerProcess(val port: Int) {
             System.getProperty("chat.serverMainTs") ?: error("chat.serverMainTs system property not set")
         }
 
-        fun start(port: Int = freePort()): NodeServerProcess {
-            val p = NodeServerProcess(port)
+        fun start(port: Int = freePort(), extraEnv: Map<String, String> = emptyMap()): NodeServerProcess {
+            val p = NodeServerProcess(port, extraEnv)
             p.launch()
             return p
         }
@@ -28,6 +28,7 @@ class NodeServerProcess(val port: Int) {
         val pb = ProcessBuilder("node", mainTs)
         pb.environment()["PORT"] = port.toString()
         pb.environment().remove("CHAT_TEST_MODE")
+        pb.environment().putAll(extraEnv)
         pb.directory(File(mainTs).parentFile)
         // No explicit redirect: the real server never prints anything (that is the whole point
         // of the A7 no-logs design), so the default pipe is never written to and needs no drain.
