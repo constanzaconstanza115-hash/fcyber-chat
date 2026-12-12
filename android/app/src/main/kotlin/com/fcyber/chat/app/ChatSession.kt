@@ -549,12 +549,13 @@ class ChatSession(context: Context) {
         val strict = PqEnvelopeGate.enforce
         if (!PqEnvelopeGate.enabled && !strict) return sealed
         // strict mode never sends a plain blob: no key material or no envelope key means "not now" (the caller retries)
-        if (ik == null || (pqik == null && pqikHash == null)) { if (strict) throw ChatError("pq_unavailable") else return sealed }
+        if (ik == null || (pqik == null && pqikHash == null)) { if (strict) throw ChatError("pq_no_peer_keys") else return sealed }
         val now = System.currentTimeMillis()
         var key = envKeys[toUuid]?.takeIf { now - it.atMs < ENV_KEY_TTL_MS }
         if (key == null) {
             key = try {
-                withTimeoutOrNull(4_000) {
+                // strict mode waits longer: a plain fallback is not allowed, and a bundle fetch over Tor can take several seconds
+                withTimeoutOrNull(if (strict) 20_000L else 4_000L) {
                     val frame = relay.getBundle(sha256(ik))
                     val b = (frame as? ServerFrame.Bundle)?.bundle?.let { BundleWire.parseBundle(it) } ?: return@withTimeoutOrNull null
                     if (b.fields.uuid != toUuid || !b.fields.ik.contentEquals(ik)) return@withTimeoutOrNull null
@@ -569,7 +570,7 @@ class ChatSession(context: Context) {
         }
         // version 2: the envelope also proves WHO sent it with our ML-DSA-65 key (it signs the envelope, never the message)
         val wrapped = if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id, SealedEnvelope.Auth(uuid, toUuid, identity.pq.secretKey)) else null
-        if (wrapped == null && strict) throw ChatError("pq_unavailable")
+        if (wrapped == null && strict) throw ChatError(if (key == null) "pq_peer_key_unavailable" else "pq_wrap_failed")
         return wrapped ?: sealed
     }
 
