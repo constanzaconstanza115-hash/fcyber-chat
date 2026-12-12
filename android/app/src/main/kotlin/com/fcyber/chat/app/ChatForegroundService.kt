@@ -52,6 +52,7 @@ class ChatForegroundService : Service() {
         const val GROUP_CALL_NOTIFICATION_ID = 7
         const val NEW_MESSAGE_NOTIFICATION_ID = 2
         const val UPDATE_NOTIFICATION_ID = 3
+        const val STRICT_REJECT_NOTIFICATION_ID = 8
         const val CALL_NOTIFICATION_ID = 4
 
         /** Owner decision (2026-11-09): piggyback the update check on this same always-on service so a stale install gets flagged even without opening the app. */
@@ -229,6 +230,7 @@ class ChatForegroundService : Service() {
                     onError = { msg -> onCallError?.invoke(msg) },
                 )
                 s.onGroupCallSignal = { sender, sig -> gcm.onSignal(sender, sig) }
+                s.onStrictReject = { postStrictRejectNotification() }
                 currentGroupCallManager = gcm
                 _groupCallReady.value = gcm
                 serviceScope.launch {
@@ -372,6 +374,17 @@ class ChatForegroundService : Service() {
             .setContentIntent(openIntent)
             .build()
         getSystemService(NotificationManager::class.java).notify(NEW_MESSAGE_NOTIFICATION_ID, notif)
+    }
+
+    private fun postStrictRejectNotification() {
+        val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
+            .setContentTitle("Un mensaje fue rechazado")
+            .setContentText("Un contacto escribe con una versión sin el sobre poscuántico. Pídele que actualice la app.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Un contacto escribe con una versión sin el sobre poscuántico y su mensaje no se mostró. Pídele que actualice la app."))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(STRICT_REJECT_NOTIFICATION_ID, notif)
     }
 
     private fun postUpdateNotification(info: UpdateInfo) {

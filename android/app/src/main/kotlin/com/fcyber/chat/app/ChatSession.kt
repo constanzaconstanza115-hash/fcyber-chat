@@ -289,6 +289,14 @@ class ChatSession(context: Context) {
     /** Fires when a contact's security key changed (owner 2026-12-02), so the UI can warn. */
     var onKeyChanged: (uuid: String) -> Unit = {}
 
+    /**
+     * Strict PQ mode dropped a message from a contact because it arrived without a verified envelope. The
+     * message is gone (acked, never shown), so the owner is told, at most once every 5 minutes, that a contact
+     * is sending with an app that cannot wrap yet. Carries no name or content.
+     */
+    var onStrictReject: () -> Unit = {}
+    @Volatile private var lastStrictRejectMs = 0L
+
     init {
         restoreUnopened()
         relay.onDeliver = { mid, body, ageMin -> deliveries.trySend(Triple(mid, body, ageMin)) }
@@ -1304,7 +1312,11 @@ class ChatSession(context: Context) {
         // Strict mode: a contact whose post-quantum key we hold must have sent this inside a verified envelope.
         if (PqEnvelopeGate.enforce && originUuid == null) {
             val c = stores.contacts.get(senderUuid)
-            if (c != null && c.isContact && c.pinnedPqik != null) return true
+            if (c != null && c.isContact && c.pinnedPqik != null) {
+                val t = System.currentTimeMillis()
+                if (t - lastStrictRejectMs > 300_000L) { lastStrictRejectMs = t; try { onStrictReject() } catch (_: Exception) {} }
+                return true
+            }
         }
         // the sender named inside the envelope must be the one the sealed layer says (else someone re-wrapped a message)
         if (originUuid != null && originUuid != senderUuid) return true
