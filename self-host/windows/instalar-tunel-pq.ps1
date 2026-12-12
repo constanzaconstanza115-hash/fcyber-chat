@@ -42,7 +42,7 @@ Write-Host "2/4 TLS key and cert installed in $tls (private to SYSTEM/Administra
 $lb = "$base\launch.bat"
 if (-not (Test-Path "$lb.bak-pq")) { Copy-Item $lb "$lb.bak-pq" }
 $lines = Get-Content $lb
-if ($lines -notmatch 'TLS_PORT') {
+if (-not (($lines -join "`n") -match 'TLS_PORT')) {
   $out = @()
   foreach ($l in $lines) {
     $out += $l
@@ -56,7 +56,7 @@ Write-Host "3/4 launch.bat has the TLS_* variables"
 $tr = "$base\torrc"
 if (-not (Test-Path "$tr.bak-pq")) { Copy-Item $tr "$tr.bak-pq" }
 $t = Get-Content $tr
-if ($t -notmatch 'HiddenServicePort 8443') {
+if (-not (($t -join "`n") -match 'HiddenServicePort 8443')) {
   $new = @()
   foreach ($l in $t) { $new += $l; if ($l -match '^\s*HiddenServicePort 80 ') { $new += "HiddenServicePort 8443 127.0.0.1:8802" } }
   $cand = "$base\torrc.candidate"

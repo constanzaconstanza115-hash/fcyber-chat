@@ -546,7 +546,10 @@ class ChatSession(context: Context) {
 
     /** [pqik] (contact) or [pqikHash] (group member keyed by the admin) pins the peer's ML-DSA key; the ML-KEM key comes from their fresh signed bundle. */
     private suspend fun pqWrap(toUuid: String, ik: ByteArray?, pqik: ByteArray?, pqikHash: ByteArray?, sealed: ByteArray): ByteArray {
-        if (!PqEnvelopeGate.enabled || ik == null || (pqik == null && pqikHash == null)) return sealed
+        val strict = PqEnvelopeGate.enforce
+        if (!PqEnvelopeGate.enabled && !strict) return sealed
+        // strict mode never sends a plain blob: no key material or no envelope key means "not now" (the caller retries)
+        if (ik == null || (pqik == null && pqikHash == null)) { if (strict) throw ChatError("pq_unavailable") else return sealed }
         val now = System.currentTimeMillis()
         var key = envKeys[toUuid]?.takeIf { now - it.atMs < ENV_KEY_TTL_MS }
         if (key == null) {
@@ -565,7 +568,9 @@ class ChatSession(context: Context) {
             if (key != null) envKeys[toUuid] = key
         }
         // version 2: the envelope also proves WHO sent it with our ML-DSA-65 key (it signs the envelope, never the message)
-        return if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id, SealedEnvelope.Auth(uuid, toUuid, identity.pq.secretKey)) ?: sealed else sealed
+        val wrapped = if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id, SealedEnvelope.Auth(uuid, toUuid, identity.pq.secretKey)) else null
+        if (wrapped == null && strict) throw ChatError("pq_unavailable")
+        return wrapped ?: sealed
     }
 
     /** Opens a received envelope with the ML-KEM key it names; null if we no longer hold that key or it does not authenticate. */
@@ -1295,6 +1300,11 @@ class ChatSession(context: Context) {
             return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
+        // Strict mode: a contact whose post-quantum key we hold must have sent this inside a verified envelope.
+        if (PqEnvelopeGate.enforce && originUuid == null) {
+            val c = stores.contacts.get(senderUuid)
+            if (c != null && c.isContact && c.pinnedPqik != null) return true
+        }
         // the sender named inside the envelope must be the one the sealed layer says (else someone re-wrapped a message)
         if (originUuid != null && originUuid != senderUuid) return true
         // Owner 2026-11-28: drop everything from a blocked sender here -- before it is shown, stored,

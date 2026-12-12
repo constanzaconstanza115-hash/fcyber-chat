@@ -9,4 +9,12 @@ package com.fcyber.chat.app
 object PqEnvelopeGate {
     const val MIN_VERSION = 90
     @Volatile var enabled: Boolean = false
+
+    /**
+     * Strict mode (signed manifest `"pq_enforce": true`, flipped only once EVERY phone runs v90+): a
+     * message from a contact whose post-quantum key we hold MUST arrive in a verified envelope (a plain
+     * sealed blob is dropped), and sending NEVER falls back to a plain blob (it fails and is retried
+     * instead). Off by default: turning it on early would drop messages from phones that cannot wrap yet.
+     */
+    @Volatile var enforce: Boolean = false
 }
