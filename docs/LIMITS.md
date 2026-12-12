@@ -44,7 +44,7 @@ Status: Android app v91 (2026-12-11). This file replaces the Phase 1 version, wh
 - Update manifest signed with Ed25519 + ML-DSA-65 (both must verify; the app ignores an update announcement otherwise).
 - Still classical after this: authentication inside a libsignal session, sender-certificate signatures, Tor's own layers, WebRTC DTLS (call content is protected by an extra post-quantum key).
 
-The envelope is sent by apps at or above the manifest's `min_version` (90). Strict mode (`"pq_enforce"`: contacts must send verified envelopes and nothing falls back to a plain blob) is built and still OFF.
+The envelope is sent by apps at or above the manifest's `min_version` (90). Strict mode (`"pq_enforce"`: contacts must send verified envelopes and nothing falls back to a plain blob) is ON since 2026-12-11 and tested on two real phones: a message from a known contact that arrives without a verified envelope is dropped, and the owner gets a notification (at most one per 5 minutes, no name or content). The sender is not told, so a contact on an old app silently loses messages. Strangers and non-contact group members are not covered.
 
 ## Not built yet
 Paid access and anonymous tokens, device-key registration and ban list, owner control panel, country blocking, a managed (non-home) server, encrypted disk on the server, group video calls, any independent audit, iOS.
