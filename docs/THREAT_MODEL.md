@@ -11,7 +11,7 @@ Android phones talk to one relay that we operate. The relay is a Node process (`
 
 | Adversary | What they can do | What stops or limits it |
 |---|---|---|
-| Someone who records network traffic today and has a quantum computer later | Read recorded content | Content keys come from a hybrid exchange (X25519 + ML-KEM-1024). Inside Tor, the relay link can also use TLS 1.3 with X25519MLKEM768 (`pq_tunnel`). Tor's own layers are classical. |
+| Someone who records network traffic today and has a quantum computer later | Read recorded content | Content keys come from a hybrid exchange (X25519 + ML-KEM-1024). The built hybrid TLS 1.3 link inside Tor (X25519MLKEM768, `pq_tunnel`) is switched off because it doubled send latency. Tor's own layers are classical. |
 | A network observer on the phone's side | See that the phone uses Tor | Tor hides the relay address and our server never sees the phone's IP. Tor itself can be blocked or fingerprinted. |
 | The relay operator (us, or whoever takes the server) | Delay, drop or withhold messages; see inbox ids, blob sizes and arrival times; learn the uuid and public key of each connected account; **mint sender certificates** because the relay holds the trust-root key | Cannot read content (end-to-end keys never reach it). Cannot tell who sent a sealed message. Messages older than 1 hour are dropped. Minting certificates is a trust assumption of today's design, not a defended property. |
 | Someone who steals the server machine | Take the trust root, the onion identity and the relay TLS key | Does not give message content. Rotation procedure in `self-host/windows/ROTACION-LLAVES.md`. The disk is not encrypted today (no TPM); a new server with an encrypted volume is planned. |
