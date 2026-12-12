@@ -1,6 +1,6 @@
 # FCyber Chat - Limits (read this before trusting anything)
 
-Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, which described only a two-person desktop test client and is no longer accurate. Everything below was checked against the code on 2026-12-11.
+Status: Android app v91 (2026-12-11). This file replaces the Phase 1 version, which described only a two-person desktop test client and is no longer accurate. Everything below was checked against the code on 2026-12-11.
 
 **No independent security review of any part of this project exists yet.** We are asking for one.
 
@@ -38,15 +38,17 @@ Status: Android app v89 (2026-12-03). This file replaces the Phase 1 version, wh
 - Calls: 1:1 voice and video; group calls are VOICE ONLY, up to 8 people, full mesh through our TURN relay.
 - Mandatory minimum app version and automatic update (fingerprint SHA-256 verified) are enforced by the relay.
 
-## Built but switched off until rollout (code in the repo, enabled by the signed update manifest)
+## Post-quantum additions (enabled by the signed update manifest)
 - Post-quantum envelope around sealed sender (ML-KEM-1024 + AES-256-GCM, `SealedEnvelope.kt`). Version 2 also carries an ML-DSA-65 proof of origin that signs the envelope only (header, KEM ciphertext, both uuids), never the message, so it authenticates the sender against a future quantum forger without making any text provable to a third party. Checked against the sender's pinned post-quantum key when we hold one (contacts); strangers and non-contact group members are accepted unverified. Receiving always works; sending is enabled when the manifest forces every phone to app v90+ (`min_version`). Hides who-writes-to-whom from a future quantum attacker who recorded traffic.
-- Post-quantum relay transport (`PqTls.kt`, relay `createTlsWsServer`): standard TLS 1.3 with the hybrid X25519MLKEM768 group only, on a second onion port, key pinned in the app, inside Tor. Falls back to the plain port if unreachable. Enabled by `"pq_tunnel": true` in the signed manifest.
+- Post-quantum relay transport (`PqTls.kt`, relay `createTlsWsServer`): standard TLS 1.3 with the hybrid X25519MLKEM768 group only, on a second onion port, key pinned in the app, inside Tor. Falls back to the plain port if unreachable. Enabled since 2026-12-11 (`"pq_tunnel": true` in the signed manifest).
 - Update manifest signed with Ed25519 + ML-DSA-65 (both must verify; the app ignores an update announcement otherwise).
 - Still classical after this: authentication inside a libsignal session, sender-certificate signatures, Tor's own layers, WebRTC DTLS (call content is protected by an extra post-quantum key).
+
+The envelope is sent by apps at or above the manifest's `min_version` (90). Strict mode (`"pq_enforce"`: contacts must send verified envelopes and nothing falls back to a plain blob) is built and still OFF.
 
 ## Not built yet
 Paid access and anonymous tokens, device-key registration and ban list, owner control panel, country blocking, a managed (non-home) server, encrypted disk on the server, group video calls, any independent audit, iOS.
 
 ## Known issues
 - The Android app is signed with our own release key (not a debug key); the key fingerprint is pinned in our Digital Asset Links file.
-- `docs/THREAT_MODEL_PHASE1.md` and `docs/PHASE*_RESULTS.md` are historical records of earlier phases and are kept as written.
+- `docs/THREAT_MODEL.md` is the current threat model. `docs/THREAT_MODEL_PHASE1.md`, `docs/PHASE*_RESULTS.md` and `docs/PLAN_PHASE0_1.md` are historical records of earlier phases, marked as such at the top and kept as written.

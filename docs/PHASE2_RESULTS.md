@@ -1,3 +1,5 @@
+> **HISTORICAL (2026-12-11):** this file records an earlier phase (a desktop test client with a Python relay, before Tor, the Android app and the post-quantum envelope). It is kept as written and is NOT the current state. See `THREAT_MODEL.md` and `LIMITS.md`.
+
 # FCyber Chat - PHASE 2 RESULTS (key bundle hardening), 2026-10-29
 
 Builder: Sonnet 5.5. Run on this PC (Windows 11, Node v24.15.0, Python 3.14.4). Nothing installed, no Node upgrade, no push; commits are local only.

@@ -1,3 +1,5 @@
+> **HISTORICAL (2026-12-11):** this file records an earlier phase (a desktop test client with a Python relay, before Tor, the Android app and the post-quantum envelope). It is kept as written and is NOT the current state. See `THREAT_MODEL.md` and `LIMITS.md`.
+
 # FCyber Chat - Threat model, Phase 1 (short and honest)
 
 Scope: two people, each running the local client on a PC they control, one relay process on the same PC (or, later, on a LAN with the owner's approval). Not for real secrets.

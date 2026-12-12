@@ -1,3 +1,5 @@
+> **HISTORICAL (2026-12-11):** this file records an earlier phase (a desktop test client with a Python relay, before Tor, the Android app and the post-quantum envelope). It is kept as written and is NOT the current state. See `THREAT_MODEL.md` and `LIMITS.md`.
+
 # FCyber Chat - PHASE 1 RESULTS (2-person local test client), 2026-10-28
 
 Builder: Sonnet 5.5. Everything below was run on this PC (Windows 11, Node v24.15.0, npm 11.12.1, Python 3.14.4, websockets 15.0.1, OpenSSL 3.5.5 inside Node).

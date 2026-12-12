@@ -1,3 +1,5 @@
+> **HISTORICAL (2026-12-11):** this file records an earlier phase (a desktop test client with a Python relay, before Tor, the Android app and the post-quantum envelope). It is kept as written and is NOT the current state. See `THREAT_MODEL.md` and `LIMITS.md`.
+
 # FCyber Chat - Plan: Phase 0 (spike) and Phase 1 (2-person test client)
 
 Author: planner (Opus), 2026-10-27. Reader: the builder model. Source of truth for decisions:
