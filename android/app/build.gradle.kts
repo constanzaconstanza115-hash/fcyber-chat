@@ -30,8 +30,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 89
-        versionName = "0.89.0-dev"
+        versionCode = 90
+        versionName = "0.90.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -95,7 +95,7 @@ android {
 
     packaging {
         resources {
-            excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll")
+            excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll", "META-INF/LICENSE.md", "META-INF/NOTICE.md") // bctls/bcutil/bcprov each ship one; license text only
         }
         jniLibs {
             // Exclude the testing-only native (A8) and legacy packaging off so 16 KB alignment
