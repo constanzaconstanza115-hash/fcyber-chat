@@ -3,6 +3,7 @@ package com.fcyber.chat.app
 import android.content.Context
 import io.github.androidpoet.tor.okhttp.tor
 import com.fcyber.chat.core.crypto.ChatError
+import com.fcyber.chat.core.crypto.SealedEnvelope
 import com.fcyber.chat.core.crypto.HybridIdentity
 import com.fcyber.chat.core.crypto.Pinned
 import com.fcyber.chat.core.crypto.PrekeyParts
@@ -54,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.signal.libsignal.metadata.certificate.SenderCertificate
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.ecc.ECKeyPair
@@ -116,6 +118,8 @@ private const val DAY_MS = 24 * HOUR_MS
 
 /** Published bundle lifetime; re-signed (same keys, new dates) well before that. Max accepted by verifyHybridBundle is 7 days. */
 private const val BUNDLE_TTL_MS = 3 * DAY_MS
+/** How long a peer's ML-KEM envelope key is reused from memory (their key rotates every few days and the old pair is kept, see BUNDLE_TTL_MS). */
+private const val ENV_KEY_TTL_MS = 6 * 3_600_000L
 private const val BUNDLE_RESIGN_AFTER_MS = 12 * HOUR_MS
 /** Signed prekey + last-resort ML-KEM key rotation, and how long a replaced pair is kept for messages already in flight. */
 private const val PREKEY_ROTATE_MS = 7 * DAY_MS
@@ -247,8 +251,9 @@ class ChatSession(context: Context) {
         val meta = InnerWire.Meta(mid = mid, kind = InnerWire.Meta.Kind.TEXT, lang = InnerWire.Lang.ES, sent = System.currentTimeMillis(), qmid = null, tl = record.size, ql = 0)
         val padded = InnerWire.pad(InnerWire.encodeInner(meta, record, null))
         val cert = ensureCert()
-        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
+        val sealed = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
         padded.fill(0)
+        val blob = pqWrap(toUuid, m.ik, null, m.pqikHash, sealed)
         deliver(sha256(m.ik!!), ByteArray(16).also { SecureRandom().nextBytes(it) }, blob)
     }
 
@@ -507,6 +512,47 @@ class ChatSession(context: Context) {
     }
 
     /** Establishes a real libsignal session with [contact] if one doesn't already exist, fetching and verifying their CURRENT bundle fresh. */
+    // ---- post-quantum envelope around sealed sender (owner 2026-12-11) -------------------------
+    //
+    // Receiving: ALWAYS accepted (a blob starting with 0xCE is opened with our own ML-KEM key, then
+    // handled exactly like a plain sealed blob). Sending: only when [PqEnvelopeGate.enabled], which
+    // the signed update manifest turns on once `min_version` forces every phone to an app that can
+    // open envelopes. Any problem on the way (no bundle, timeout, bad key) just sends the plain
+    // sealed blob as before, so this can never stop a message from going out.
+
+    private class EnvKey(val id: Long, val pub: ByteArray, val atMs: Long)
+    private val envKeys = java.util.concurrent.ConcurrentHashMap<String, EnvKey>()
+
+    /** [pqik] (contact) or [pqikHash] (group member keyed by the admin) pins the peer's ML-DSA key; the ML-KEM key comes from their fresh signed bundle. */
+    private suspend fun pqWrap(toUuid: String, ik: ByteArray?, pqik: ByteArray?, pqikHash: ByteArray?, sealed: ByteArray): ByteArray {
+        if (!PqEnvelopeGate.enabled || ik == null || (pqik == null && pqikHash == null)) return sealed
+        val now = System.currentTimeMillis()
+        var key = envKeys[toUuid]?.takeIf { now - it.atMs < ENV_KEY_TTL_MS }
+        if (key == null) {
+            key = try {
+                withTimeoutOrNull(4_000) {
+                    val frame = relay.getBundle(sha256(ik))
+                    val b = (frame as? ServerFrame.Bundle)?.bundle?.let { BundleWire.parseBundle(it) } ?: return@withTimeoutOrNull null
+                    if (b.fields.uuid != toUuid || !b.fields.ik.contentEquals(ik)) return@withTimeoutOrNull null
+                    if (pqik == null && !sha256(b.fields.pqik).contentEquals(pqikHash!!)) return@withTimeoutOrNull null
+                    if (verifyHybridBundle(b, Pinned(ik, pqik ?: b.fields.pqik, null)) !is VerifyResult.Ok) return@withTimeoutOrNull null
+                    EnvKey(b.fields.kpkId, b.fields.kpk, now)
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (key != null) envKeys[toUuid] = key
+        }
+        return if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id) ?: sealed else sealed
+    }
+
+    /** Opens a received envelope with the ML-KEM key it names; null if we no longer hold that key or it does not authenticate. */
+    private fun openPqEnvelope(envelope: ByteArray): ByteArray? {
+        val id = SealedEnvelope.keyId(envelope) ?: return null
+        val rec = try { stores.kyber.loadKyberPreKey(id.toInt()) } catch (_: Exception) { return null }
+        return SealedEnvelope.unwrap(envelope, rec.keyPair.secretKey.serialize())
+    }
+
     private suspend fun ensureSessionWith(contact: Contact) {
         val remote = addressOf(contact.uuid)
         if (stores.containsSession(remote)) return
@@ -552,8 +598,9 @@ class ChatSession(context: Context) {
         )
         val padded = InnerWire.pad(InnerWire.encodeInner(meta, body, quote))
         val cert = ensureCert()
-        val blob = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
+        val sealed = synchronized(cryptoLock) { seal(stores, uuid, toUuid, cert, padded) }
         padded.fill(0)
+        val blob = pqWrap(toUuid, contact.pinnedIk, contact.pinnedPqik, null, sealed)
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         deliver(sha256(contact.pinnedIk!!), wireMid, blob)
         return b64u(mid)
@@ -595,15 +642,20 @@ class ChatSession(context: Context) {
                     // A contact: its own pinned keys. Not a contact (group v2): the keys the admin signed.
                     val contact = stores.contacts.get(r)?.takeIf { it.isContact }
                     val inboxIk: ByteArray
+                    var peerPqik: ByteArray? = null
+                    var peerPqikHash: ByteArray? = null
                     if (contact != null) {
                         ensureSessionWith(contact)
                         inboxIk = contact.pinnedIk!!
+                        peerPqik = contact.pinnedPqik
                     } else {
                         val m = memberRows[r] ?: throw ChatError("unknown_contact")
                         ensureSessionWithMember(m)
                         inboxIk = m.ik!!
+                        peerPqikHash = m.pqikHash
                     }
-                    val blob = synchronized(cryptoLock) { seal(stores, uuid, r, cert, padded) }
+                    val sealed = synchronized(cryptoLock) { seal(stores, uuid, r, cert, padded) }
+                    val blob = pqWrap(r, inboxIk, peerPqik, peerPqikHash, sealed)
                     val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
                     deliver(sha256(inboxIk), wireMid, blob)
                 } catch (e: Exception) {
@@ -1189,7 +1241,10 @@ class ChatSession(context: Context) {
      * undecryptable/malformed, where redelivering the exact same bytes would never help. False for
      * anything that might be transient (the caller then does NOT ack, so the relay redelivers it).
      */
-    private suspend fun handleDelivery(body: ByteArray, ageMin: Long): Boolean {
+    private suspend fun handleDelivery(wireBody: ByteArray, ageMin: Long): Boolean {
+        // Post-quantum envelope (0xCE): open it first; a plain sealed blob passes straight through.
+        // An envelope we cannot open (key already retired, or tampered) can never be opened later, so it is done with.
+        val body = if (SealedEnvelope.isEnveloped(wireBody)) (openPqEnvelope(wireBody) ?: return true) else wireBody
         val u = try {
             synchronized(cryptoLock) { unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis()) }
         } catch (e: org.signal.libsignal.metadata.ProtocolUntrustedIdentityException) {
