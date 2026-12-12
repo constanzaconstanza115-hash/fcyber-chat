@@ -66,8 +66,9 @@ object SettingsStrings {
                 "network transport are still classical. This app has not had an independent " +
                 "security audit yet.\n\n" +
                 "Calls go through our own relay server, which can see the IP addresses of the " +
-                "people on the call (never what is said). Messages go through Tor, so our server " +
-                "does not see your IP address.\n\n" +
+                "people on the call while it lasts (never what is said). It keeps no log: when " +
+                "the call ends, nothing is saved. Messages go through Tor, so our server does " +
+                "not see your IP address.\n\n" +
                 "We do not sell, rent, or monetize your data -- we have no access to it. We do not " +
                 "use third-party advertising or tracking.\n\n" +
                 "If we ever change this policy, we will tell you inside the app.",
@@ -145,7 +146,8 @@ object SettingsStrings {
                 "autenticación y el transporte de red siguen siendo clásicos. Esta app todavía no " +
                 "ha tenido una auditoría de seguridad independiente.\n\n" +
                 "Las llamadas pasan por nuestro servidor de relevo, que puede ver las direcciones " +
-                "IP de quienes están en la llamada (nunca lo que se dice). Los mensajes van por " +
+                "IP de quienes están en la llamada mientras dura (nunca lo que se dice). No guarda " +
+                "ningún registro: al terminar la llamada no queda nada. Los mensajes van por " +
                 "Tor, así que nuestro servidor no ve tu dirección IP.\n\n" +
                 "No vendemos, rentamos ni monetizamos tus datos -- no tenemos acceso a ellos. No " +
                 "usamos publicidad ni rastreo de terceros.\n\n" +
