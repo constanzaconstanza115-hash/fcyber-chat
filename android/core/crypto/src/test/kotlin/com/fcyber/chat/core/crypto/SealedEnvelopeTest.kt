@@ -63,4 +63,47 @@ class SealedEnvelopeTest {
         assertEquals(s.alice.uuid, r.senderUuid)
         assertEquals("through the PQ envelope", String(r.message, Charsets.UTF_8))
     }
+
+    // ---- version 2: proof of origin with ML-DSA-65 (option C: signs the envelope, never the message) ----
+
+    private val alice = newHybridIdentity()
+    private val aliceUuid = "11111111-1111-4111-8111-111111111111"
+    private val bobUuid = "22222222-2222-4222-8222-222222222222"
+
+    private fun authed(blob: ByteArray) = SealedEnvelope.wrap(blob, pub, 9, SealedEnvelope.Auth(aliceUuid, bobUuid, alice.pq.secretKey))!!
+
+    @Test fun originProofVerifiesForTheRealSenderAndCarriesTheBlob() {
+        val blob = ByteArray(700) { (it * 3).toByte() }
+        val o = SealedEnvelope.open(authed(blob), sec, bobUuid)!!
+        assertEquals(aliceUuid, o.fromUuid)
+        assertArrayEquals(blob, o.sealed)
+        assertTrue(SealedEnvelope.verifyOrigin(o, alice.pq.publicKey))
+    }
+
+    @Test fun originProofFailsForAnotherKeyOrAnotherRecipient() {
+        val env = authed(ByteArray(50) { 5 })
+        val o = SealedEnvelope.open(env, sec, bobUuid)!!
+        assertFalse(SealedEnvelope.verifyOrigin(o, newHybridIdentity().pq.publicKey))      // someone else's key
+        assertFalse(SealedEnvelope.verifyOrigin(SealedEnvelope.open(env, sec, "33333333-3333-4333-8333-333333333333")!!, alice.pq.publicKey)) // opened as a different recipient
+    }
+
+    @Test fun theSignatureDoesNotCoverTheMessage() {
+        // deniability: the signed bytes are header + KEM ciphertext + two uuids -- the sealed blob is not in them,
+        // so the signature cannot tie any text to the signer
+        val small = SealedEnvelope.open(authed(ByteArray(10) { 1 }), sec, bobUuid)!!
+        val big = SealedEnvelope.open(authed(ByteArray(50_000) { 2 }), sec, bobUuid)!!
+        assertEquals(small.signedBytes!!.size, big.signedBytes!!.size)
+        assertTrue(small.signedBytes!!.size < 1568 + 6 + 100)
+    }
+
+    @Test fun version2TamperingIsRejectedAndVersion1HasNoProof() {
+        val env = authed(ByteArray(80) { 4 })
+        for (pos in listOf(1, 3, 100, 1580, env.size - 1)) {
+            val t = env.copyOf(); t[pos] = (t[pos] + 1).toByte()
+            assertNull(SealedEnvelope.open(t, sec, bobUuid), "flip at $pos")
+        }
+        val v1 = SealedEnvelope.open(SealedEnvelope.wrap(ByteArray(20), pub, 1)!!, sec, bobUuid)!!
+        assertNull(v1.fromUuid)
+        assertFalse(SealedEnvelope.verifyOrigin(v1, alice.pq.publicKey))
+    }
 }

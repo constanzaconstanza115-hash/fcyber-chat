@@ -564,14 +564,15 @@ class ChatSession(context: Context) {
             }
             if (key != null) envKeys[toUuid] = key
         }
-        return if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id) ?: sealed else sealed
+        // version 2: the envelope also proves WHO sent it with our ML-DSA-65 key (it signs the envelope, never the message)
+        return if (key != null) SealedEnvelope.wrap(sealed, key.pub, key.id, SealedEnvelope.Auth(uuid, toUuid, identity.pq.secretKey)) ?: sealed else sealed
     }
 
     /** Opens a received envelope with the ML-KEM key it names; null if we no longer hold that key or it does not authenticate. */
-    private fun openPqEnvelope(envelope: ByteArray): ByteArray? {
+    private fun openPqEnvelope(envelope: ByteArray): SealedEnvelope.Opened? {
         val id = SealedEnvelope.keyId(envelope) ?: return null
         val rec = try { stores.kyber.loadKyberPreKey(id.toInt()) } catch (_: Exception) { return null }
-        return SealedEnvelope.unwrap(envelope, rec.keyPair.secretKey.serialize())
+        return SealedEnvelope.open(envelope, rec.keyPair.secretKey.serialize(), uuid)
     }
 
     private suspend fun ensureSessionWith(contact: Contact) {
@@ -1265,7 +1266,19 @@ class ChatSession(context: Context) {
     private suspend fun handleDelivery(wireBody: ByteArray, ageMin: Long): Boolean {
         // Post-quantum envelope (0xCE): open it first; a plain sealed blob passes straight through.
         // An envelope we cannot open (key already retired, or tampered) can never be opened later, so it is done with.
-        val body = if (SealedEnvelope.isEnveloped(wireBody)) (openPqEnvelope(wireBody) ?: return true) else wireBody
+        var originUuid: String? = null
+        val body = if (SealedEnvelope.isEnveloped(wireBody)) {
+            val o = openPqEnvelope(wireBody) ?: return true
+            if (o.fromUuid != null) {
+                // Origin proof (ML-DSA-65): checked against the sender's PINNED post-quantum key when we hold one
+                // (a contact). A bad proof is a forgery: dropped, and done with. A sender we hold no key for (a stranger,
+                // or a group member who is not a contact) is accepted as before.
+                val pinnedPq = stores.contacts.get(o.fromUuid!!)?.pinnedPqik
+                if (pinnedPq != null && !SealedEnvelope.verifyOrigin(o, pinnedPq)) return true
+                originUuid = o.fromUuid
+            }
+            o.sealed
+        } else wireBody
         val u = try {
             synchronized(cryptoLock) { unseal(stores, uuid, body, trustRootPub, System.currentTimeMillis()) }
         } catch (e: org.signal.libsignal.metadata.ProtocolUntrustedIdentityException) {
@@ -1282,6 +1295,8 @@ class ChatSession(context: Context) {
             return true // genuinely undecryptable (wrong key, corrupt, expired cert) -- will never succeed later either
         }
         val senderUuid = u.senderUuid
+        // the sender named inside the envelope must be the one the sealed layer says (else someone re-wrapped a message)
+        if (originUuid != null && originUuid != senderUuid) return true
         // Owner 2026-11-28: drop everything from a blocked sender here -- before it is shown, stored,
         // or allowed to touch group state -- and ack it (return true) so the relay stops redelivering.
         if (stores.blocked.isBlocked(senderUuid)) return true
