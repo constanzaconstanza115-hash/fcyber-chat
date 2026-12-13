@@ -62,7 +62,7 @@ class SchemaTest {
         }
         assertEquals(
             listOf(
-                "address", "address", "base_key_hex", "uuid", "uuid", "alias", "nickname", "terms_version",
+                "address", "address", "base_key_hex", "uuid", "uuid", "alias", "nickname", "full_name", "terms_version",
                 "own_alias", "lang", "theme_mode", "accent", "mid", "peer", "kind",
                 "group_id", "name", "created_by", "admin_uuid", "group_id", "uuid",
                 "group_id",

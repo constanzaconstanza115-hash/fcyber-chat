@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 10
+    const val VERSION = 11
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -94,6 +94,7 @@ object Schema {
             uuid TEXT PRIMARY KEY,
             alias TEXT,
             nickname TEXT,
+            full_name TEXT,
             pinned_ik BLOB,
             pinned_pqik BLOB,
             last_iat INTEGER,
@@ -359,6 +360,10 @@ object Schema {
         }
         if (oldVersion < 10) {
             for (sql in V10_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 11) {
+            // VERSION 11 (owner 2026-12-13): optional full name the owner types for a contact; local only, never sent.
+            db.execSQL("ALTER TABLE contacts ADD COLUMN full_name TEXT")
         }
     }
 }

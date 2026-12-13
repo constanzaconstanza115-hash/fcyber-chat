@@ -10,19 +10,19 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * chose, same idea as renaming a contact in an address book. Display code should prefer
  * `nickname ?: alias ?: uuid`.
  */
-class Contact(val uuid: String, val alias: String?, val nickname: String? = null, val pinnedIk: ByteArray?, val pinnedPqik: ByteArray?, val lastIat: Long?, val isContact: Boolean) {
-    val displayName: String get() = nickname ?: alias ?: uuid
+class Contact(val uuid: String, val alias: String?, val nickname: String? = null, val pinnedIk: ByteArray?, val pinnedPqik: ByteArray?, val lastIat: Long?, val isContact: Boolean, val fullName: String? = null) {
+    val displayName: String get() = nickname ?: fullName ?: alias ?: uuid
 }
 
 class ContactStore(private val db: SQLiteDatabase) {
     // NOTE: uses `query(sql, args)`, not `rawQuery(sql, args)` -- see the warning in SqlStores.kt.
     fun get(uuid: String): Contact? =
-        db.query("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts WHERE uuid = ?", arrayOf<Any?>(uuid)).use { c ->
+        db.query("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact, full_name FROM contacts WHERE uuid = ?", arrayOf<Any?>(uuid)).use { c ->
             if (!c.moveToFirst()) null else rowToContact(c)
         }
 
     fun all(): List<Contact> =
-        db.rawQuery("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact FROM contacts", null).use { c ->
+        db.rawQuery("SELECT uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact, full_name FROM contacts", null).use { c ->
             val out = mutableListOf<Contact>()
             while (c.moveToNext()) out += rowToContact(c)
             out
@@ -30,16 +30,21 @@ class ContactStore(private val db: SQLiteDatabase) {
 
     /** Preserves whatever [Contact.nickname] already exists for this uuid -- only [setNickname] changes it, never a re-add/re-verify upsert. */
     fun upsert(contact: Contact) {
-        val existingNickname = get(contact.uuid)?.nickname
+        val existing = get(contact.uuid)
         db.execSQL(
-            "INSERT OR REPLACE INTO contacts (uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            arrayOf(contact.uuid, contact.alias, existingNickname, contact.pinnedIk, contact.pinnedPqik, contact.lastIat, if (contact.isContact) 1 else 0),
+            "INSERT OR REPLACE INTO contacts (uuid, alias, nickname, pinned_ik, pinned_pqik, last_iat, is_contact, full_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf(contact.uuid, contact.alias, existing?.nickname, contact.pinnedIk, contact.pinnedPqik, contact.lastIat, if (contact.isContact) 1 else 0, existing?.fullName),
         )
     }
 
     /** A purely local rename -- never sent anywhere, never affects what this contact calls themselves on their own phone. */
     fun setNickname(uuid: String, nickname: String?) {
         db.execSQL("UPDATE contacts SET nickname = ? WHERE uuid = ?", arrayOf<Any?>(nickname, uuid))
+    }
+
+    /** Optional full name the owner types for a contact -- purely local, never sent, never changed by a re-add. */
+    fun setFullName(uuid: String, fullName: String?) {
+        db.execSQL("UPDATE contacts SET full_name = ? WHERE uuid = ?", arrayOf<Any?>(fullName, uuid))
     }
 
     /**
@@ -67,5 +72,6 @@ class ContactStore(private val db: SQLiteDatabase) {
         pinnedPqik = if (c.isNull(4)) null else c.getBlob(4),
         lastIat = if (c.isNull(5)) null else c.getLong(5),
         isContact = c.getInt(6) != 0,
+        fullName = if (c.isNull(7)) null else c.getString(7),
     )
 }

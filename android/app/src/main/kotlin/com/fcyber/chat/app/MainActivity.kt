@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
             var sendError by remember { mutableStateOf<String?>(null) }
             var renamingPeer by remember { mutableStateOf<String?>(null) }
             var renameDraft by remember { mutableStateOf("") }
+            var renameFullDraft by remember { mutableStateOf("") }
             var updating by remember { mutableStateOf(false) }
             var updateError by remember { mutableStateOf<String?>(null) }
             var showLegalDialog by remember { mutableStateOf(false) }
@@ -551,7 +552,7 @@ class MainActivity : ComponentActivity() {
                         // neither exists yet (a brand-new contact before its intro arrived), show a
                         // friendly "Contacto nuevo" with a short code fragment -- never the raw uuid --
                         // so two unnamed contacts are still distinguishable and it looks finished.
-                        val name = c.nickname ?: c.alias ?: run {
+                        val name = c.nickname ?: c.fullName ?: c.alias ?: run {
                             val short = c.uuid.take(4) + "…" + c.uuid.takeLast(4)
                             (if (lang == "es") "Contacto nuevo" else "New contact") + " · " + short
                         }
@@ -581,6 +582,7 @@ class MainActivity : ComponentActivity() {
                     .any { it.isContact && it.uuid != newUuid && it.displayName == added.displayName }
                 if (collides) {
                     renameDraft = ""
+                    renameFullDraft = ""
                     renamingPeer = newUuid
                 }
             }
@@ -1105,7 +1107,7 @@ class MainActivity : ComponentActivity() {
                             Surface(color = androidx.compose.ui.graphics.Color(0xFF2E7D6B), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                                     Text(
-                                        "Ya tienes otro contacto con este mismo nombre -- ponle un apodo para diferenciarlo (solo lo ves tú)",
+                                        "Ponle un apodo y, si quieres, su nombre completo (solo lo ves tú)",
                                         color = androidx.compose.ui.graphics.Color.White,
                                         style = MaterialTheme.typography.labelMedium,
                                     )
@@ -1115,14 +1117,25 @@ class MainActivity : ComponentActivity() {
                                         label = { Text("Apodo") },
                                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                                     )
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = renameFullDraft,
+                                        onValueChange = { renameFullDraft = it },
+                                        label = { Text("Nombre completo (opcional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                                        Button(enabled = renameDraft.isNotBlank(), onClick = {
+                                        Button(enabled = renameDraft.isNotBlank() || renameFullDraft.isNotBlank(), onClick = {
                                             val s = session
                                             val nickname = renameDraft.trim()
+                                            val fullName = renameFullDraft.trim().take(80)
                                             if (s != null) {
                                                 coroutineScope.launch {
                                                     withContext(Dispatchers.IO) {
-                                                        s.stores.contacts.setNickname(peerUuid, nickname)
+                                                        val own = s.stores.contacts.get(peerUuid)?.alias
+                                                        // A nickname equal to what the contact calls themselves is no nickname at all.
+                                                        s.stores.contacts.setNickname(peerUuid, nickname.takeIf { it.isNotBlank() && it != own })
+                                                        s.stores.contacts.setFullName(peerUuid, fullName.ifBlank { null })
                                                         reloadContacts(s)
                                                     }
                                                 }
@@ -1657,7 +1670,9 @@ class MainActivity : ComponentActivity() {
                                                 screen = "conversation"
                                             },
                                             onRenamePeer = { uuid ->
-                                                renameDraft = contacts.firstOrNull { it.peerUuid == uuid }?.alias ?: ""
+                                                val stored = session?.stores?.contacts?.get(uuid)
+                                                renameDraft = stored?.nickname ?: stored?.alias ?: contacts.firstOrNull { it.peerUuid == uuid }?.alias ?: ""
+                                                renameFullDraft = stored?.fullName ?: ""
                                                 renamingPeer = uuid
                                             },
                                             filter = chatFilter,
