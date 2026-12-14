@@ -65,6 +65,15 @@ data class CallVideoUi(
 
 /** How long a call rings unanswered before it gives up on its own (owner 2026-11-30, like WhatsApp). */
 private const val RING_TIMEOUT_MS = 45_000L
+
+/** A brief network blip (WebRTC DISCONNECTED) is given this long to recover before the call is dropped. */
+private const val DISCONNECT_GRACE_MS = 8_000L
+
+/** Longest the offer/answer waits for ICE candidates to be gathered before it is sent anyway. */
+private const val LOCAL_SDP_MAX_WAIT_MS = 1_500L
+
+/** After the last new candidate, wait this long (more may be coming) before sending the SDP. */
+private const val LOCAL_SDP_QUIET_MS = 250L
 private const val TAG = "FCyberCall"
 /** Salt for FrameCryptor's internal key derivation; fixed and public by design (the secret is the key). */
 private val MEDIA_RATCHET_SALT = "fcyber-call-media-salt-v1".toByteArray(Charsets.US_ASCII)
@@ -205,7 +214,47 @@ class CallManager(
         return f
     }
 
+    // Diagnostics (owner 2026-12-13: calls sometimes never ring / drop on answer / connect slowly): states and
+    // timings only, never ids, uuids or content.
+    private var tCall = 0L
+    private fun lg(what: String) {
+        android.util.Log.d(TAG, "+" + (if (tCall == 0L) 0L else android.os.SystemClock.elapsedRealtime() - tCall) + "ms " + what)
+    }
+
+    private val disconnectEnd = Runnable {
+        lg("still disconnected after grace -> end")
+        end(notifyPeer = true)
+    }
+
+    // Non-trickle signalling (owner 2026-12-13: calls were slow because every signal takes ~4 s through the relay
+    // and the ICE candidates went one by one). The offer/answer now waits a moment (quiet period, hard cap or
+    // gathering COMPLETE) and carries the candidates INSIDE the SDP; candidates found later are still trickled.
+    private val sdpLock = Any()
+    @Volatile private var sdpSent = false
+    private var sendLocalSdp: (() -> Unit)? = null
+    private val sdpQuiet = Runnable { flushLocalSdp() }
+    private val sdpCap = Runnable { flushLocalSdp() }
+
+    private fun armLocalSdpSend(action: () -> Unit) {
+        sendLocalSdp = action
+        main.removeCallbacks(sdpCap)
+        main.postDelayed(sdpCap, LOCAL_SDP_MAX_WAIT_MS)
+    }
+
+    private fun flushLocalSdp() {
+        main.removeCallbacks(sdpQuiet)
+        main.removeCallbacks(sdpCap)
+        val a = sendLocalSdp ?: return
+        sendLocalSdp = null
+        a()
+    }
+
+    /** The SDP to send now, WITH every candidate gathered so far; marks "sent" so later candidates trickle. */
+    private fun takeLocalSdp(pc: PeerConnection, fallback: String): String =
+        synchronized(sdpLock) { sdpSent = true; pc.localDescription?.description } ?: fallback
+
     private fun post(s: CallState) {
+        lg("state " + s)
         state = s
         main.post { onState(s, peer) }
     }
@@ -225,6 +274,8 @@ class CallManager(
         _video.value = CallVideoUi(video = video)
         callId = ByteArray(CallWire.CALL_ID_LEN).also { SecureRandom().nextBytes(it) }
         myShare = ByteArray(CallWire.MEDIA_SHARE_LEN).also { SecureRandom().nextBytes(it) }
+        tCall = android.os.SystemClock.elapsedRealtime()
+        lg("startCall")
         post(CallState.OUTGOING)
         armRingTimeout()
         createPeerConnection()
@@ -232,9 +283,17 @@ class CallManager(
         val pc = this.pc ?: return
         pc.createOffer(object : SdpAdapter() {
             override fun onCreateSuccess(sdp: SessionDescription) {
-                pc.setLocalDescription(SdpAdapter(), sdp)
                 val share = myShare ?: return
-                sendSignal(peer!!, CallWire.Kind.OFFER, callId!!, CallWire.packSdpWithShare(share, sdp.description))
+                main.post {
+                    armLocalSdpSend {
+                        if (state == CallState.IDLE || this@CallManager.pc !== pc) return@armLocalSdpSend
+                        val p = peer ?: return@armLocalSdpSend
+                        val id = callId ?: return@armLocalSdpSend
+                        lg("offer ready (candidates inside), sending")
+                        sendSignal(p, CallWire.Kind.OFFER, id, CallWire.packSdpWithShare(share, takeLocalSdp(pc, sdp.description)))
+                    }
+                }
+                pc.setLocalDescription(SdpAdapter(), sdp)
             }
             override fun onCreateFailure(error: String?) = fail("offer_failed")
         }, mediaConstraints())
@@ -253,6 +312,8 @@ class CallManager(
             sendSignal(fromUuid, CallWire.Kind.HANGUP, id, "")
             return
         }
+        tCall = android.os.SystemClock.elapsedRealtime()
+        lg("offer received")
         peer = fromUuid
         callId = id
         remoteShare = share
@@ -410,8 +471,16 @@ class CallManager(
                 }
                 pc.createAnswer(object : SdpAdapter() {
                     override fun onCreateSuccess(answer: SessionDescription) {
+                        main.post {
+                            armLocalSdpSend {
+                                if (state == CallState.IDLE || this@CallManager.pc !== pc) return@armLocalSdpSend
+                                val p = peer ?: return@armLocalSdpSend
+                                val id = callId ?: return@armLocalSdpSend
+                                lg("answer ready (candidates inside), sending")
+                                sendSignal(p, CallWire.Kind.ANSWER, id, CallWire.packSdpWithShare(mine, takeLocalSdp(pc, answer.description)))
+                            }
+                        }
                         pc.setLocalDescription(SdpAdapter(), answer)
-                        sendSignal(peer!!, CallWire.Kind.ANSWER, callId!!, CallWire.packSdpWithShare(mine, answer.description))
                     }
                     override fun onCreateFailure(error: String?) = fail("answer_failed")
                 }, mediaConstraints())
@@ -423,6 +492,7 @@ class CallManager(
     /** An answer to our outgoing offer arrived: apply it. */
     fun onRemoteAnswer(id: ByteArray, payload: String) {
         if (!id.contentEquals(callId)) return
+        lg("answer received")
         val pc = this.pc ?: return
         val (theirs, sdp) = CallWire.unpackSdpWithShare(payload) ?: return fail("peer_outdated")
         val mine = myShare ?: return fail("no_media_key")
@@ -450,6 +520,7 @@ class CallManager(
     /** The peer hung up / declined, or is busy: end the call locally. */
     fun onRemoteHangup(id: ByteArray) {
         if (callId != null && !id.contentEquals(callId)) return
+        lg("remote hangup/decline received")
         end(notifyPeer = false)
     }
 
@@ -529,6 +600,12 @@ class CallManager(
         }
         val observer = object : PcObserver() {
             override fun onIceCandidate(candidate: IceCandidate) {
+                // Until the offer/answer has gone out, candidates travel inside its SDP: just (re)start the quiet timer.
+                val alreadySent = synchronized(sdpLock) { sdpSent }
+                if (!alreadySent) {
+                    main.removeCallbacks(sdpQuiet); main.postDelayed(sdpQuiet, LOCAL_SDP_QUIET_MS)
+                    return
+                }
                 val p = peer; val id = callId; if (p != null && id != null) sendSignal(p, CallWire.Kind.ICE, id, encodeCandidate(candidate))
             }
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
@@ -536,12 +613,19 @@ class CallManager(
                 val t = try { receiver?.track() } catch (_: Exception) { null }
                 if (t is VideoTrack) main.post { if (pc != null) _video.value = _video.value.copy(remote = t) }
             }
+            override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) { lg("ice $newState") }
+            override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) {
+                lg("gathering $newState")
+                if (newState == PeerConnection.IceGatheringState.COMPLETE) main.post { flushLocalSdp() }
+            }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+                lg("pc $newState")
                 when (newState) {
-                    PeerConnection.PeerConnectionState.CONNECTED -> { cancelRingTimeout(); stopRingback(); post(CallState.CONNECTED) }
-                    PeerConnection.PeerConnectionState.DISCONNECTED,
+                    PeerConnection.PeerConnectionState.CONNECTED -> { main.removeCallbacks(disconnectEnd); cancelRingTimeout(); stopRingback(); post(CallState.CONNECTED) }
+                    // DISCONNECTED is often a momentary Wi-Fi/relay blip that recovers by itself: wait before dropping.
+                    PeerConnection.PeerConnectionState.DISCONNECTED -> { main.removeCallbacks(disconnectEnd); main.postDelayed(disconnectEnd, DISCONNECT_GRACE_MS) }
                     PeerConnection.PeerConnectionState.FAILED,
-                    PeerConnection.PeerConnectionState.CLOSED -> end(notifyPeer = false)
+                    PeerConnection.PeerConnectionState.CLOSED -> { main.removeCallbacks(disconnectEnd); end(notifyPeer = false) }
                     else -> {}
                 }
             }
@@ -777,6 +861,11 @@ class CallManager(
             return
         }
         if (state == CallState.IDLE) return
+        lg("end notifyPeer=" + notifyPeer)
+        main.removeCallbacks(disconnectEnd)
+        main.removeCallbacks(sdpQuiet); main.removeCallbacks(sdpCap)
+        sendLocalSdp = null
+        synchronized(sdpLock) { sdpSent = false }
         // Flip to IDLE first: closing the PeerConnection below re-fires onConnectionChange(CLOSED),
         // which calls end() again -- this guard makes that second pass (and a double hang-up) a no-op.
         state = CallState.IDLE
