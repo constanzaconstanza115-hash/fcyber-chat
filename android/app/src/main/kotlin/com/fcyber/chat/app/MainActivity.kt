@@ -1059,7 +1059,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                         // Owner asked 2026-11-09: swap the big red "versión de
                                         // prueba" banner for just a small, unobtrusive version number.
-                                        Text(
+                                        // Home already shows it next to the menu (2026-12-02), so skip it there.
+                                        if (screen != "home") Text(
                                             "v${BuildConfig.VERSION_CODE}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
