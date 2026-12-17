@@ -26,6 +26,9 @@ object TorManager {
     private const val TAG = "FCyberTor"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Privacy audit 2026-12-16: debug builds only. */
+    private fun dlog(msg: String) { if (BuildConfig.DEBUG) Log.d(TAG, msg) }
+
     @Volatile
     private var tor: Tor? = null
 
@@ -51,12 +54,12 @@ object TorManager {
         tor = t
 
         scope.launch {
-            launch { t.state.collect { s -> Log.i(TAG, "estado Tor: $s") } }
+            launch { t.state.collect { s -> dlog( "estado Tor: $s") } }
             runCatching {
-                Log.i(TAG, "arrancando bootstrap de Tor...")
+                dlog( "arrancando bootstrap de Tor...")
                 t.bootstrap()
-                Log.i(TAG, "BOOTSTRAP OK -- Tor listo")
-            }.onFailure { e -> Log.e(TAG, "bootstrap de Tor FALLO: ${e.message}", e) }
+                dlog( "BOOTSTRAP OK -- Tor listo")
+            }.onFailure { e -> dlog("bootstrap de Tor FALLO: ${e.javaClass.simpleName}") }
         }
     }
 }

@@ -9,8 +9,6 @@ import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
@@ -38,12 +36,8 @@ object UpdateInstaller {
     fun downloadAndInstall(context: Context, url: String, sha256: String? = null): Boolean {
         val file = File(context.cacheDir, "fcyber-chat-update.apk")
         try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 60_000
-            }
-            conn.inputStream.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+            // Privacy audit 2026-12-16: the APK is downloaded only over embedded Tor, never direct.
+            if (!TorHttp.download(url, file)) { file.delete(); return false }
             if (sha256 != null) {
                 val d = MessageDigest.getInstance("SHA-256")
                 file.inputStream().use { input ->

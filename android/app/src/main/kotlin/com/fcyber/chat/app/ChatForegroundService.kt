@@ -158,7 +158,9 @@ class ChatForegroundService : Service() {
         serviceScope.launch {
             cacheDir.listFiles { f ->
                 f.name.startsWith("camera-") || f.name.startsWith("voice-rec-") ||
-                    f.name.startsWith("voice-play-") || f.name == "fcyber-chat-update.apk"
+                    f.name.startsWith("voice-play-") || f.name.startsWith("video-play-") ||
+                    f.name.startsWith("videorec-") || f.name.startsWith("share-") || // privacy audit 2026-12-16
+                    f.name == "fcyber-chat-update.apk"
             }?.forEach { it.delete() }
         }
 
@@ -390,7 +392,8 @@ class ChatForegroundService : Service() {
     private fun postUpdateNotification(info: UpdateInfo) {
         val downloadIntent = PendingIntent.getActivity(
             this, 2,
-            Intent(Intent.ACTION_VIEW, Uri.parse(info.url)),
+            // Privacy audit 2026-12-16: open the app (which downloads over Tor), never the browser (direct IP).
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)

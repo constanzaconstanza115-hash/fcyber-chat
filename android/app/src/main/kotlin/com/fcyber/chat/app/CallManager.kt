@@ -197,7 +197,7 @@ class CallManager(
     private fun ensureFactory(): PeerConnectionFactory {
         factory?.let { return it }
         PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions(),
+            PeerConnectionFactory.InitializationOptions.builder(appContext).also(::silenceWebRtcLogs).createInitializationOptions(),
         )
         val adm = JavaAudioDeviceModule.builder(appContext)
             .setUseHardwareAcousticEchoCanceler(true)
@@ -217,8 +217,12 @@ class CallManager(
     // Diagnostics (owner 2026-12-13: calls sometimes never ring / drop on answer / connect slowly): states and
     // timings only, never ids, uuids or content.
     private var tCall = 0L
+    /** Privacy audit 2026-12-16: debug builds only -- a release build writes nothing to logcat. */
+    private fun dlog(msg: String) { if (BuildConfig.DEBUG) android.util.Log.d(TAG, msg) }
+
     private fun lg(what: String) {
-        android.util.Log.d(TAG, "+" + (if (tCall == 0L) 0L else android.os.SystemClock.elapsedRealtime() - tCall) + "ms " + what)
+        if (!BuildConfig.DEBUG) return
+        dlog( "+" + (if (tCall == 0L) 0L else android.os.SystemClock.elapsedRealtime() - tCall) + "ms " + what)
     }
 
     private val disconnectEnd = Runnable {
@@ -664,7 +668,7 @@ class CallManager(
                 if (t.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO) t.setCodecPreferences(ordered)
             }
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "codec prefs: ${e.javaClass.simpleName}")
+            dlog( "codec prefs: ${e.javaClass.simpleName}")
         }
     }
 
@@ -705,7 +709,7 @@ class CallManager(
             if (uiVisible) startCapture()
             _video.value = _video.value.copy(local = track, cameraOn = true, front = enumerator.isFrontFacing(name))
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "camera failed: ${e.javaClass.simpleName}")
+            dlog( "camera failed: ${e.javaClass.simpleName}")
             _video.value = _video.value.copy(cameraOn = false)
         }
     }
@@ -796,11 +800,11 @@ class CallManager(
         )
         c.setKeyIndex(0)
         c.setEnabled(true)
-        c.setObserver { _, st -> android.util.Log.d(TAG, "send cryptor: $st") }
+        c.setObserver { _, st -> dlog( "send cryptor: $st") }
         synchronized(cryptors) { cryptors.add(c) }
         true
     } catch (e: Exception) {
-        android.util.Log.w(TAG, "sender cryptor failed: ${e.javaClass.simpleName}")
+        dlog( "sender cryptor failed: ${e.javaClass.simpleName}")
         false
     }
 
@@ -819,10 +823,10 @@ class CallManager(
                     )
                     c.setKeyIndex(0)
                     c.setEnabled(true)
-                    c.setObserver { _, st -> android.util.Log.d(TAG, "recv cryptor: $st") }
+                    c.setObserver { _, st -> dlog( "recv cryptor: $st") }
                     cryptors.add(c)
                 } catch (e: Exception) {
-                    android.util.Log.w(TAG, "receiver cryptor failed: ${e.javaClass.simpleName}")
+                    dlog( "receiver cryptor failed: ${e.javaClass.simpleName}")
                     cryptedReceiverIds.remove(rid)
                 }
             }

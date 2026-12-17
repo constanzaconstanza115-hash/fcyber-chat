@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
         // Lock-screen answering is handled by the dedicated CallActivity, not here -- MainActivity
         // deliberately never shows over the lock screen, so the chat list is never exposed there.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        setContent {
+        setContent { NoKeyboardLearning {
             val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
             ) { /* a denial just means the connected/new-message notifications stay invisible -- the service and relay still run */ }
@@ -1695,7 +1695,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
+        } } // NoKeyboardLearning + setContent
     }
 }
 

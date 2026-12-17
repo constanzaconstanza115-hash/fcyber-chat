@@ -1,8 +1,6 @@
 package com.fcyber.chat.app
 
 import com.fcyber.chat.core.crypto.ManifestVerify
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Static JSON file next to the distributed APK (`chat-distrib`, A8), hand-updated on every release this app isn't on Play Store yet. */
 const val VERSION_CHECK_URL = "https://chat-distrib-production.up.railway.app/version.json"
@@ -36,19 +34,12 @@ object UpdateCheck {
 
     fun fetch(): UpdateInfo? {
         return try {
-            val conn = (URL(VERSION_CHECK_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-            }
-            val bytes = conn.inputStream.use { it.readBytes() }
+            // Privacy audit 2026-12-16: only over embedded Tor, never direct (see TorHttp).
+            val bytes = TorHttp.getBytes(VERSION_CHECK_URL) ?: return null
             // Owner 2026-12-11: the manifest must carry a valid HYBRID signature (Ed25519 + ML-DSA-65)
             // from the pinned release key; otherwise it is ignored (fail closed), so neither a hijacked
             // server/TLS nor a future quantum attacker can announce a fake update.
-            val sigConn = (URL("$VERSION_CHECK_URL.sig").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 8_000; readTimeout = 8_000
-            }
-            val sig = sigConn.inputStream.bufferedReader().use { it.readText() }
+            val sig = TorHttp.getBytes("$VERSION_CHECK_URL.sig")?.toString(Charsets.UTF_8) ?: return null
             if (!ManifestVerify.verify(bytes, sig, ManifestKeys.ED25519, ManifestKeys.MLDSA65)) return null
             val text = String(bytes, Charsets.UTF_8)
             val versionCode = versionCodeRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
