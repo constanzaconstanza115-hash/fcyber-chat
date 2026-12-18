@@ -35,6 +35,8 @@
          Android silences the mic as soon as the user switches to another app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 2026-12-17: bring the service back after a restart or an app update (StartOnBootReceiver). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Owner decision 2026-11-09: one-tap update (download, then hand straight to the system
          installer) instead of browser, downloads folder, Files app, install. The system's own
@@ -114,6 +116,17 @@
         <receiver
             android:name=".CallActionReceiver"
             android:exported="false" />
+
+        <!-- 2026-12-17: restart the service after a phone restart or an app update, so calls ring
+             without opening the app first. Both actions are protected system broadcasts. -->
+        <receiver
+            android:name=".StartOnBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"
