@@ -1,4 +1,4 @@
-# FCyber Chat - Threat model (current: Android app v91, server on Tor)
+# FCyber Chat - Threat model (current: Android app v96, server on Tor)
 
 Status: written 2026-12-11 against the code in this repository. It replaces `THREAT_MODEL_PHASE1.md`, which described a two-person desktop test client and is kept only as history.
 
@@ -20,7 +20,8 @@ Android phones talk to one relay that we operate. The relay is a Node process (`
 | The other person | Keep, photograph or copy a message | Not preventable. Deletion 20 or 30 seconds after opening is a convenience. The envelope proof signs no message text, so nothing a person sent is provable to a third party. |
 | Someone with the unlocked phone, malware or root | Read what is shown, keyboard copies, native memory | Out of scope. We block screenshots (FLAG_SECURE) and backups, keep messages in memory only, and store contacts in SQLCipher with a Keystore-wrapped key. |
 | A person who tampers with an update | Push a fake APK | The manifest must verify with both signatures against pinned keys, the APK hash is checked, and Android only installs updates signed with our release key. |
-| TURN operator or someone on the TURN server | See participants' IP addresses while a call lasts | The TURN relay keeps no log and no database, but it sees IPs during the call. Calls are not routed through Tor. Call media is end-to-end encrypted. |
+| TURN operator or someone on the TURN server | See participants' IP addresses while a call lasts | The TURN relay keeps no log and no database, the VPS keeps no firewall or system logs on disk, but it sees IPs during the call. Calls are not routed through Tor, so the mobile carrier also sees call timing and the TURN address. Call media is end-to-end encrypted. |
+| The update download server (Railway) | See who checks for updates | From v96 update checks and downloads go through Tor. |
 
 ## What an observer of the relay sees
 Inbox ids (a hash of a secret), sealed blobs, their size and time, the uuid and public key of connected accounts, and the first byte that separates key-request control blobs from messages. See `WIRE_SPEC.md`.
@@ -32,7 +33,7 @@ Authentication inside a libsignal session, sender-certificate signatures, Tor's 
 Hybrid identity signature, the post-quantum envelope and its proof of origin, the key-request channel, the manifest scheme, the TLS-in-Tor layer (standard TLS 1.3, but our client and pinning code), and the deletion logic. Primitives were tested with official vectors where they exist; a correct primitive does not make a composition correct.
 
 ## Other known gaps
-- A single home server today, with no backup and no encrypted disk, running an operating system that no longer receives security updates. Migration to a managed machine is planned.
+- A single home server today, with no backup and no encrypted disk (Windows 10 Home, still receiving security updates; page file cleared at shutdown). Migration to a managed machine is planned.
 - Denial of service against the relay is limited by simple rate limits only.
 - No reproducible builds; no independent audit; no iOS client.
 - Dependencies (Tor client, Bouncy Castle, noble ML-DSA) are young or unreviewed. See `PINS.md` for how they are pinned.

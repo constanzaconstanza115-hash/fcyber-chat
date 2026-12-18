@@ -1,6 +1,6 @@
 # FCyber Chat - Limits (read this before trusting anything)
 
-Status: Android app v91 (2026-12-11). This file replaces the Phase 1 version, which described only a two-person desktop test client and is no longer accurate. Everything below was checked against the code on 2026-12-11.
+Status: Android app v96 (2026-12-17; privacy audit fixes of 2026-12-16 added below). This file replaces the Phase 1 version, which described only a two-person desktop test client and is no longer accurate. Everything below was checked against the code on 2026-12-11.
 
 **No independent security review of any part of this project exists yet.** We are asking for one.
 
@@ -23,13 +23,18 @@ Status: Android app v91 (2026-12-11). This file replaces the Phase 1 version, wh
 - A relay operator could withhold, delay or drop messages. Stale bundles are rejected by their expiry and the QR hash.
 - Network level: the app connects through a Tor onion service we operate, so our server does not see client IP addresses (it only sees traffic coming from Tor).
 - Calls go only through our own TURN relay (coturn, no logs, short-lived credentials, VPS in Finland). **The TURN relay sees the IP addresses of the participants while a call lasts** (the phones never see each other's IP). Per `self-host/turn/install-turn.sh` it writes no log (`log-file=/dev/null`), the system journal is RAM-only and there is no database, so nothing is kept after the call ends; the hosting provider's own network view is outside our control.
-- Today the relay and Tor run on a home PC whose disk is NOT encrypted at rest. A real server is planned. An encrypted volume is planned, not done.
+- Today the relay and Tor run on a home PC whose disk is NOT encrypted at rest. A real server is planned. An encrypted volume is planned, not done. The PC does receive Windows security updates; its page file is cleared at shutdown (since 2026-12-16).
+- TURN VPS (2026-12-16): firewall logging off, rsyslog disabled, the system journal is RAM-only (max 1 day), old logs deleted.
 
 ## What the phone keeps
 - Contacts, blocks, groups, message requests, settings and the outbox (sealed ciphertext only) are in a SQLCipher database whose key is wrapped by Android Keystore.
 - Messages are held in memory only. They are deleted 20 or 30 seconds after being opened; unopened messages expire after 1 hour. Deleting a chat or leaving a group wipes its marks.
 - Screenshots and screen recording are blocked (FLAG_SECURE); Android backups are disabled. A rooted phone, a camera pointed at the screen, or malware can still capture what is shown.
 - NOT covered by our wiping: native memory of libsignal, the OS swap, copies made by other apps or the keyboard.
+- Keyboard (v96): every text field asks the keyboard not to learn what is typed (IME_FLAG_NO_PERSONALIZED_LEARNING). Gboard honours it; other keyboards (for example Samsung's) may ignore it.
+- Logs (v96): release builds write no call or Tor diagnostics to the Android log, and WebRTC's own log is silenced. Android itself still records app usage and notification history.
+- Update checks and APK downloads (v96) go through Tor, so the download server does not see the phone's IP.
+- The database key works only while the phone is unlocked: if the app restarts while the phone is locked, messages and calls wait until the next unlock. Calls that waited 1 minute or more do not ring.
 - No Firebase, Google push or analytics SDK is used. The app only requests: internet, camera (QR), microphone (calls), foreground service.
 
 ## Features and their limits
