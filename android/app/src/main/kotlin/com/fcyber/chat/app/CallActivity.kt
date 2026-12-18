@@ -26,6 +26,27 @@ import androidx.compose.ui.Modifier
  * [ChatForegroundService.callUi] state flow; it closes itself when the call ends.
  */
 class CallActivity : ComponentActivity() {
+    // 2026-12-17: answering from the call screen / notification never asked for the microphone, so on a
+    // fresh install the call connected with no audio from our side. Mic is required; camera optional.
+    private val answerPerms = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        if (has(android.Manifest.permission.RECORD_AUDIO)) ChatForegroundService.currentCallManager?.accept()
+        else android.widget.Toast.makeText(this, "Se necesita permiso del micrófono para contestar", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun has(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(this, p) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun acceptWithPermission() {
+        val cm = ChatForegroundService.currentCallManager ?: return
+        val need = buildList {
+            if (!has(android.Manifest.permission.RECORD_AUDIO)) add(android.Manifest.permission.RECORD_AUDIO)
+            if (cm.incomingIsVideo && !has(android.Manifest.permission.CAMERA)) add(android.Manifest.permission.CAMERA)
+        }
+        if (need.isEmpty()) cm.accept() else answerPerms.launch(need.toTypedArray())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 27) {
@@ -51,7 +72,7 @@ class CallActivity : ComponentActivity() {
 
             LaunchedEffect(answerOnOpen, ui.state) {
                 if (answerOnOpen && ui.state == CallState.INCOMING) {
-                    ChatForegroundService.currentCallManager?.accept()
+                    acceptWithPermission()
                 }
             }
             LaunchedEffect(ui.peer) {
@@ -76,7 +97,7 @@ class CallActivity : ComponentActivity() {
                         lang = "es",
                         muted = muted,
                         speaker = speaker,
-                        onAccept = { ChatForegroundService.currentCallManager?.accept() },
+                        onAccept = { acceptWithPermission() },
                         onHangup = { ChatForegroundService.currentCallManager?.hangup(); finish() },
                         onToggleMute = { muted = !muted; ChatForegroundService.currentCallManager?.setMuted(muted) },
                         onToggleSpeaker = { speaker = !speaker; ChatForegroundService.currentCallManager?.setSpeaker(speaker) },
@@ -97,7 +118,7 @@ class CallActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == CallActionReceiver.ACTION_ANSWER) {
-            ChatForegroundService.currentCallManager?.accept()
+            acceptWithPermission()
         }
     }
 }
