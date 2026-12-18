@@ -284,10 +284,15 @@ class MainActivity : ComponentActivity() {
                     callPermLauncher.launch(need.toTypedArray())
                 }
             }
-            // Answering a VIDEO call: ask for the camera first if needed; answer either way.
-            val acceptCamLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-            ) { _ -> callManager?.accept() }
+            // Answering: the mic is required (2026-12-17: before this, answering on a fresh install
+            // never asked for it, so the call connected with no audio from our side). The camera is
+            // optional for a video call -- answer either way, our side just sends no picture.
+            val acceptPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+            ) { _ ->
+                if (hasPerm(android.Manifest.permission.RECORD_AUDIO)) callManager?.accept()
+                else sendError = if (lang == "es") "Se necesita permiso del micrófono para contestar" else "Microphone permission is needed to answer"
+            }
             // ---- group voice calls (owner 2026-12-02) ----
             var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
             val micLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -310,11 +315,11 @@ class MainActivity : ComponentActivity() {
             }
 
             fun acceptCall() {
-                if (callManager?.incomingIsVideo == true && !hasPerm(android.Manifest.permission.CAMERA)) {
-                    acceptCamLauncher.launch(android.Manifest.permission.CAMERA)
-                } else {
-                    callManager?.accept()
+                val need = buildList {
+                    if (!hasPerm(android.Manifest.permission.RECORD_AUDIO)) add(android.Manifest.permission.RECORD_AUDIO)
+                    if (callManager?.incomingIsVideo == true && !hasPerm(android.Manifest.permission.CAMERA)) add(android.Manifest.permission.CAMERA)
                 }
+                if (need.isEmpty()) callManager?.accept() else acceptPermLauncher.launch(need.toTypedArray())
             }
             // The call-UI callbacks are static fields on the service (they must survive this Activity
             // so the service can reach the on-screen UI). Clear them when this composition leaves so a
