@@ -1349,7 +1349,13 @@ class ChatSession(context: Context) {
         // Handed to the call layer, never shown as a chat bubble. Done with either way, so ack.
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && CallWire.isCallRecord(decoded.text)) {
             // Only contacts can ring this phone (owner 2026-12-01): a stranger holding an old link can't.
-            if (stores.contacts.get(senderUuid)?.isContact == true) CallWire.decode(decoded.text)?.let { onCallSignal(senderUuid, it) }
+            // 2026-12-17: an offer that waited in the relay a minute or more (phone was locked / app
+            // restarting) belongs to a call the caller already gave up on (it rings 45 s), so it must
+            // not ring now -- it did, for a second, until that call's own hangup arrived right behind it.
+            // The relay only reports whole minutes, so ageMin >= 1 means at least 60 s old.
+            if (stores.contacts.get(senderUuid)?.isContact == true) CallWire.decode(decoded.text)?.let {
+                if (!(it.kind == CallWire.Kind.OFFER && ageMin >= 1)) onCallSignal(senderUuid, it)
+            }
             return true
         }
 
