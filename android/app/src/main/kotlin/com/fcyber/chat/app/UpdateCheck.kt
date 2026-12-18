@@ -43,6 +43,8 @@ object UpdateCheck {
             if (!ManifestVerify.verify(bytes, sig, ManifestKeys.ED25519, ManifestKeys.MLDSA65)) return null
             val text = String(bytes, Charsets.UTF_8)
             val versionCode = versionCodeRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            // Audit 2026-12-17: refuse a replayed OLD signed manifest (see PqTunnelGate.acceptManifest).
+            if (!PqTunnelGate.acceptManifest(versionCode)) return null
             val versionName = versionNameRe.find(text)?.groupValues?.get(1) ?: return null
             val v7a = is32BitOnly() && urlV7aRe.containsMatchIn(text)
             val url = (if (v7a) urlV7aRe.find(text)?.groupValues?.get(1) else null)

@@ -20,6 +20,10 @@ export const MAX_QUEUE = 500;
 // longer create an inbox (only an authenticated `put_bundle`/`listen` can), so this is now just a
 // resource ceiling, not something an anonymous sender can exhaust.
 export const MAX_INBOXES = 50_000;
+// Audit 2026-12-17: cap on uuid -> key bindings held in memory (each costs one auth; unbounded before).
+export const MAX_ACCOUNTS = MAX_INBOXES * 2;
+// Largest sender certificate accepted back in `auth` (libsignal's are ~250-400 bytes).
+export const MAX_SENDER_CERT = 2048;
 export const RATE_PER_SEC = 20;
 export const RATE_BURST = 40;
 export const MAX_BAD_GETS_PER_MIN = 3;
@@ -36,7 +40,7 @@ export const ML_DSA_65_SIG_LEN = 3309;
 
 // ---- client -> server frames ----
 export type ClientFrame =
-  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf; pqk?: Buf; pqsig?: Buf; cv?: number }
+  | { t: 'auth'; ik: Buf; uuid: string; sig: Buf; pqk?: Buf; pqsig?: Buf; cv?: number; sc?: Buf }
   | { t: 'listen' }
   | { t: 'put_bundle'; bundle: Buf }
   | { t: 'get_bundle'; inbox: Buf }
@@ -74,15 +78,25 @@ export function parseClientFrame(raw: unknown): ClientFrame | null {
         cv = o.cv;
         n -= 1;
       }
+      // Audit 2026-12-17: optional `sc` = the sender certificate this relay issued earlier, shown back
+      // after a relay restart to prove the uuid was already this key's (see Relay.onAuth).
+      let sc: Buf | undefined;
+      if ('sc' in o) {
+        const b = typeof o.sc === 'string' && o.sc.length <= Math.ceil(MAX_SENDER_CERT * 4 / 3) ? fromB64u(o.sc) : null;
+        if (!b || b.length === 0 || b.length > MAX_SENDER_CERT) return null;
+        sc = b;
+        n -= 1;
+      }
       if (n !== 4 && n !== 6) return null;
       const ik = fromB64u(o.ik, 33);
       const sig = fromB64u(o.sig, 64);
       if (!ik || !sig || typeof o.uuid !== 'string' || !UUID_RE.test(o.uuid)) return null;
-      if (n === 4) return cv === undefined ? { t: 'auth', ik, uuid: o.uuid, sig } : { t: 'auth', ik, uuid: o.uuid, sig, cv };
+      const extra = { ...(cv === undefined ? {} : { cv }), ...(sc === undefined ? {} : { sc }) };
+      if (n === 4) return { t: 'auth', ik, uuid: o.uuid, sig, ...extra };
       const pqk = fromB64u(o.pqk, ML_DSA_65_PUB_LEN);
       const pqsig = fromB64u(o.pqsig, ML_DSA_65_SIG_LEN);
       if (!pqk || !pqsig) return null;
-      return cv === undefined ? { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig } : { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig, cv };
+      return { t: 'auth', ik, uuid: o.uuid, sig, pqk, pqsig, ...extra };
     }
     case 'listen':
     case 'cert':

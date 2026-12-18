@@ -77,6 +77,9 @@ max-bps=256000
 user-quota=30
 total-quota=200
 stale-nonce=600
+# audit 2026-12-17: the app never uses TCP relay allocations (RFC 6062); without them TURN cannot be
+# used as a TCP proxy to arbitrary hosts
+no-tcp-relay
 # no logs at all
 log-file=/dev/null
 no-stdout-log

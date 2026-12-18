@@ -57,7 +57,10 @@ class CallActivity : ComponentActivity() {
         window.addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                // Audit 2026-12-17: like MainActivity, no screenshots / screen recording of the call
+                // screen (a video call showed the other person's face to any capture).
+                WindowManager.LayoutParams.FLAG_SECURE,
         )
         val answerOnOpen = intent?.action == CallActionReceiver.ACTION_ANSWER
 

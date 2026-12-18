@@ -95,6 +95,8 @@ class RelayClient(
     private val pqHttpClient: OkHttpClient? = null,
     private val pqAnonClientConfig: ((OkHttpClient.Builder) -> Unit)? = null,
     private val pqEnabled: () -> Boolean = { false },
+    /** Audit 2026-12-17: the still-valid sender certificate bytes (or null), sent with `auth` -- see ClientFrame.Auth.sc. */
+    private val senderCert: () -> ByteArray? = { null },
 ) {
     @Volatile private var pqRetryAfterMs = 0L
     private fun pqActive(): Boolean = pqUrl != null && pqHttpClient != null && pqAnonClientConfig != null && pqEnabled() && System.currentTimeMillis() >= pqRetryAfterMs
@@ -253,7 +255,7 @@ class RelayClient(
         val sig = signInboxAuth(identity, serverName, uuid, challengeFrame.nonce)
         val ik = identity.classical.publicKey.serialize()
         val pqsig = signInboxAuthPq(identity, serverName, uuid, challengeFrame.nonce)
-        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig, identity.pq.publicKey, pqsig, clientVersion))
+        val authReply = sendAndWait(socket, ClientFrame.Auth(ik, uuid, sig, identity.pq.publicKey, pqsig, clientVersion, runCatching { senderCert() }.getOrNull()))
         lastAuthError = (authReply as? ServerFrame.Error)?.reason
         if (authReply !is ServerFrame.Ok) return false
         val listenReply = sendAndWait(socket, ClientFrame.Listen)

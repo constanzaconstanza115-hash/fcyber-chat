@@ -200,6 +200,7 @@ class ChatSession(context: Context) {
                 com.fcyber.chat.core.net.PqTls.apply(b, pqPin)
             },
             pqEnabled = { PqTunnelGate.enabled },
+            senderCert = { cert?.takeIf { it.expiration > System.currentTimeMillis() + 60_000L }?.serialized },
         )
     }
 

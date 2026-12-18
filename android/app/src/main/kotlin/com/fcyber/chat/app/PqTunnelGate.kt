@@ -26,6 +26,21 @@ object PqTunnelGate {
         PqEnvelopeGate.enforce = p.getBoolean("enforce", false)
     }
 
+    /**
+     * Audit 2026-12-17 (anti-rollback): every old version.json and its still-valid signature are public in
+     * the repository history, so whoever can serve the manifest URL could replay one from before strict
+     * mode and silently switch the post-quantum envelope / strict mode off. A manifest is only trusted if
+     * it announces this app's own version or newer, and never older than the newest one already trusted.
+     * (Changing flags without a new versionCode stays possible: same versionCode is accepted.)
+     */
+    fun acceptManifest(versionCode: Int): Boolean {
+        val p = appCtx?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val newest = maxOf(BuildConfig.VERSION_CODE, p?.getInt("manifest_seen", 0) ?: 0)
+        if (versionCode < newest) return false
+        p?.edit()?.putInt("manifest_seen", versionCode)?.apply()
+        return true
+    }
+
     fun persist() {
         val c = appCtx ?: return
         c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()

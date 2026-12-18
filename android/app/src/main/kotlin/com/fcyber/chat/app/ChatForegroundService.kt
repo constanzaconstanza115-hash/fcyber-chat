@@ -253,6 +253,8 @@ class ChatForegroundService : Service() {
         }
 
         updateCheckJob = serviceScope.launch {
+            // So the manifest anti-rollback check can read/save the newest trusted version (audit 2026-12-17).
+            PqTunnelGate.load(applicationContext)
             while (true) {
                 try {
                     val info = UpdateCheck.fetch()

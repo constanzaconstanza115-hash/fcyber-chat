@@ -57,6 +57,8 @@ object RelayWireV2 {
             val pqsig: ByteArray? = null,
             /** Owner 2026-12-02: this app's version code, so the relay can refuse outdated apps. */
             val cv: Long? = null,
+            /** Audit 2026-12-17: the sender certificate this relay issued us, shown back so a relay restart cannot hand our uuid to someone else. */
+            val sc: ByteArray? = null,
         ) : ClientFrame()
         data object Listen : ClientFrame()
         data class PutBundle(val bundle: ByteArray) : ClientFrame()
@@ -91,6 +93,7 @@ object RelayWireV2 {
                     sb.append(",\"pqsig\":").append(FlatJson.writeString(b64u(f.pqsig)))
                 }
                 if (f.cv != null) sb.append(",\"cv\":").append(f.cv)
+                if (f.sc != null) sb.append(",\"sc\":").append(FlatJson.writeString(b64u(f.sc)))
                 sb.append('}')
             }
             is ClientFrame.Listen -> sb.append("{\"t\":\"listen\"}")
@@ -154,16 +157,21 @@ object RelayWireV2 {
                     if (v < 0 || v > 1_000_000_000L) return null
                     v
                 } else null
-                val n = o.size - (if (cv != null) 1 else 0)
+                val sc: ByteArray? = if (o.containsKey("sc")) {
+                    val b = fromB64u(strField("sc")) ?: return null
+                    if (b.isEmpty() || b.size > 2048) return null
+                    b
+                } else null
+                val n = o.size - (if (cv != null) 1 else 0) - (if (sc != null) 1 else 0)
                 if (n != 4 && n != 6) return null
                 val ik = fromB64u(strField("ik"), 33) ?: return null
                 val sig = fromB64u(strField("sig"), 64) ?: return null
                 val uuid = strField("uuid") ?: return null
                 if (!isValidUuid(uuid)) return null
-                if (n == 4) return ClientFrame.Auth(ik, uuid, sig, cv = cv)
+                if (n == 4) return ClientFrame.Auth(ik, uuid, sig, cv = cv, sc = sc)
                 val pqk = fromB64u(strField("pqk"), ML_DSA_65_PUB_LEN) ?: return null
                 val pqsig = fromB64u(strField("pqsig"), ML_DSA_65_SIG_LEN) ?: return null
-                ClientFrame.Auth(ik, uuid, sig, pqk, pqsig, cv)
+                ClientFrame.Auth(ik, uuid, sig, pqk, pqsig, cv, sc)
             }
             "listen" -> if (o.size == 1) ClientFrame.Listen else null
             "put_bundle" -> {

@@ -67,11 +67,17 @@ export class PgStore implements Store {
     return r.rowCount! > 0;
   }
 
-  async bindAccount(uuid: string, ik: Uint8Array): Promise<boolean> {
+  // Postgres keeps bindings across restarts, so the restart race fixed in MemStore does not apply.
+  async bindAccount(uuid: string, ik: Uint8Array, _now: number, _provenSince?: number): Promise<boolean> {
     await this.pool.query('INSERT INTO accounts (uuid, ik) VALUES ($1, $2) ON CONFLICT (uuid) DO NOTHING', [uuid, ik]);
     const r = await this.pool.query('SELECT ik FROM accounts WHERE uuid = $1', [uuid]);
     const bound: Buf | undefined = r.rows[0]?.ik;
     return !!bound && Buffer.from(bound).equals(Buffer.from(ik));
+  }
+
+  async boundKey(uuid: string): Promise<Buf | null> {
+    const r = await this.pool.query('SELECT ik FROM accounts WHERE uuid = $1', [uuid]);
+    return r.rows[0]?.ik ? Buffer.from(r.rows[0].ik) : null;
   }
 
   async putBundle(inboxId: Uint8Array, bundle: Uint8Array): Promise<'ok' | 'busy'> {

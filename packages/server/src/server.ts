@@ -8,7 +8,7 @@ import { WebSocketServer as WSS } from 'ws';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer } from 'node:https';
 import {
-  createTrust, issueSenderCert, PublicKey, type Trust,
+  createTrust, issueSenderCert, PublicKey, SenderCertificate, type Trust,
 } from '@chat/protocol';
 import type { Buf } from '@chat/protocol';
 import { newChallenge, verifyAuth, verifyAuthPq, inboxIdOf } from './auth.ts';
@@ -156,10 +156,14 @@ export class Relay {
     if (!verifyAuth(this.serverName, f.uuid, f.ik, conn.challenge, f.sig)) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }
+    // Audit 2026-12-17: a sender certificate this relay issued for exactly (uuid, ik) proves the
+    // binding existed since that certificate's issue time (survives a relay restart; see bindAccount).
+    const provenSince = this.certSince(f.sc, f.uuid, f.ik);
     // Audit step 6: hybrid AND. A pinned account (or a strict server) needs the ML-DSA signature too.
     const pinned = this.pqPins.get(f.uuid);
     if (f.pqk && f.pqsig) {
-      if (pinned && !pinned.equals(f.pqk)) return this.send(conn, { t: 'error', reason: 'auth_failed' });
+      // A pin set by a younger claimant does not block a proven older owner (bindAccount decides below).
+      if (pinned && !pinned.equals(f.pqk) && provenSince === undefined) return this.send(conn, { t: 'error', reason: 'auth_failed' });
       if (!verifyAuthPq(this.serverName, f.uuid, f.ik, f.pqk, conn.challenge, f.pqsig)) {
         return this.send(conn, { t: 'error', reason: 'auth_failed' });
       }
@@ -169,10 +173,10 @@ export class Relay {
     // Audit 2026-11-12: a valid signature only proves control of `ik`, not of `uuid` -- without
     // this, anyone could authenticate as somebody else's uuid with their own key and get a sender
     // certificate in that person's name. The first key to use a uuid owns it from then on.
-    if (!(await this.store.bindAccount(f.uuid, f.ik))) {
+    if (!(await this.store.bindAccount(f.uuid, f.ik, this.clock(), provenSince))) {
       return this.send(conn, { t: 'error', reason: 'auth_failed' });
     }
-    if (f.pqk && !pinned && this.pqPins.size < MAX_INBOXES * 2) this.pqPins.set(f.uuid, Buffer.from(f.pqk));
+    if (f.pqk && (!pinned || !pinned.equals(f.pqk)) && (pinned || this.pqPins.size < MAX_INBOXES * 2)) this.pqPins.set(f.uuid, Buffer.from(f.pqk));
     conn.authedInboxId = inboxIdOf(f.ik);
     conn.authedUuid = f.uuid;
     conn.authedIk = f.ik;
@@ -243,8 +247,27 @@ export class Relay {
     this.send(conn, existed ? { t: 'ok', for: 'ack' } : { t: 'error', reason: 'bad_message' });
   }
 
+  /** Issue time of [sc] if it is a still-valid certificate from THIS relay for exactly (uuid, ik); else undefined. */
+  private certSince(sc: Buf | undefined, uuid: string, ik: Buf): number | undefined {
+    if (!sc) return undefined;
+    try {
+      const c = SenderCertificate.deserialize(sc);
+      const now = this.clock();
+      if (!c.validate(this.trust.rootPriv.getPublicKey(), now)) return undefined;
+      if (c.senderUuid() !== uuid || !Buffer.from(c.key().serialize()).equals(Buffer.from(ik))) return undefined;
+      const issued = Number(c.expiration()) - this.certTtlMs;
+      return issued <= now ? issued : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async onCert(conn: Conn): Promise<void> {
     if (!conn.authedInboxId || !conn.authedUuid || !conn.authedIk) return this.send(conn, { t: 'error', reason: 'auth_required' });
+    // Audit 2026-12-17: the binding may have been taken over by a proven older owner since this
+    // connection authenticated; never issue a certificate for a uuid this key no longer owns.
+    const bound = await this.store.boundKey(conn.authedUuid);
+    if (!bound || !bound.equals(Buffer.from(conn.authedIk))) return this.send(conn, { t: 'error', reason: 'auth_failed' });
     const cert = issueSenderCert(this.trust, conn.authedUuid, PublicKey.deserialize(conn.authedIk), this.clock() + this.certTtlMs);
     this.send(conn, { t: 'cert', cert: Buffer.from(cert.serialize()) });
   }

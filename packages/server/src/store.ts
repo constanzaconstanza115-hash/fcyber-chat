@@ -4,7 +4,7 @@
 // `PgStore` (pgStore.ts) against Railway's Postgres. Ciphertext/bundle bytes only; no sender
 // address is ever part of this interface.
 import type { Buf } from '@chat/protocol';
-import { MAX_INBOXES, MAX_QUEUE, TTL_MS } from './wire.ts';
+import { MAX_ACCOUNTS, MAX_INBOXES, MAX_QUEUE, TTL_MS } from './wire.ts';
 
 export type EnqueueResult = 'ok' | 'duplicate' | 'full' | 'busy';
 export interface QueuedItem { mid: Buf; body: Buf; queuedAt: number }
@@ -27,22 +27,58 @@ export interface Store {
    * authenticated with it. Returns false if the uuid is already bound to a DIFFERENT key. No new
    * information: every published bundle already carries the same (uuid, ik) pair.
    */
-  bindAccount(uuid: string, ik: Uint8Array): Promise<boolean>;
+  bindAccount(uuid: string, ik: Uint8Array, now: number, provenSince?: number): Promise<boolean>;
+  /** The key a uuid is bound to right now (null if none) -- re-checked before issuing a certificate. */
+  boundKey(uuid: string): Promise<Buf | null>;
 }
 
 export class MemStore implements Store {
   private bundles = new Map<string, Buf>();
   private queues = new Map<string, Map<string, { body: Buf; queuedAt: number }>>();
-  private accounts = new Map<string, Buf>();
+  // since = when this binding is known to have started: the issue time of a certificate the client
+  // showed back, else the moment it was first seen here. lastSeen drives eviction when the map is full.
+  private accounts = new Map<string, { ik: Buf; since: number; lastSeen: number }>();
 
   async hasBundle(inboxId: Uint8Array): Promise<boolean> {
     return this.bundles.has(this.key(inboxId));
   }
 
-  async bindAccount(uuid: string, ik: Uint8Array): Promise<boolean> {
+  /**
+   * Audit 2026-12-17: this map lives in memory only, so after a relay restart the first key to use a
+   * uuid used to win -- whoever knew someone's uuid could claim it first and lock that person out until
+   * the next restart. Now a key that proves an OLDER binding ([provenSince], from a certificate this
+   * relay issued before the restart) replaces a younger one. Still nothing is written to disk.
+   */
+  async bindAccount(uuid: string, ik: Uint8Array, now: number, provenSince?: number): Promise<boolean> {
+    const key = Buffer.from(ik);
     const old = this.accounts.get(uuid);
-    if (!old) { this.accounts.set(uuid, Buffer.from(ik)); return true; }
-    return old.equals(Buffer.from(ik));
+    if (old) {
+      if (old.ik.equals(key)) {
+        old.lastSeen = now;
+        if (provenSince !== undefined && provenSince < old.since) old.since = provenSince;
+        return true;
+      }
+      if (provenSince === undefined || provenSince >= old.since) return false;
+      this.accounts.set(uuid, { ik: key, since: provenSince, lastSeen: now });
+      return true;
+    }
+    if (this.accounts.size >= MAX_ACCOUNTS && !this.evictOne(now)) return false;
+    this.accounts.set(uuid, { ik: key, since: provenSince ?? now, lastSeen: now });
+    return true;
+  }
+
+  async boundKey(uuid: string): Promise<Buf | null> {
+    return this.accounts.get(uuid)?.ik ?? null;
+  }
+
+  /** Full map: drop the binding unused the longest, if it has been idle at least a day (else refuse). */
+  private evictOne(now: number): boolean {
+    let victim: string | null = null;
+    let oldest = Infinity;
+    for (const [u, a] of this.accounts) if (a.lastSeen < oldest) { oldest = a.lastSeen; victim = u; }
+    if (victim === null || now - oldest < 24 * 3600_000) return false;
+    this.accounts.delete(victim);
+    return true;
   }
 
   private key(b: Uint8Array): string {
