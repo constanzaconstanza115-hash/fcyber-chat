@@ -16,10 +16,16 @@ enum class SettingsKey {
     // AGPL-3.0 compliance (owner 2026-12-01): the app is built on libsignal (AGPL), so every user must
     // be offered the complete source. This row explains it and opens the public repository.
     SOURCE_TITLE, SOURCE_BODY, SOURCE_OPEN,
+    // Voluntary support (owner 2026-12-25): opens a web page with a one-time Stripe payment.
+    // Nothing about the user travels: the page gets only the language.
+    SUPPORT_TITLE, SUPPORT_BODY, SUPPORT_OPEN,
 }
 
 /** Public repository with the complete source of this app and its server (AGPL-3.0). */
 const val SOURCE_CODE_URL = "https://github.com/constanzaconstanza115-hash/fcyber-chat"
+
+/** Voluntary support page (one-time Stripe payment, any amount). Only the UI language is passed. */
+fun supportUrl(lang: String): String = "https://fcybersecurity.com/apoyar-chat?lang=" + (if (lang == "es") "es" else "en")
 
 object SettingsStrings {
     val en: Map<SettingsKey, String> = mapOf(
@@ -97,6 +103,14 @@ object SettingsStrings {
                 "the right to get, study, modify and share its complete source code, including the " +
                 "server. Anyone can check that it does what it says.",
         SettingsKey.SOURCE_OPEN to "View source code",
+
+        SettingsKey.SUPPORT_TITLE to "Support FCyber Chat",
+        SettingsKey.SUPPORT_BODY to
+            "FCyber Chat is free. If it helps you, you can make a voluntary payment of any amount " +
+                "to help keep the servers running. It opens a page in your browser; the app sends " +
+                "nothing about you and the payment is not linked to your chat account. It gives no " +
+                "extra features, is not tax deductible and is one-time (you are not charged again).",
+        SettingsKey.SUPPORT_OPEN to "Support with a payment",
     )
 
     val es: Map<SettingsKey, String> = mapOf(
@@ -178,6 +192,14 @@ object SettingsStrings {
                 "derecho a obtener, estudiar, modificar y compartir su código fuente completo, " +
                 "incluido el del servidor. Cualquiera puede comprobar que hace lo que dice.",
         SettingsKey.SOURCE_OPEN to "Ver código fuente",
+
+        SettingsKey.SUPPORT_TITLE to "Apoya FCyber Chat",
+        SettingsKey.SUPPORT_BODY to
+            "FCyber Chat es gratis. Si te sirve, puedes hacer un pago voluntario de la cantidad que " +
+                "quieras para ayudar a mantener los servidores. Se abre una página en tu navegador; " +
+                "la app no manda ningún dato tuyo y el pago no queda ligado a tu cuenta del chat. No " +
+                "da funciones extra, no es deducible de impuestos y es de una sola vez (no se vuelve a cobrar).",
+        SettingsKey.SUPPORT_OPEN to "Apoyar con un pago",
     )
 
     fun t(lang: String, key: SettingsKey): String = (if (lang == "es") es else en)[key]!!

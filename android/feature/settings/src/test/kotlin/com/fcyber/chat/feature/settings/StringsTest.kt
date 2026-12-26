@@ -19,6 +19,13 @@ class StringsTest {
     }
 
     @Test
+    fun `support page gets only the language and nothing about the user`() {
+        assertEquals("https://fcybersecurity.com/apoyar-chat?lang=es", supportUrl("es"))
+        assertEquals("https://fcybersecurity.com/apoyar-chat?lang=en", supportUrl("en"))
+        assertEquals("https://fcybersecurity.com/apoyar-chat?lang=en", supportUrl("anything"))
+    }
+
+    @Test
     fun `es has at least one accented character somewhere`() {
         val accented = "áéíóúñÁÉÍÓÚÑ"
         assertTrue(SettingsStrings.es.values.any { v -> v.any { it in accented } })

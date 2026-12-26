@@ -156,6 +156,12 @@ fun SettingsScreen(
         TextButton(onClick = { runCatching { uriHandler.openUri(SOURCE_CODE_URL) } }) {
             Text(t(SettingsKey.SOURCE_OPEN))
         }
+
+        HorizontalDivider()
+        LegalRow(t(SettingsKey.SUPPORT_TITLE), t(SettingsKey.SUPPORT_BODY))
+        TextButton(onClick = { runCatching { uriHandler.openUri(supportUrl(lang)) } }) {
+            Text("\uD83D\uDC99 " + t(SettingsKey.SUPPORT_OPEN))
+        }
     }
 }
 
