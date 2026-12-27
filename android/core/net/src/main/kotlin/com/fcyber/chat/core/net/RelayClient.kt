@@ -14,7 +14,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,6 +64,22 @@ private fun isOnionWs(u: String): Boolean =
  */
 private const val PQ_RETRY_MS = 10 * 60_000L
 private const val PQ_ATTEMPT_MS = 20_000L
+
+/**
+ * Owner 2026-12-26 ("messages and calls take so long to go out"): every send opened a brand-new
+ * anonymous connection to the .onion, and building a Tor rendezvous circuit costs ~5-8 s EACH time,
+ * one send after another. Now, while the app is in use ([keepWarm]), up to [WARM_POOL] anonymous
+ * connections are opened AHEAD of time (each already past the relay's challenge) and each is used
+ * for exactly ONE request and then closed -- the privacy property is unchanged (one fresh,
+ * unauthenticated connection per send; the relay still cannot tie two sends together), only the
+ * waiting moves to before the user taps Send. A warm connection older than [WARM_MAX_AGE_MS] is
+ * recycled; nothing is kept warm once [keepWarm]'s window ends (no background battery/data cost).
+ */
+private const val WARM_POOL = 2
+private const val WARM_MAX_AGE_MS = 4 * 60_000L
+private const val WARM_TICK_MS = 5_000L
+/** Anonymous requests that may be in flight at once (different recipients go out in parallel). */
+private const val ANON_PARALLEL = 4
 
 class RelayClient(
     private val url: String,
@@ -124,6 +143,9 @@ class RelayClient(
     @Volatile var readyGeneration: Long = 0
         private set
 
+    /** For the session's own housekeeping (never reassigned by the UI, unlike [onStateChange]): fires on every Ready. */
+    @Volatile var onReadyInternal: (() -> Unit)? = null
+
     private var ws: WebSocket? = null
     private var job: Job? = null
     private var closedByUser = false
@@ -135,12 +157,35 @@ class RelayClient(
     private val sendMutex = Mutex() // serialises outgoing requests so replies can be matched by order
     private val offlineQueue = ConcurrentLinkedQueue<OutgoingSend>()
     private val flushMutex = Mutex()
-    private val anonMutex = Mutex() // one anonymous send at a time, so messages leave in order
+    // 2026-12-26: was a Mutex (ONE anonymous send at a time for the whole app, so a message to B
+    // waited behind receipts/messages to A, ~6 s each). Per-recipient order is now kept by the
+    // caller (ChatSession's per-inbox lock); here only the number of parallel Tor connections is capped.
+    private val anonSlots = Semaphore(ANON_PARALLEL)
     @Volatile private var retryJob: Job? = null
+
+    private class AnonConn(
+        val client: OkHttpClient,
+        val socket: WebSocket,
+        val replies: Channel<ServerFrame>,
+        val viaPq: Boolean,
+        val bornMs: Long = System.currentTimeMillis(),
+    ) {
+        fun close() {
+            runCatching { socket.close(1000, null) }
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        fun usable(viaPqNow: Boolean): Boolean =
+            viaPq == viaPqNow && !replies.isClosedForReceive && System.currentTimeMillis() - bornMs < WARM_MAX_AGE_MS
+    }
+    private val warmPool = ConcurrentLinkedQueue<AnonConn>()
+    private val warmOpening = AtomicInteger(0)
+    @Volatile private var warmUntilMs = 0L
+    @Volatile private var warmJob: Job? = null
 
     private fun setState(s: RelayState) {
         state = s
-        if (s == RelayState.Ready) readyGeneration++
+        if (s == RelayState.Ready) { readyGeneration++; onReadyInternal?.invoke() }
         onStateChange?.invoke(s)
     }
 
@@ -150,8 +195,64 @@ class RelayClient(
         job = scope.launch { connectLoop() }
     }
 
+    /**
+     * Keep [WARM_POOL] anonymous connections ready for the next [forMs] (extends, never shortens, the
+     * current window). Called by the app while it is on screen, when a message or a call arrives, etc.
+     */
+    fun keepWarm(forMs: Long) {
+        if (closedByUser) return
+        val until = System.currentTimeMillis() + forMs
+        if (until > warmUntilMs) warmUntilMs = until
+        if (warmJob?.isActive != true) warmJob = scope.launch { warmLoop() }
+    }
+
+    /** Stop keeping connections ready (app left the screen) and close the ones waiting. */
+    fun stopWarm() {
+        warmUntilMs = 0L
+        drainWarm()
+    }
+
+    private fun drainWarm() {
+        var c = warmPool.poll()
+        while (c != null) { c.close(); c = warmPool.poll() }
+    }
+
+    private suspend fun warmLoop() {
+        while (!closedByUser && System.currentTimeMillis() < warmUntilMs) {
+            val viaPq = pqActive()
+            warmPool.removeIf { c -> (!c.usable(viaPq)).also { if (it) c.close() } }
+            while (warmPool.size + warmOpening.get() < WARM_POOL) {
+                warmOpening.incrementAndGet()
+                scope.launch {
+                    try {
+                        val c = openAnon(viaPq, 30_000L)
+                        if (!closedByUser && System.currentTimeMillis() < warmUntilMs) warmPool.add(c) else c.close()
+                    } catch (_: PqUnreachable) {
+                        pqFailed()
+                    } catch (_: Exception) {
+                        // Tor/relay not reachable right now: the next tick tries again
+                    } finally {
+                        warmOpening.decrementAndGet()
+                    }
+                }
+            }
+            delay(WARM_TICK_MS)
+        }
+        drainWarm()
+    }
+
+    private fun takeWarm(viaPq: Boolean): AnonConn? {
+        while (true) {
+            val c = warmPool.poll() ?: return null
+            if (c.usable(viaPq)) return c
+            c.close()
+        }
+    }
+
     fun close() {
         closedByUser = true
+        warmUntilMs = 0L
+        drainWarm()
         job?.cancel()
         retryJob?.cancel()
         ws?.close(1000, "client closing")
@@ -180,7 +281,7 @@ class RelayClient(
      * a reason); throws [RelayError] when the relay could not be reached at all.
      */
     suspend fun sendNow(to: ByteArray, mid: ByteArray, body: ByteArray): ServerFrame =
-        anonMutex.withLock { anonRequest(ClientFrame.Send(to, mid, body)) }
+        anonSlots.withPermit { anonRequest(ClientFrame.Send(to, mid, body)) }
 
     /** Anonymous too: looking up someone's bundle says who you are about to talk to. */
     suspend fun getBundle(inbox: ByteArray): ServerFrame = anonRequest(ClientFrame.GetBundle(inbox))
@@ -330,10 +431,13 @@ class RelayClient(
         return anonRequestOnce(frame, timeoutMs, false)
     }
 
-    private suspend fun anonRequestOnce(frame: ClientFrame, timeoutMs: Long, viaPq: Boolean): ServerFrame {
+    /**
+     * Opens one anonymous connection and waits for the relay's challenge (the point where a request
+     * can be sent). Throws [PqUnreachable] when the PQ port gave no first frame, [RelayError] otherwise.
+     */
+    private suspend fun openAnon(viaPq: Boolean, timeoutMs: Long): AnonConn {
         val client = anonHttpClient(viaPq)
         val replies = Channel<ServerFrame>(Channel.UNLIMITED)
-        var sawFirstFrame = false
         val socket = client.newWebSocket(
             Request.Builder().url(if (viaPq) pqUrl!! else url).build(),
             object : WebSocketListener() {
@@ -348,26 +452,53 @@ class RelayClient(
                 }
             },
         )
+        val conn = AnonConn(client, socket, replies, viaPq)
         try {
-            return withTimeoutOrNull(timeoutMs) {
-                if (replies.receive() !is ServerFrame.Challenge) throw RelayError("unexpected_frame")
-                sawFirstFrame = true
-                socket.send(String(RelayWireV2.encodeClientFrame(frame), Charsets.UTF_8))
-                replies.receive()
-            } ?: throw RelayError("timeout")
-        } catch (e: RelayError) {
-            if (viaPq && !sawFirstFrame) throw PqUnreachable()
+            val first = withTimeoutOrNull(timeoutMs) { replies.receive() } ?: throw RelayError("timeout")
+            if (first !is ServerFrame.Challenge) throw RelayError("unexpected_frame")
+            return conn
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            conn.close()
             throw e
+        } catch (e: Exception) {
+            conn.close()
+            if (viaPq) throw PqUnreachable()
+            throw (e as? RelayError) ?: RelayError("network_error")
+        }
+    }
+
+    /** Sends ONE request on [conn] (already past the challenge) and returns the reply. Never reuses [conn]. */
+    private suspend fun useAnon(conn: AnonConn, frame: ClientFrame, timeoutMs: Long): ServerFrame {
+        try {
+            if (!conn.socket.send(String(RelayWireV2.encodeClientFrame(frame), Charsets.UTF_8))) throw RelayError("closed")
+            return withTimeoutOrNull(timeoutMs) { conn.replies.receive() } ?: throw RelayError("timeout")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: RelayError) {
+            throw e
         } catch (_: Exception) {
-            if (viaPq && !sawFirstFrame) throw PqUnreachable()
             throw RelayError("network_error")
         } finally {
-            socket.close(1000, null)
-            client.dispatcher.executorService.shutdown()
-            client.connectionPool.evictAll()
+            conn.close()
         }
+    }
+
+    private suspend fun anonRequestOnce(frame: ClientFrame, timeoutMs: Long, viaPq: Boolean): ServerFrame {
+        // A connection opened ahead of time (keepWarm) skips the Tor circuit wait. If it died while
+        // waiting, the request simply goes over a fresh one: a send repeated with the same wire mid
+        // is never a duplicate, so retrying after an unclear failure is safe.
+        takeWarm(viaPq)?.let { warm ->
+            try {
+                return useAnon(warm, frame, timeoutMs)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // fall through to a fresh connection
+            } finally {
+                if (System.currentTimeMillis() < warmUntilMs) keepWarm(0) // top the pool back up
+            }
+        }
+        return useAnon(openAnon(viaPq, timeoutMs), frame, timeoutMs)
     }
 
     /** Reasons that will never succeed on retry; anything else (no connection, busy, rate limited, recipient not registered yet) is retried. */

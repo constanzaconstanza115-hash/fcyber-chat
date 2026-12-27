@@ -85,6 +85,7 @@ import com.fcyber.chat.feature.settings.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -103,8 +104,12 @@ import kotlinx.coroutines.withTimeout
  */
 class MainActivity : ComponentActivity() {
     // Owner 2026-12-02: a video call's camera runs only while one of our screens is visible.
-    override fun onStart() { super.onStart(); CallManager.uiShown() }
-    override fun onStop() { CallManager.uiHidden(); super.onStop() }
+    override fun onStart() { super.onStart(); CallManager.uiShown(); uiVisible.value = true }
+    override fun onStop() { CallManager.uiHidden(); uiVisible.value = false; super.onStop() }
+
+    // 2026-12-26: while the app is on screen, keep Tor connections to the relay ready so a message
+    // or a call leaves at once (see RelayClient.keepWarm). Off the screen nothing is kept open.
+    private val uiVisible = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     // Owner 2026-11-28: a tapped invite link (App Link https://.../add#CHAT1:... , or the
     // fcyberchat://add fallback) arrives as this Activity's intent. We stash the whole URL here --
@@ -209,6 +214,13 @@ class MainActivity : ComponentActivity() {
             var alias by remember { mutableStateOf("") }
 
             var session by remember { mutableStateOf<ChatSession?>(null) }
+            LaunchedEffect(session) {
+                val s = session ?: return@LaunchedEffect
+                uiVisible.collectLatest { visible ->
+                    if (!visible) { s.stopRelayWarm(); return@collectLatest }
+                    while (true) { s.keepRelayWarm(90_000L); delay(60_000L) }
+                }
+            }
             var relayState by remember { mutableStateOf<RelayState>(RelayState.Disconnected) }
             var qrText by remember { mutableStateOf<String?>(null) }
             // Bumped when our invitation pass was used or changed, so a fresh link/QR is built.
@@ -1492,7 +1504,11 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 onOpenFileWith = { name, mime, bytes ->
                                                     runCatching {
-                                                        val f = java.io.File(context.cacheDir, "share-" + name)
+                                                        // Audit 2026-12-26: the name comes from the SENDER. Keep only a plain file
+                                                        // name (no "/", "\", "..", control chars) so it can never point outside the cache.
+                                                        val safe = name.substringAfterLast('/').substringAfterLast('\\')
+                                                            .replace(Regex("[^A-Za-z0-9._ -]"), "_").replace("..", "_").trim().take(80).ifBlank { "archivo" }
+                                                        val f = java.io.File(context.cacheDir, "share-" + safe)
                                                         f.writeBytes(bytes)
                                                         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                                                         val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {

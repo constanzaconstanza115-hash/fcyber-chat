@@ -21,7 +21,22 @@ export const trustFromBytes = (b: TrustBytes): Trust => ({
   rootPriv: PrivateKey.deserialize(b.rootPriv), serverPriv: PrivateKey.deserialize(b.serverPriv), serverCert: ServerCertificate.deserialize(b.serverCert),
 });
 
-export function issueSenderCert(t: Trust, uuid: string, identityKey: PublicKey, expiresAtMs: number, deviceId = 1): SenderCertificate {
+/**
+ * Audit 2026-12-26: what a relay needs to RUN. Issuing a sender certificate takes the server key and
+ * its certificate; checking one only takes the root's PUBLIC key, so the root private key can stay
+ * offline (a stolen relay then cannot mint new server certificates).
+ */
+export interface ServerTrust { rootPub: PublicKey; serverPriv: PrivateKey; serverCert: ServerCertificate }
+export interface ServerTrustBytes { rootPub: Buf; serverPriv: Buf; serverCert: Buf }
+export const serverTrustFromBytes = (b: ServerTrustBytes): ServerTrust => ({
+  rootPub: PublicKey.deserialize(b.rootPub), serverPriv: PrivateKey.deserialize(b.serverPriv), serverCert: ServerCertificate.deserialize(b.serverCert),
+});
+/** True if the server certificate really is signed by that root (else every client would reject every message). */
+export const serverTrustConsistent = (t: ServerTrust): boolean => t.rootPub.verify(t.serverCert.certificateData(), t.serverCert.signature());
+/** The root public key of either form. */
+export const trustRootPub = (t: Trust | ServerTrust): PublicKey => ('rootPub' in t ? t.rootPub : t.rootPriv.getPublicKey());
+
+export function issueSenderCert(t: Pick<Trust, 'serverPriv' | 'serverCert'>,uuid: string, identityKey: PublicKey, expiresAtMs: number, deviceId = 1): SenderCertificate {
   return SenderCertificate.new(uuid, null, deviceId, identityKey, expiresAtMs, t.serverCert, t.serverPriv);
 }
 

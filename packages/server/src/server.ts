@@ -8,8 +8,9 @@ import { WebSocketServer as WSS } from 'ws';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer } from 'node:https';
 import {
-  createTrust, issueSenderCert, PublicKey, SenderCertificate, type Trust,
+  createTrust, issueSenderCert, PublicKey, SenderCertificate, trustRootPub, type Trust, type ServerTrust,
 } from '@chat/protocol';
+// Audit 2026-12-26: a relay may run with only the root PUBLIC key (ServerTrust); see protocol/sealed.ts.
 import type { Buf } from '@chat/protocol';
 import { newChallenge, verifyAuth, verifyAuthPq, inboxIdOf } from './auth.ts';
 import {
@@ -17,6 +18,9 @@ import {
   RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN, SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
 } from './wire.ts';
 import { MemStore, type Store } from './store.ts';
+
+/** Anonymous (never authenticated) connection with no request for this long is closed. */
+export const UNAUTH_IDLE_MS = 6 * 60_000;
 
 class Bucket {
   private tokens = RATE_BURST;
@@ -54,7 +58,7 @@ export interface RelayOptions {
   clock?: () => number;
   store?: Store;
   serverName?: string;
-  trust?: Trust;
+  trust?: Trust | ServerTrust;
   certTtlMs?: number;
   /** When true, classical-only auth is refused for everyone (turn on once every app is >= v70). */
   requirePqAuth?: boolean;
@@ -89,7 +93,8 @@ export class Relay {
   readonly clock: () => number;
   readonly store: Store;
   readonly serverName: string;
-  private readonly trust: Trust;
+  private readonly trust: Trust | ServerTrust;
+  private readonly rootPub: PublicKey;
   private readonly certTtlMs: number;
   private readonly listeners = new Map<string, Conn>();
   private readonly requirePqAuth: boolean;
@@ -104,6 +109,7 @@ export class Relay {
     this.store = opts.store ?? new MemStore();
     this.serverName = opts.serverName ?? 'fcyber-chat-relay-v2';
     this.trust = opts.trust ?? createTrust();
+    this.rootPub = trustRootPub(this.trust);
     this.certTtlMs = opts.certTtlMs ?? 24 * 3600_000;
     this.requirePqAuth = opts.requirePqAuth ?? false;
     this.minClientVersion = opts.minClientVersion ?? 0;
@@ -253,7 +259,7 @@ export class Relay {
     try {
       const c = SenderCertificate.deserialize(sc);
       const now = this.clock();
-      if (!c.validate(this.trust.rootPriv.getPublicKey(), now)) return undefined;
+      if (!c.validate(this.rootPub, now)) return undefined;
       if (c.senderUuid() !== uuid || !Buffer.from(c.key().serialize()).equals(Buffer.from(ik))) return undefined;
       const issued = Number(c.expiration()) - this.certTtlMs;
       return issued <= now ? issued : undefined;
@@ -282,7 +288,22 @@ export class Relay {
   async connection(ws: WebSocket): Promise<void> {
     const conn = new Conn(ws, this.clock);
     this.send(conn, { t: 'challenge', nonce: conn.challenge });
+    // Audit 2026-12-26: an anonymous connection that never authenticates used to stay open forever, so
+    // anyone could pile up idle sockets until the relay ran out of memory/file handles. Now it is closed
+    // after UNAUTH_IDLE_MS without a request. Longer than the app's warm-connection max age (4 min), so
+    // a connection the app opened ahead of time is never cut while it waits for the user to send.
+    let idle: NodeJS.Timeout | null = null;
+    const armIdle = () => {
+      if (idle) clearTimeout(idle);
+      idle = conn.authedInboxId ? null : setTimeout(() => {
+        if (conn.authedInboxId) return; // logged in meanwhile: an authenticated connection is never cut here
+        try { ws.close(1000); } catch { /* already closing */ }
+      }, UNAUTH_IDLE_MS);
+      idle?.unref?.();
+    };
+    armIdle();
     ws.on('message', (data, isBinary) => {
+      armIdle();
       // Audit 2026-11-12: a rejected promise here (e.g. a database error) used to be an
       // unhandled rejection, which makes Node exit -- one bad request took the relay down for
       // everyone. Now it is just an error reply on that one connection.
@@ -291,6 +312,7 @@ export class Relay {
       });
     });
     ws.on('close', () => {
+      if (idle) clearTimeout(idle);
       const k = conn.authedInboxId ? this.key(conn.authedInboxId) : null;
       if (k && this.listeners.get(k) === conn) this.listeners.delete(k);
     });

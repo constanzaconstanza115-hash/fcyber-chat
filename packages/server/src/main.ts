@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { MemStore } from './store.ts';
 import { PgStore } from './pgStore.ts';
 import type { Store } from './store.ts';
-import { trustFromBytes, type Trust } from '@chat/protocol';
+import { trustFromBytes, serverTrustFromBytes, serverTrustConsistent, type Trust, type ServerTrust } from '@chat/protocol';
 
 function parseDumpArg(argv: string[]): string | null {
   const i = argv.indexOf('--dump-state-on-exit');
@@ -39,11 +39,25 @@ function turnFromEnv(): TurnConfig | undefined {
   return { secret, urls };
 }
 
-function trustFromEnv(): Trust | undefined {
+function trustFromEnv(): Trust | ServerTrust | undefined {
   const rootPriv = process.env.TRUST_ROOT_PRIV;
+  const rootPub = process.env.TRUST_ROOT_PUB;
   const serverPriv = process.env.TRUST_SERVER_PRIV;
   const serverCert = process.env.TRUST_SERVER_CERT;
-  if (!rootPriv || !serverPriv || !serverCert) return undefined;
+  if (!serverPriv || !serverCert) return undefined;
+  // Audit 2026-12-26: preferred form -- only the root PUBLIC key on the relay (private key offline).
+  if (rootPub && !rootPriv) {
+    const t = serverTrustFromBytes({
+      rootPub: Buffer.from(rootPub, 'base64'),
+      serverPriv: Buffer.from(serverPriv, 'base64'),
+      serverCert: Buffer.from(serverCert, 'base64'),
+    });
+    // Fail closed: a server certificate not signed by that root would make every client reject every
+    // message; refuse to start instead (silently, like everything here) so it is noticed at once.
+    if (!serverTrustConsistent(t)) process.exit(3);
+    return t;
+  }
+  if (!rootPriv) return undefined;
   return trustFromBytes({
     rootPriv: Buffer.from(rootPriv, 'base64'),
     serverPriv: Buffer.from(serverPriv, 'base64'),

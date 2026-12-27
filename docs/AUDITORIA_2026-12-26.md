@@ -1,0 +1,56 @@
+# Auditoría interna FCyber Chat — 26 dic 2026
+
+Hecha por el equipo (no es una auditoría externa). Base: código en C:\Chat (v99 sin publicar) y la Dell revisada por SSH en modo solo lectura.
+
+## 1. Cifrado de mensajes — BIEN
+- Sesiones libsignal (X3DH/PQXDH con ML-KEM-1024 + doble ratchet). La sesión solo se abre si el bundle pasa `verifyHybridBundle`: firma Ed25519 **Y** ML-DSA-65, identidad fijada (TOFU), ventana de validez y anti-rollback (`lastIat`).
+- Sealed sender de libsignal con raíz de confianza fijada en la app.
+- Sobre post-cuántico (ML-KEM-1024 + HKDF + AES-256-GCM, v2 con prueba de origen ML-DSA-65 que no firma el contenido, para conservar la negabilidad).
+- Modo estricto (`pq_enforce`) activo en el manifiesto: de un contacto con llave PQ fijada **se descarta** todo lo que no llegue en un sobre verificado, y el envío nunca cae a texto clásico. La bandera persiste y el manifiesto tiene anti-rollback.
+- Repetir o reordenar: el ratchet rechaza los duplicados (`DuplicateMessageException` → descartado). Falsificar: falla el sealed sender o la prueba ML-DSA.
+- Login al buzón con doble firma (clásica + ML-DSA).
+- **Pendiente para el auditor externo:** revisar la combinación propia (formato del sobre, HKDF, contexto de las firmas); una instalación NUEVA acepta mensajes sin sobre hasta bajar el primer manifiesto (minutos).
+
+## 2. Mensajes que desaparecen — BIEN, falta el análisis forense
+- Abiertos: solo en memoria; los bytes se ponen a cero al vencer (`Disappear.remove/wipePeer`).
+- Sin abrir: en SQLCipher cifrado, borrados a la hora.
+- `FLAG_SECURE` (sin capturas ni miniatura en apps recientes), teclado en modo incógnito (`IME_FLAG_NO_PERSONALIZED_LEARNING`, toda la app), notificaciones sin contenido, sin respaldo en la nube (`allowBackup=false` + `data_extraction_rules`).
+- Los temporales (foto, audio, video, archivo compartido) se borran al cerrarlos y al arrancar la app.
+- **Arreglado hoy:** el nombre de un archivo recibido se limpia antes de escribirlo en caché.
+- **Límite conocido:** las copias `String` que usa la interfaz para dibujar el texto quedan en memoria hasta que pasa el recolector de basura. Hace falta un análisis forense del teléfono real.
+
+## 3. Servidor (la Dell) — RIESGOS
+- El relay solo guarda en RAM (MemStore): no hay mensajes en disco. Ve: hora de envío, buzón de destino (sha256 de la identidad), tamaño. NO ve: quién envía (sealed sender + conexión anónima nueva por envío, por Tor), ni el contenido.
+- Si alguien se apodera de la Dell: con las llaves del servidor puede emitir certificados de remitente, pero **no puede hacerse pasar por un contacto** (la identidad está fijada en cada teléfono y un cambio de llave se avisa). Puede negar el servicio y ver los metadatos de arriba.
+- **Riesgos encontrados:**
+  - Disco SIN cifrar (Windows 10 Home, sin BitLocker). Las llaves de confianza, TURN y onion están en texto plano. Mitigado por los permisos (solo SYSTEM y Administradores), pero quien se lleve la laptop las tiene.
+  - `TRUST_ROOT_PRIV` está en la Dell, y el relay solo necesita la raíz PÚBLICA. Recomendado: guardar la privada fuera de línea y pasarle al relay solo la pública (cambio de código + mover un secreto: lo hace el dueño).
+  - `C:\fcyber-stats` (estadísticas del juego, NO del chat): cualquier usuario puede modificar `sync.ps1`, que corre como SYSTEM cada 10 minutos → escalada local. `sync.key` legible por cualquier usuario. Hoy solo existe una cuenta local (admin), así que el riesgo práctico es bajo.
+  - Tarea `FCyberApply` (SYSTEM) apunta a un `C:\fcyber-relay\upd\apply.ps1` que no existe: sobra.
+  - SMB (445/139), RPC (135) y otros servicios de Windows escuchan en la red local. El firewall está activo y T-Mobile bloquea lo entrante, pero si no se usan, sobran.
+- **CORREGIDO el mismo 26 dic (con "sí" del dueño):**
+  - La raíz privada se sacó de la Dell: `trust.bat` ahora lleva `TRUST_ROOT_PUB` (la pública, que coincide con la fijada en la app) y el relay acepta esa forma (`ServerTrust` en protocol/sealed.ts; si el certificado del servidor no está firmado por esa raíz, el relay no arranca). La privada queda solo en el respaldo cifrado del USB (11 dic). Probado: una cuenta desechable inició sesión y recibió un certificado válido para la raíz de la app. El respaldo temporal se sobrescribió con datos al azar y se borró (en un disco sin cifrar puede quedar rastro físico: la solución de fondo es cifrar el disco). `rotar-llaves.ps1` y `gen-trust.mjs` solo nombran la variable.
+  - `C:\fcyber-stats`: solo SYSTEM + Administradores (la sincronización sigue funcionando).
+  - Tarea `FCyberApply` borrada (XML guardado).
+  - SMB (LanmanServer) apagado y deshabilitado, más reglas del firewall que bloquean 139/445 TCP y 137/138 UDP de entrada.
+  - Respaldos para deshacer en `C:\fcyber-relay\respaldo-relay-2026-12-26\` (ACL, XML de la tarea, estado de SMB, código anterior).
+- **Bien:** SSH solo con llave e intercambio post-cuántico (mlkem768x25519); RDP y WinRM apagados; Defender al día; servicio onion con defensas PoW/DoS y límite de streams; Tor sin log; el archivo de paginación se borra al apagar; sin hibernación.
+
+## 4. Tor y red — BIEN (con un arreglo hoy)
+- Relay, búsqueda de bundles, envíos, actualizaciones y descarga del APK: todo por el Tor embebido. `TorHttp` nunca cae a conexión directa.
+- **Arreglado hoy (fail closed):** si Tor no logra crearse, los clientes del relay se niegan a resolver nombres, así que la app ni siquiera le pregunta al DNS de la compañía por la `.onion`.
+- **Pendiente:** análisis de correlación por tiempos. Las conexiones listas de antemano (v99) separan el momento de abrir la conexión del de enviar, lo que no empeora la correlación.
+
+## 5. Llamadas — clásicas, se dice honestamente
+- WebRTC con `iceTransportsType = RELAY`: los teléfonos nunca se ven la IP entre sí; solo el TURN propio (VPS Hetzner) ve la IP de cada teléfono.
+- La señalización (SDP con la huella DTLS) viaja por el canal E2EE, así que el TURN no puede meterse en medio ni ver el contenido (DTLS-SRTP de punta a punta).
+- **Límite:** DTLS-SRTP usa intercambio de claves clásico (no post-cuántico), y las llamadas NO van por Tor.
+
+## 6-9. Actualizaciones, código Android, servidor, librerías — BIEN
+- Manifiesto con doble firma (Ed25519 + ML-DSA-65), sha256 del APK, anti-rollback y misma llave de firma.
+- Componentes no exportados salvo la actividad principal (enlaces de invitación); FileProvider solo sobre caché y sin exportar; texto plano solo hacia `.onion`.
+- Relay: límite de velocidad por conexión; **hoy:** cierre de conexiones anónimas sin login a los 6 minutos (probado en la Dell: 360 s).
+- Dependencias: control automático; **hoy:** semver 7.8.6 (GHSA-rfgr-cjwv-66j6). 235/235 pruebas.
+
+## 10. Legal — abogado
+AGPL cumplida (repo público). Pendiente: exportación de cifrado (BIS) y revisar que los textos de privacidad no prometan más de lo real (sobre todo con las llamadas).

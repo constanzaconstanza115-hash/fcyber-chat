@@ -25,13 +25,17 @@ val hasReleaseKeystore = keystorePropsFile.exists() && keystoreProps.getProperty
 android {
     namespace = "com.fcyber.chat.app"
     compileSdk = 37
+    // 2026-12-26: with an NDK present AGP strips debug symbols from the bundled .so files. Without it
+    // (before) libsignal_jni.so shipped with 114 MB of debug info -> a 174 MB APK that every phone had
+    // to download over Tor on each update. Used ONLY to strip; the app compiles no native code itself.
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 98
-        versionName = "0.98.0-dev"
+        versionCode = 99
+        versionName = "0.99.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -98,10 +102,17 @@ android {
             excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll", "META-INF/LICENSE.md", "META-INF/NOTICE.md") // bctls/bcutil/bcprov each ship one; license text only
         }
         jniLibs {
-            // Exclude the testing-only native (A8) and legacy packaging off so 16 KB alignment
-            // (A10/C2) is preserved -- see checkElfAlignment below.
+            // Exclude the testing-only native (A8).
             excludes += setOf("**/libsignal_jni_testing.so")
-            useLegacyPackaging = false
+            // 2026-12-26: compressed inside the APK (Android extracts them at install). The update is
+            // downloaded over Tor, so download size matters far more than the few MB of extra install
+            // space. The .so files keep their 16 KB PT_LOAD alignment (checkElfAlignment checks the ELF
+            // itself), which is what 16 KB-page phones need when the library is loaded from disk.
+            useLegacyPackaging = true
+        }
+        dex {
+            // Same reason: compress the 36 MB of dex inside the APK (smaller download over Tor).
+            useLegacyPackaging = true
         }
     }
 }

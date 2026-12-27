@@ -128,6 +128,9 @@ private const val PREKEY_GRACE_MS = 2 * DAY_MS
 private const val CERT_RENEW_MARGIN_MS = 2 * HOUR_MS
 /** Relay replies that will never succeed on retry. */
 private val PERMANENT_SEND_ERRORS = setOf("too_big", "bad_message", "queue_full", "no_inbox")
+/** Receipts for the same person within this window go out as one message (2026-12-26). */
+private const val ACK_BATCH_MS = 1_500L
+private const val ACK_MAX_PER_MESSAGE = 32
 
 /**
  * Ties the real, Keystore-backed `ChatStorage` (A6) to a real `RelayClient` (A8) and the hybrid
@@ -168,9 +171,16 @@ class ChatSession(context: Context) {
     // retrying until Tor is Ready (a few seconds), then connects.
     val relay: RelayClient = run {
         val torInstance = TorManager.instance()
+        // Audit 2026-12-26 (fail closed): if embedded Tor could not even be created on this phone, NO
+        // connection may be attempted outside it -- not even the system DNS lookup of the .onion name,
+        // which would tell the carrier "this phone uses FCyber Chat". Every relay client then refuses
+        // to resolve anything, so it just keeps failing (and retrying) until the app restarts with Tor.
+        val noTor: (okhttp3.OkHttpClient.Builder) -> okhttp3.OkHttpClient.Builder = { b ->
+            if (torInstance != null) b.tor(torInstance) else b.dns { throw java.net.UnknownHostException("tor_unavailable") }
+        }
         val authClient = okhttp3.OkHttpClient.Builder()
             .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
-            .apply { if (torInstance != null) tor(torInstance) }
+            .let(noTor)
             .build()
         // Owner 2026-12-11: optional post-quantum transport (TLS 1.3 + X25519MLKEM768, inside Tor) on a
         // second onion port; used first only while the signed manifest enables it, otherwise (or if the
@@ -180,7 +190,7 @@ class ChatSession(context: Context) {
         val pqAuthClient = try {
             okhttp3.OkHttpClient.Builder()
                 .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
-                .apply { if (torInstance != null) tor(torInstance) }
+                .let(noTor)
                 .also { com.fcyber.chat.core.net.PqTls.apply(it, pqPin) }
                 .build()
         } catch (_: Throwable) {
@@ -191,12 +201,12 @@ class ChatSession(context: Context) {
             identity = identity,
             uuid = uuid,
             httpClient = authClient,
-            anonClientConfig = { b -> if (torInstance != null) b.tor(torInstance) },
+            anonClientConfig = { b -> noTor(b) },
             clientVersion = BuildConfig.VERSION_CODE.toLong(),
             pqUrl = if (pqAuthClient != null) PQ_RELAY_URL else null,
             pqHttpClient = pqAuthClient,
             pqAnonClientConfig = { b ->
-                if (torInstance != null) b.tor(torInstance)
+                noTor(b)
                 com.fcyber.chat.core.net.PqTls.apply(b, pqPin)
             },
             pqEnabled = { PqTunnelGate.enabled },
@@ -298,6 +308,9 @@ class ChatSession(context: Context) {
     var onStrictReject: () -> Unit = {}
     @Volatile private var lastStrictRejectMs = 0L
 
+    /** Wakes [housekeepingLoop] at once (new connection, or a send that has to be retried). */
+    private val housekeepingNudge = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
     init {
         restoreUnopened()
         relay.onDeliver = { mid, body, ageMin -> deliveries.trySend(Triple(mid, body, ageMin)) }
@@ -319,6 +332,7 @@ class ChatSession(context: Context) {
                 }
             }
         }
+        relay.onReadyInternal = { housekeepingNudge.trySend(Unit) }
         bgScope.launch { housekeepingLoop() }
     }
 
@@ -615,16 +629,16 @@ class ChatSession(context: Context) {
 
     // ---- sending ------------------------------------------------------------------------------
 
-    private suspend fun sendKind(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
+    private suspend fun sendKind(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?, lowPriority: Boolean = false): String {
         // A pass still owed to this contact goes out FIRST (same destination queue, FIFO), so their
         // phone has accepted us before our first real message arrives.
         if (stores.invites.pendingIntro(toUuid) != null) sendIntro(toUuid)
-        return sendKindRaw(toUuid, kind, body, quote)
+        return sendKindRaw(toUuid, kind, body, quote, lowPriority)
     }
 
     private val introMutex = Mutex()
 
-    private suspend fun sendKindRaw(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?): String {
+    private suspend fun sendKindRaw(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?, lowPriority: Boolean = false): String {
         val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
         ensureSessionWith(contact)
         val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -639,7 +653,7 @@ class ChatSession(context: Context) {
         padded.fill(0)
         val blob = pqWrap(toUuid, contact.pinnedIk, contact.pinnedPqik, null, sealed)
         val wireMid = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        deliver(sha256(contact.pinnedIk!!), wireMid, blob)
+        deliver(sha256(contact.pinnedIk!!), wireMid, blob, lowPriority)
         return b64u(mid)
     }
 
@@ -1134,7 +1148,19 @@ class ChatSession(context: Context) {
         return true
     }
 
-    private val outboxMutex = Mutex()
+    private val outboxMutex = Mutex() // only one whole-outbox flush at a time
+
+    /**
+     * Owner 2026-12-26 ("messages and calls take so long to go out"): this used to be ONE lock for
+     * the whole outbox, so every send -- to anyone, including the automatic "delivered"/"seen"
+     * receipts -- waited for the previous one (~5-8 s each over Tor). Now each recipient has its own
+     * lock (different people go out in parallel; the order to ONE person is still kept), and
+     * receipts are low priority: a real message or call signal does not wait behind them.
+     */
+    private val inboxLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private fun inboxLock(to: ByteArray): Mutex = inboxLocks.getOrPut(b64u(to)) { Mutex() }
+    /** Wire mids (b64u) of queued receipts: sent after real messages to the same person. In memory only. */
+    private val lowPriorityMids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * Writes the sealed message to the on-disk outbox first, then tries to hand it to the relay
@@ -1142,35 +1168,44 @@ class ChatSession(context: Context) {
      * (thrown), instead of silently looking "sent" as before. Relay unreachable -> stays in the
      * outbox and [flushOutbox] retries it (same wire mid, so a retry is never a duplicate).
      */
-    private suspend fun deliver(to: ByteArray, wireMid: ByteArray, blob: ByteArray) {
-        outboxMutex.withLock {
-            stores.outbox.put(OutboxRow(wireMid, to, blob, System.currentTimeMillis()))
-            // Per-destination FIFO (owner 2026-12-01): anything older still queued for the same inbox
-            // goes first, and nothing newer overtakes a message that could not be sent yet. The
-            // receiver relies on this order (the intro with the invitation pass before the first text).
-            for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
-                val reply = try {
-                    relay.sendNow(row.toInbox, row.wireMid, row.sealed)
-                } catch (_: Exception) {
-                    null
-                }
-                val isThis = row.wireMid.contentEquals(wireMid)
-                when {
-                    reply is ServerFrame.Ok -> stores.outbox.delete(row.wireMid)
-                    reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS -> {
-                        stores.outbox.delete(row.wireMid)
-                        if (isThis) throw ChatError("send_rejected:" + reply.reason)
+    private suspend fun deliver(to: ByteArray, wireMid: ByteArray, blob: ByteArray, lowPriority: Boolean = false) {
+        if (lowPriority) lowPriorityMids.add(b64u(wireMid))
+        var skippedLow = false
+        try {
+            inboxLock(to).withLock {
+                stores.outbox.put(OutboxRow(wireMid, to, blob, System.currentTimeMillis()))
+                // Per-destination FIFO (owner 2026-12-01): anything older still queued for the same inbox
+                // goes first, and nothing newer overtakes a message that could not be sent yet. The
+                // receiver relies on this order (the intro with the invitation pass before the first text).
+                // Exception (2026-12-26): queued receipts are skipped by a real message and sent after it.
+                for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
+                    val isThis = row.wireMid.contentEquals(wireMid)
+                    val rowKey = b64u(row.wireMid)
+                    if (!lowPriority && !isThis && rowKey in lowPriorityMids) { skippedLow = true; continue }
+                    val reply = try {
+                        relay.sendNow(row.toInbox, row.wireMid, row.sealed)
+                    } catch (_: Exception) {
+                        null
                     }
-                    else -> return // transient: keep it and everything after it queued; flushOutbox retries in order
+                    when {
+                        reply is ServerFrame.Ok -> { stores.outbox.delete(row.wireMid); lowPriorityMids.remove(rowKey) }
+                        reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS -> {
+                            stores.outbox.delete(row.wireMid)
+                            lowPriorityMids.remove(rowKey)
+                            if (isThis) throw ChatError("send_rejected:" + reply.reason)
+                        }
+                        else -> { housekeepingNudge.trySend(Unit); return } // transient: keep it and everything after it queued; flushOutbox retries in order
+                    }
                 }
             }
+        } finally {
+            if (skippedLow) bgScope.launch { runCatching { flushInbox(to) } }
         }
     }
 
-    private suspend fun flushOutbox() = outboxMutex.withLock {
-        val now = System.currentTimeMillis()
-        stores.outbox.deleteCreatedBefore(now - UNOPENED_TTL_MS) // the receiver would drop it unread anyway
-        for (row in stores.outbox.all()) {
+    /** Sends everything still queued for ONE recipient, in order. Stops at the first transient failure. */
+    private suspend fun flushInbox(to: ByteArray) = inboxLock(to).withLock {
+        for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
             val reply = try {
                 relay.sendNow(row.toInbox, row.wireMid, row.sealed)
             } catch (_: Exception) {
@@ -1179,8 +1214,48 @@ class ChatSession(context: Context) {
             val done = reply is ServerFrame.Ok || (reply is ServerFrame.Error && reply.reason in PERMANENT_SEND_ERRORS)
             if (!done) return@withLock
             stores.outbox.delete(row.wireMid)
+            lowPriorityMids.remove(b64u(row.wireMid))
         }
     }
+
+    private suspend fun flushOutbox() = outboxMutex.withLock {
+        val now = System.currentTimeMillis()
+        stores.outbox.deleteCreatedBefore(now - UNOPENED_TTL_MS) // the receiver would drop it unread anyway
+        val inboxes = stores.outbox.all().map { it.toInbox }.distinctBy { b64u(it) }
+        kotlinx.coroutines.coroutineScope {
+            for (to in inboxes) launch { runCatching { flushInbox(to) } } // recipients in parallel, each in order
+        }
+    }
+
+    // ---- receipts ("delivered" ✓ / "seen" ✓✓): batched and low priority (2026-12-26) --------------
+    // Before, EVERY received message sent its own "delivered" and every opened message its own "seen",
+    // each a separate Tor connection queued ahead of the reply. Now those for the same person within
+    // [ACK_BATCH_MS] go out as ONE message (the receiving side already reads several mids per receipt).
+    private val ackBatches = HashMap<String, MutableList<ByteArray>>()
+
+    private fun queueAck(peer: String, kind: InnerWire.Meta.Kind, mid: ByteArray) {
+        val key = kind.name + "|" + peer
+        val first = synchronized(ackBatches) {
+            val list = ackBatches[key]
+            if (list == null) { ackBatches[key] = mutableListOf(mid); true } else { list.add(mid); false }
+        }
+        if (!first) return
+        bgScope.launch {
+            kotlinx.coroutines.delay(ACK_BATCH_MS)
+            val mids = synchronized(ackBatches) { ackBatches.remove(key) } ?: return@launch
+            for (chunk in mids.chunked(ACK_MAX_PER_MESSAGE)) {
+                val body = ByteArray(chunk.size * 16)
+                chunk.forEachIndexed { i, m -> m.copyInto(body, i * 16, 0, 16) }
+                runCatching { sendKind(peer, kind, body, null, lowPriority = true) }
+            }
+        }
+    }
+
+    /** Keep anonymous relay connections ready (Tor circuit already built) for [ms]: sending is then near-instant. */
+    fun keepRelayWarm(ms: Long) = relay.keepWarm(ms)
+
+    /** The app left the screen: stop keeping connections ready (no background cost). */
+    fun stopRelayWarm() = relay.stopWarm()
 
     // ---- receiving ----------------------------------------------------------------------------
 
@@ -1196,7 +1271,7 @@ class ChatSession(context: Context) {
     private fun tellSeen(thread: String, mid: String) {
         if (isGroupThread(thread)) return
         val raw = Primitives.fromB64u(mid, 16) ?: return
-        bgScope.launch { runCatching { sendKind(thread, InnerWire.Meta.Kind.SEEN, raw, null) } }
+        queueAck(thread, InnerWire.Meta.Kind.SEEN, raw)
     }
 
     /**
@@ -1355,7 +1430,11 @@ class ChatSession(context: Context) {
             // not ring now -- it did, for a second, until that call's own hangup arrived right behind it.
             // The relay only reports whole minutes, so ageMin >= 1 means at least 60 s old.
             if (stores.contacts.get(senderUuid)?.isContact == true) CallWire.decode(decoded.text)?.let {
-                if (!(it.kind == CallWire.Kind.OFFER && ageMin >= 1)) onCallSignal(senderUuid, it)
+                if (!(it.kind == CallWire.Kind.OFFER && ageMin >= 1)) {
+                    // 2026-12-26: the answer/ICE must leave at once when the call is picked up.
+                    if (it.kind == CallWire.Kind.OFFER) relay.keepWarm(120_000L)
+                    onCallSignal(senderUuid, it)
+                }
             }
             return true
         }
@@ -1458,11 +1537,11 @@ class ChatSession(context: Context) {
         // within the hour regardless. Persisting the sender is a later refinement, not a schema bump now.)
         stores.unopened.put(UnopenedRow(midB64, threadKey, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
         disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, ageMin, sender = if (group != null) senderUuid else null)
+        relay.keepWarm(90_000L) // a reply usually follows: have a ready connection for it
         onIncomingMessage(threadKey)
         // Owner 2026-12-02: tell a 1:1 sender it ARRIVED (✓✓) -- not that it was read.
         if (group == null) {
-            val ackMid = decoded.meta.mid.copyOf()
-            bgScope.launch { runCatching { sendKind(senderUuid, InnerWire.Meta.Kind.RECEIPT, ackMid, null) } }
+            queueAck(senderUuid, InnerWire.Meta.Kind.RECEIPT, decoded.meta.mid.copyOf())
         }
         return true
     }
@@ -1630,12 +1709,23 @@ class ChatSession(context: Context) {
      */
     private suspend fun housekeepingLoop() {
         var lastSweep = 0L
+        var lastGen = -1L
         while (true) {
+            // Owner 2026-12-26 (Samsung S25 gets warm): this woke every 5 s, 24/7, and read the
+            // encrypted outbox each time even when it was empty. Now it runs every 5 s only while
+            // something is waiting to go out, right after a (re)connection, or after the UI asked;
+            // otherwise once a minute (bundle refresh, TURN and the 1 h sweep don't need more).
+            var busy = false
             try {
                 if (relay.state == RelayState.Ready) {
+                    val gen = relay.readyGeneration
                     ensureBundlePublished()
                     flushOutbox()
                     runCatching { refreshTurnIfDue() }
+                    busy = stores.outbox.all().isNotEmpty() || gen != lastGen
+                    lastGen = gen
+                } else {
+                    busy = true // offline: check again soon so we reconnect/send quickly
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastSweep >= 60_000L) {
@@ -1644,8 +1734,9 @@ class ChatSession(context: Context) {
                 }
             } catch (_: Exception) {
                 // transient (connection dropped mid-way); next round retries
+                busy = true
             }
-            delay(5_000)
+            if (busy) delay(5_000) else kotlinx.coroutines.withTimeoutOrNull(60_000) { housekeepingNudge.receive() }
         }
     }
 }
