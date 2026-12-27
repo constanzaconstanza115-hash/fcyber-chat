@@ -115,6 +115,27 @@ object Primitives {
         return if (isValidAlias(n)) n else ""
     }
 
+    /**
+     * Audit 2026-12-27: a received reaction is shown next to the bubble as-is, so it must look like an
+     * emoji, not text. "" (= remove my reaction) is fine. Refused: letters (a sender could put
+     * "PAGA AQUI" there), control characters, direction overrides (U+202A-202E, U+2066-2069,
+     * U+200E/200F, U+061C), line breaks and private or unassigned code points. Allowed: emoji with
+     * joiners (U+200D), variation selectors, skin tones, flags and keycaps (1️⃣ has a digit).
+     */
+    fun isAcceptableReaction(s: String): Boolean {
+        if (s.isEmpty()) return true
+        for (cp in s.codePoints()) {
+            if (Character.isLetter(cp) || Character.isWhitespace(cp)) return false
+            if (cp == 0x2028 || cp == 0x2029 || cp == 0x200E || cp == 0x200F || cp == 0x061C) return false
+            if (cp in 0x202A..0x202E || cp in 0x2066..0x2069) return false
+            when (Character.getType(cp)) {
+                Character.CONTROL.toInt(), Character.SURROGATE.toInt(),
+                Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> return false
+            }
+        }
+        return true
+    }
+
     /** `n` is a non-negative integer that fits in a JS safe integer (`n <= 2^53 - 1`). */
     fun isSafeNonNegative(n: Long): Boolean = n in 0..MAX_SAFE_INTEGER
 

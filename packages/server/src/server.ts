@@ -15,7 +15,7 @@ import type { Buf } from '@chat/protocol';
 import { newChallenge, verifyAuth, verifyAuthPq, inboxIdOf } from './auth.ts';
 import {
   parseClientFrame, encodeServerFrame, MAX_INBOXES, MAX_FRAME, MAX_BODY, WS_HARD_LIMIT,
-  RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN, SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
+  RATE_PER_SEC, RATE_BURST, MAX_BAD_GETS_PER_MIN, MAX_CONNECTIONS, SWEEP_INTERVAL_MS, type ClientFrame, type ServerFrame,
 } from './wire.ts';
 import { MemStore, type Store } from './store.ts';
 
@@ -66,6 +66,8 @@ export interface RelayOptions {
   minClientVersion?: number;
   /** Self-hosted TURN for calls (owner 2026-12-01). Absent = the relay answers `turn` with `no_turn`. */
   turn?: TurnConfig;
+  /** Most sockets open at once (default MAX_CONNECTIONS); tests lower it. */
+  maxConnections?: number;
 }
 
 export interface TurnConfig {
@@ -90,6 +92,8 @@ export function turnCredentials(cfg: TurnConfig, nowMs: number): { user: string;
 }
 
 export class Relay {
+  /** Sockets open right now (for tests and the cap). */
+  get connectionCount(): number { return this.openConnections; }
   readonly clock: () => number;
   readonly store: Store;
   readonly serverName: string;
@@ -100,6 +104,8 @@ export class Relay {
   private readonly requirePqAuth: boolean;
   private readonly minClientVersion: number;
   private readonly turn: TurnConfig | undefined;
+  private readonly maxConnections: number;
+  private openConnections = 0;
   // uuid -> ML-DSA-65 public key, pinned on the first successful hybrid auth (RAM only, like
   // everything else here). Once pinned, that account can ONLY log in with both signatures.
   private readonly pqPins = new Map<string, Buf>();
@@ -114,6 +120,7 @@ export class Relay {
     this.requirePqAuth = opts.requirePqAuth ?? false;
     this.minClientVersion = opts.minClientVersion ?? 0;
     this.turn = opts.turn;
+    this.maxConnections = opts.maxConnections ?? MAX_CONNECTIONS;
   }
 
   private key(b: Uint8Array): string {
@@ -286,6 +293,15 @@ export class Relay {
   }
 
   async connection(ws: WebSocket): Promise<void> {
+    // Audit 2026-12-27: there was no limit on sockets open at once. Each costs memory and a file
+    // handle, and over the onion anyone can open thousands (each one sending a little now and then
+    // to dodge the idle timeout). Past the cap a new socket is closed before any work is done.
+    if (this.openConnections >= this.maxConnections) {
+      try { ws.close(1013); } catch { /* already closing */ }
+      return;
+    }
+    this.openConnections++;
+    let counted = true;
     const conn = new Conn(ws, this.clock);
     this.send(conn, { t: 'challenge', nonce: conn.challenge });
     // Audit 2026-12-26: an anonymous connection that never authenticates used to stay open forever, so
@@ -312,6 +328,7 @@ export class Relay {
       });
     });
     ws.on('close', () => {
+      if (counted) { counted = false; this.openConnections--; }
       if (idle) clearTimeout(idle);
       const k = conn.authedInboxId ? this.key(conn.authedInboxId) : null;
       if (k && this.listeners.get(k) === conn) this.listeners.delete(k);

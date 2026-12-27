@@ -1529,7 +1529,8 @@ class ChatSession(context: Context) {
             InnerWire.Meta.Kind.REACTION -> {
                 val target = b64u(decoded.text.copyOfRange(0, 16))
                 val emoji = String(decoded.text, 16, decoded.text.size - 16, Charsets.UTF_8)
-                disappear.setReaction(target, senderUuid, emoji)
+                // Audit 2026-12-27: only emoji (or "" = removed); text or invisible tricks are dropped.
+                if (com.fcyber.chat.core.wire.Primitives.isAcceptableReaction(emoji)) disappear.setReaction(target, senderUuid, emoji)
                 return true
             }
         }

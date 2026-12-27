@@ -404,3 +404,34 @@ test('T20 a storage error is an error reply, never a crash (audit 2026-11-12)', 
     close();
   }
 });
+
+test('T40 cap on sockets open at once (audit 2026-12-27)', async () => {
+  const { WebSocket: WS } = await import('ws');
+  const clock = new FakeClock();
+  const { relay, port, close } = await startTestServer({ clock: clock.now, maxConnections: 2 });
+  const opened: WebSocket[] = [];
+  const count = (): number => relay.connectionCount;
+  const waitCount = async (n: number) => { for (let i = 0; i < 100 && count() !== n; i++) await new Promise((r) => setTimeout(r, 10)); };
+  try {
+    opened.push(await connect(port)); // connect() already took each one's challenge
+    opened.push(await connect(port));
+    assert.equal(count(), 2);
+    // A third is closed at once with 1013 (try again later), without a challenge.
+    const raw = new WS(`ws://127.0.0.1:${port}`);
+    const frames: string[] = [];
+    raw.on('message', (m) => frames.push(m.toString()));
+    const code = await new Promise<number>((resolve) => raw.once('close', (cd: number) => resolve(cd)));
+    assert.equal(code, 1013);
+    assert.deepEqual(frames, []);
+    assert.equal(count(), 2);
+    // Closing one frees a place.
+    opened[0]!.close();
+    await waitCount(1);
+    assert.equal(count(), 1);
+    opened.push(await connect(port));
+    assert.equal(count(), 2);
+  } finally {
+    for (const w of opened) { try { w.close(); } catch { /* closed */ } }
+    close();
+  }
+});
