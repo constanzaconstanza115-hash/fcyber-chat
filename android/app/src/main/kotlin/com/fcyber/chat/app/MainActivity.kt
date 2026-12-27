@@ -1526,11 +1526,20 @@ class MainActivity : ComponentActivity() {
                                                         // name (no "/", "\", "..", control chars) so it can never point outside the cache.
                                                         val safe = name.substringAfterLast('/').substringAfterLast('\\')
                                                             .replace(Regex("[^A-Za-z0-9._ -]"), "_").replace("..", "_").trim().take(80).ifBlank { "archivo" }
+                                                        // Audit 2026-12-26 (3rd round): the MIME type came from the sender too. Declared as
+                                                        // an APK, "Abrir" offered the package installer -- and this app holds the install
+                                                        // permission (for its own updates), so a contact could push a spy app in two taps.
+                                                        // Now the type comes from the cleaned name's extension, and installers are never opened.
+                                                        val safeMime = openableMime(safe)
+                                                        if (safeMime == null || looksLikeAndroidPackage(bytes)) {
+                                                            mediaError = "Por seguridad, FCyber Chat no abre instaladores de apps recibidos."
+                                                            return@runCatching
+                                                        }
                                                         val f = java.io.File(context.cacheDir, "share-" + safe)
                                                         f.writeBytes(bytes)
                                                         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                                                         val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                                            setDataAndType(uri, mime.ifBlank { "application/octet-stream" })
+                                                            setDataAndType(uri, safeMime)
                                                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                         }
                                                         context.startActivity(android.content.Intent.createChooser(view, "Abrir con"))

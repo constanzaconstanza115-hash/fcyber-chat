@@ -59,7 +59,13 @@ Hecha por el equipo (no es una auditoría externa). Base: código en C:\Chat (v9
 4. **Actualizaciones (BAJA, endurecido).** Si el manifiesto firmado no traía la huella del APK, se instalaba sin comprobar. Ahora sin huella válida no se instala nada.
 5. **Revisado y BIEN:** la app y el Tor embebido no escriben nada en el registro del sistema en la versión publicada (el log de Tor no se enlaza con logcat; WebRTC con log apagado); las llamadas solo se aceptan de contactos; el relay escucha solo en 127.0.0.1.
 
-Estos arreglos de la app salen en la próxima versión (v100); el del relay se aplica al reiniciarlo en la Dell.
+Estos arreglos de la app salieron en la v100 (26 dic); el del relay se aplicó en la Dell el mismo día.
+
+## Tercera vuelta (26 dic, después de publicar v100)
+1. **App — abrir un archivo recibido podía ofrecer instalar una app (ALTA, arreglado).** El tipo de archivo (MIME) lo decidía quien lo mandaba: un "factura.pdf" declarado como APK hacía que "Abrir" ofreciera el instalador, y esta app tiene el permiso de instalar (para sus propias actualizaciones). Ahora el tipo sale de la extensión del nombre ya limpio (lista fija) y nunca se abren instaladores (.apk/.apks/.xapk/.apkm/.aab/.dex), ni un ZIP que contenga `AndroidManifest.xml` o `classes.dex` aunque se llame .pdf. Pruebas `FileSafetyTest`. Sale en la próxima versión.
+2. **TURN (VPS) — revisado, BIEN.** Credenciales solo para cuentas con sesión; coturn con 256 KB/s por sesión, 30 asignaciones por usuario y 200 en total, sin relay TCP, sin destinos privados/loopback, sin logs; firewall solo con los puertos necesarios. Límite que queda: cualquiera que cree una cuenta puede usar el TURN dentro de esos topes (consumo real hasta hoy < 1 GB de 20 TB).
+3. **Grupos — revisado, BIEN.** La lista de miembros va firmada por el admin (clásica + ML-DSA) y se verifica antes de guardarse; solo el admin agrega o quita; un mensaje de grupo solo se acepta de un miembro verificado con la llave que firmó el admin.
+4. **Compilación:** tres íconos usaban `?attr/colorControlNormal`, que rompía `verifyReleaseResources` en una compilación limpia; se quitó (Compose les pone su color).
 
 ## 10. Legal — abogado
 AGPL cumplida (repo público). Pendiente: exportación de cifrado (BIS) y revisar que los textos de privacidad no prometan más de lo real (sobre todo con las llamadas).
