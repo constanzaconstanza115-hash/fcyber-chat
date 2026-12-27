@@ -324,7 +324,8 @@ class GroupCallManager(
         l.pc = pc
         val track = localAudio ?: return null
         val sender = pc.addTrack(track, listOf("gstream"))
-        val kp = FrameCryptorFactory.createFrameCryptorKeyProvider(true, GROUP_MEDIA_SALT, 0, ByteArray(0), -1, 16, true)
+        // PBKDF2 = what the previous WebRTC build always used (interop with phones still on the old app).
+        val kp = FrameCryptorFactory.createFrameCryptorKeyProvider(true, GROUP_MEDIA_SALT, 0, ByteArray(0), -1, 16, true, org.webrtc.FrameCryptorKeyDerivationAlgorithm.PBKDF2)
         l.keyProvider = kp
         try {
             val c = FrameCryptorFactory.createFrameCryptorForRtpSender(f, sender, "local", FrameCryptorAlgorithm.AES_GCM, kp)

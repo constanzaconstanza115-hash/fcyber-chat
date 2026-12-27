@@ -792,6 +792,9 @@ class CallManager(
             /* failureTolerance = */ -1,
             /* keyRingSize = */ 16,
             /* discardFrameWhenCryptorNotReady = */ true, // fail closed: never send/play clear frames
+            // webrtc-sdk M150 (audit 2026-12-26) made the derivation explicit; PBKDF2 is what the
+            // previous build always used, so a call with a phone still on the old app keeps working.
+            /* keyDerivationAlgorithm = */ org.webrtc.FrameCryptorKeyDerivationAlgorithm.PBKDF2,
         ).also { keyProvider = it }
 
     private fun attachSenderCryptor(factory: PeerConnectionFactory, sender: RtpSender): Boolean = try {

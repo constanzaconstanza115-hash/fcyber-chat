@@ -13,10 +13,11 @@ sqlcipher = "4.19.1"
 androidx-sqlite = "2.5.1"
 okhttp = "5.5.1"
 zxing = "3.5.4"
-# WebRTC for the live voice call (GetStream's maintained build of the official webrtc-sdk, Maven
-# Central). 1.3.10 is the highest stable (2025-09-11), well past the 2-week aging rule. Ships native
-# .so for arm64-v8a (the one ABI this app filters to), so it does not multiply the APK's ABIs.
-webrtc = "1.3.10"
+# WebRTC for calls. Audit 2026-12-26 (4th round): GetStream's build (io.getstream:stream-webrtc-android
+# 1.3.10) had not been updated since 2025-09-11 -- over a year of Chromium WebRTC security fixes
+# missing (audio/video decoders reachable by any caller). Switched to the upstream webrtc-sdk build
+# (same org.webrtc API): 150.7871.10 = Chromium M150, published 2026-12-08 (past the 2-week aging rule).
+webrtc = "150.7871.10"
 # Embedded Tor client (Arti/Rust) so the app can reach the self-hosted relay's .onion WITHOUT Orbot
 # (owner 2026-11-30). tor-okhttp gives `OkHttpClient.Builder().tor(tor)` -- routes RelayClient's
 # WebSocket through Tor. Ships native .so ~4.6-7.3MB for arm64-v8a (the one ABI this app filters to).
@@ -44,7 +45,7 @@ androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "a
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 
-stream-webrtc = { group = "io.getstream", name = "stream-webrtc-android", version.ref = "webrtc" }
+stream-webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
 
 tor = { group = "io.github.androidpoet", name = "tor", version.ref = "tor" }
 tor-okhttp = { group = "io.github.androidpoet", name = "tor-okhttp", version.ref = "tor" }
