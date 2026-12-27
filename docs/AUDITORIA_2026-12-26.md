@@ -73,5 +73,11 @@ Estos arreglos de la app salieron en la v100 (26 dic); el del relay se aplicó e
 2. **Revisado y BIEN:** solo la actividad principal está exportada (enlaces de invitación); `FLAG_SECURE` en la pantalla principal y en la de llamada; los mensajes no se pueden copiar al portapapeles; la llave de SQLCipher la envuelve una llave del Keystore (StrongBox o TEE, solo con el teléfono desbloqueado) y las preferencias viven dentro de la base cifrada; el lector de mensajes acota tamaño mínimo y máximo por tipo y descarta lo mal formado sin romperse; un desconocido solo entra como contacto presentando un pase de invitación vigente.
 3. **Para más adelante (BAJA):** SQLCipher 4.19.1 → 4.22.0 y Bouncy Castle 1.86 → 1.87 tienen versiones nuevas; actualizarlas requiere probar la base en un teléfono real.
 
+## Prueba en teléfonos y v102 (26 dic)
+- La primera versión con WebRTC M150 cerraba la app en TODA llamada: la librería vieja declaraba `ACCESS_NETWORK_STATE` en su manifiesto y la nueva no. Agregado a la app; llamadas S25 (app vieja v99) ↔ Moto G 5G 2024 (librería nueva) probadas en los dos sentidos. **Publicado en la v102.** Falta probar videollamada y llamada grupal.
+
+## Quinta vuelta (26 dic, después de publicar v102)
+1. **Registros de WebRTC en logcat (BAJA, no se puede arreglar desde la app; documentado).** WebRTC M150 escribe ~900 líneas por llamada (estado de la conexión, audio, servidor TURN) en el registro del teléfono. Causa verificada en el código fuente (livekit/libwebrtc m150_release, `rtc_base/logging.cc`): la salida a logcat se decide con `LoggingConfig::debug_severity()` (por defecto INFO), y la única función que expone la API Java de esta versión (`enableLogToDebugOutput`, que llama a `LogToDebug`) solo cambia la variable vieja `g_dbg_sev`. Inyectar un `Loggable` tampoco lo evita. Atenuantes: WebRTC tapa las IP ("46.62.198.x", "127.0.0.x"); en Android el registro de una app no lo pueden leer otras apps (solo por depuración USB o en un informe de errores); la parte Java de WebRTC sí queda en silencio. Revisar en cada actualización de WebRTC: la rama principal ya tiene `JNI_Logging_Initialize` para configurarlo.
+
 ## 10. Legal — abogado
 AGPL cumplida (repo público). Pendiente: exportación de cifrado (BIS) y revisar que los textos de privacidad no prometan más de lo real (sobre todo con las llamadas).
