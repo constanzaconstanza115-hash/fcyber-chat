@@ -44,6 +44,9 @@ data class GroupCallUi(
 private val GROUP_MEDIA_SALT = "fcyber-groupcall-media-salt-v1".toByteArray(Charsets.US_ASCII)
 private const val GROUP_RING_TIMEOUT_MS = 45_000L
 private const val ALONE_TIMEOUT_MS = 60_000L
+/** A healthy pair connects in 1-5 s (offer + answer over Tor, then the relay); past this it is rebuilt. */
+private const val CONNECT_TIMEOUT_MS = 12_000L
+private const val MAX_PAIR_RETRIES = 2
 
 /**
  * Group voice call engine (owner 2026-12-02). Full mesh over the self-hosted TURN relay (relay-only
@@ -92,6 +95,32 @@ class GroupCallManager(
         var connected = false
         /** Owner 2026-12-03 (slow to connect): our SDP is sent ONCE, with every candidate inside. */
         var onGathered: (() -> Unit)? = null
+        /** The other side's share from the OFFER we answered: the same offer arriving twice is ignored. */
+        var theirShare: ByteArray? = null
+        /** 2026-12-26: rebuilds this pair if it is not connected in time (see [CONNECT_TIMEOUT_MS]). */
+        var watchdog: Runnable? = null
+    }
+
+    /** Rebuilds per pair this call (2026-12-26: a pair sometimes never connected and the call gave up). */
+    private val retries = HashMap<String, Int>()
+
+    /**
+     * A pair that did not connect (lost or repeated signal over Tor, failed ICE): close it and send a
+     * fresh OFFER. If both sides do it at once, the usual tie-break in [answer] picks one offer. An
+     * app without this retry still answers it, because its stuck link already has a remote description.
+     */
+    private fun retryOrDrop(l: Link) {
+        val peer = l.peer
+        if (links[peer] !== l) return
+        val n = retries[peer] ?: 0
+        if (state == GroupCallUi.State.ACTIVE && n < MAX_PAIR_RETRIES) {
+            retries[peer] = n + 1
+            closeLink(peer)
+            offerTo(peer)
+            if (peer !in links) peerGone(peer)
+        } else {
+            peerGone(peer)
+        }
     }
 
     /**
@@ -240,10 +269,13 @@ class GroupCallManager(
         // Both sides offered each other (two people joined at once): the smaller uuid's offer wins.
         val existing = links[peer]
         if (existing != null && !existing.remoteDescSet && selfUuid < peer) return
+        // The same OFFER delivered twice: answering again would throw away the link the first answer set up.
+        if (existing?.theirShare?.contentEquals(theirs) == true) return
         closeLink(peer)
         val l = newLink(peer) ?: return
         val pc = l.pc ?: return
         val mine = l.myShare ?: return
+        l.theirShare = theirs.copyOf()
         if (!installKey(l, CallMediaCrypto.deriveKey(theirs, mine, callId!!))) { closeLink(peer); return }
         pc.setRemoteDescription(object : Sdp() {
             override fun onSetSuccess() {
@@ -267,6 +299,8 @@ class GroupCallManager(
     private fun onAnswer(peer: String, payload: String) {
         val l = links[peer] ?: return
         val pc = l.pc ?: return
+        // Only an offer still waiting takes an answer (a repeated or stale ANSWER is ignored).
+        if (l.remoteDescSet || pc.signalingState() != PeerConnection.SignalingState.HAVE_LOCAL_OFFER) return
         val (theirs, sdp) = CallWire.unpackSdpWithShare(payload) ?: return
         val mine = l.myShare ?: return
         if (!installKey(l, CallMediaCrypto.deriveKey(mine, theirs, callId!!))) { closeLink(peer); return }
@@ -304,6 +338,8 @@ class GroupCallManager(
                     when (newState) {
                         PeerConnection.PeerConnectionState.CONNECTED -> {
                             dropTimers.remove(peer)?.let { main.removeCallbacks(it) }
+                            l.watchdog?.let { main.removeCallbacks(it) }; l.watchdog = null
+                            retries.remove(peer)
                             l.connected = true; hadPeers = true; publish()
                         }
                         // Lost without a goodbye (app killed, no signal): 10 s to come back, then out.
@@ -314,7 +350,8 @@ class GroupCallManager(
                                 main.postDelayed(r, 10_000L)
                             }
                         }
-                        PeerConnection.PeerConnectionState.FAILED,
+                        // Never connected and failed: rebuild it (a few times) instead of giving up.
+                        PeerConnection.PeerConnectionState.FAILED -> { if (links[peer] === l) { if (l.connected) peerGone(peer) else retryOrDrop(l) } }
                         PeerConnection.PeerConnectionState.CLOSED -> { if (links[peer] === l) peerGone(peer) }
                         else -> {}
                     }
@@ -337,6 +374,9 @@ class GroupCallManager(
             return null
         }
         links[peer] = l
+        val wd = Runnable { if (links[peer] === l && !l.connected) retryOrDrop(l) }
+        l.watchdog = wd
+        main.postDelayed(wd, CONNECT_TIMEOUT_MS)
         publish()
         return l
     }
@@ -366,6 +406,8 @@ class GroupCallManager(
 
     private fun closeLink(peer: String) {
         val l = links.remove(peer) ?: return
+        l.watchdog?.let { main.removeCallbacks(it) }; l.watchdog = null
+        l.theirShare?.fill(0)
         for (c in l.cryptors) try { c.setEnabled(false); c.dispose() } catch (_: Exception) {}
         try { l.pc?.close() } catch (_: Exception) {}
         try { l.pc?.dispose() } catch (_: Exception) {}
@@ -446,6 +488,7 @@ class GroupCallManager(
         main.removeCallbacks(aloneTimeout)
         for (r in dropTimers.values) main.removeCallbacks(r)
         dropTimers.clear()
+        retries.clear()
         hadPeers = false
         stopRinging()
         for (p in links.keys.toList()) closeLink(p)
