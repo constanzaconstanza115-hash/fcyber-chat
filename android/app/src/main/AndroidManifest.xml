@@ -5,6 +5,10 @@
          "chat-server and FCM"; FCM is dropped per owner decision E3, so this is the chat-server
          connection only). CAMERA for QR scan (feature:qr). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 2026-12-26: WebRTC's network monitor needs this (normal, install-time permission). The old
+         GetStream build declared it in its own manifest; the upstream webrtc-sdk build does not, and
+         without it every call crashed the app (SecurityException then a native abort). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 

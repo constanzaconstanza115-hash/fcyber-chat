@@ -199,6 +199,7 @@ class CallManager(
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(appContext).also(::silenceWebRtcLogs).createInitializationOptions(),
         )
+        silenceWebRtcAfterInit()
         val adm = JavaAudioDeviceModule.builder(appContext)
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
