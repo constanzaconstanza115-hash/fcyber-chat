@@ -92,6 +92,29 @@ object Primitives {
         return true
     }
 
+    /**
+     * Audit 2026-12-26 (6th round): an alias that arrives from someone ELSE (the intro record, a message
+     * request) used to be shown after only collapsing whitespace -- so a sender could use invisible or
+     * direction-reversing characters (U+200B, U+202E...) to look like another contact and dodge the
+     * duplicate-name warning. Drops every code point [isValidAlias] rejects, then normalizes and caps it;
+     * returns "" if nothing valid is left (the receiver then shows the uuid-based fallback and can rename).
+     */
+    fun cleanForeignAlias(s: String): String {
+        val sb = StringBuilder()
+        for (cp in s.codePoints()) {
+            if (cp == 0x2028 || cp == 0x2029) continue
+            when (Character.getType(cp)) {
+                Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+                Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> continue
+            }
+            sb.appendCodePoint(cp)
+        }
+        var n = normalizeAlias(sb.toString())
+        while (n.length > 32) n = n.dropLast(1).trimEnd() // never cut a surrogate pair in half
+        while (n.isNotEmpty() && Character.isHighSurrogate(n.last())) n = n.dropLast(1).trimEnd()
+        return if (isValidAlias(n)) n else ""
+    }
+
     /** `n` is a non-negative integer that fits in a JS safe integer (`n <= 2^53 - 1`). */
     fun isSafeNonNegative(n: Long): Boolean = n in 0..MAX_SAFE_INTEGER
 

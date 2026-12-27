@@ -1678,7 +1678,7 @@ class ChatSession(context: Context) {
      */
     private suspend fun handleIntro(senderUuid: String, body: ByteArray): Boolean {
         val intro = IntroWire.decodeIntro(body) ?: return true
-        val alias = intro.alias.replace(Regex("\\s+"), " ").trim().take(64)
+        val alias = com.fcyber.chat.core.wire.Primitives.cleanForeignAlias(intro.alias) // audit 2026-12-26: no invisible/bidi tricks
         if (stores.contacts.get(senderUuid)?.isContact != true) {
             val now = System.currentTimeMillis()
             val pass = intro.invite
