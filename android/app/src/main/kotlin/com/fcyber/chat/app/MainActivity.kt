@@ -1083,6 +1083,17 @@ class MainActivity : ComponentActivity() {
                                                     onClick = { chatMenuOpen = false; screen = "newgroup" },
                                                 )
                                                 HorizontalDivider()
+                                                // Owner 2026-12-26: the voluntary payment, on the front screen too (it also
+                                                // stays in Ajustes). Same page and same behavior as the Ajustes button.
+                                                val menuUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Text("💙") },
+                                                    text = { Text(if (lang == "es") "Apoya FCyber Chat" else "Support FCyber Chat") },
+                                                    onClick = {
+                                                        chatMenuOpen = false
+                                                        runCatching { menuUriHandler.openUri(com.fcyber.chat.feature.settings.supportUrl(lang)) }
+                                                    },
+                                                )
                                                 // Settings lives here now (owner 2026-11-30, WhatsApp-style:
                                                 // moved out of the bottom bar into the three-dot menu).
                                                 DropdownMenuItem(
