@@ -1443,6 +1443,9 @@ class ChatSession(context: Context) {
         if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT && com.fcyber.chat.core.wire.GroupCallWire.isRecord(decoded.text)) {
             val sig = com.fcyber.chat.core.wire.GroupCallWire.decode(decoded.text) ?: return true
             if (stores.groups.get(sig.groupId) != null && isVerifiedMember(sig.groupId, senderUuid) && !stores.blocked.isBlocked(senderUuid)) {
+                // 2026-12-26 (group call took 27 s): a group call is a chain of signals over Tor (invite,
+                // join, offer, answer per pair). Keep ready connections for the replies, as 1:1 calls do.
+                relay.keepWarm(120_000L)
                 onGroupCallSignal(senderUuid, sig)
             }
             return true

@@ -216,6 +216,7 @@ class ChatForegroundService : Service() {
                     selfUuid = s.uuid,
                     sendSignal = { to, kind, callId, gid, payload ->
                         val rec = com.fcyber.chat.core.wire.GroupCallWire.encode(kind, callId, gid, payload)
+                        s.keepRelayWarm(120_000L) // 2026-12-26: the next signals of this call leave on ready Tor connections
                         launchDurable { runCatching { s.sendGroupCallSignal(to, rec, gid) } }
                     },
                     membersOf = { gid -> s.groupMembersExceptMe(gid) },
