@@ -45,8 +45,8 @@ private val GROUP_MEDIA_SALT = "fcyber-groupcall-media-salt-v1".toByteArray(Char
 private const val GROUP_RING_TIMEOUT_MS = 45_000L
 private const val ALONE_TIMEOUT_MS = 60_000L
 /** A healthy pair connects in 1-5 s (offer + answer over Tor, then the relay); past this it is rebuilt. */
-private const val CONNECT_TIMEOUT_MS = 12_000L
-private const val MAX_PAIR_RETRIES = 2
+private const val CONNECT_TIMEOUT_MS = 9_000L
+private const val MAX_PAIR_RETRIES = 3
 
 /**
  * Group voice call engine (owner 2026-12-02). Full mesh over the self-hosted TURN relay (relay-only
