@@ -16,6 +16,13 @@ export const WS_HARD_LIMIT = 2560 * 1024; // transport limit
 export const MAX_BODY = 1536 * 1024;
 export const MAX_BUNDLE = 32 * 1024;
 export const MAX_QUEUE = 500;
+// Audit 2026-12-26 (2nd round): MAX_QUEUE alone let one inbox hold 500 x MAX_BODY (~750 MB) in RAM,
+// and anyone can register a few accounts and fill them anonymously -- a dozen would exhaust the
+// server's memory and crash the relay, losing every queued message. A byte budget per inbox and a
+// global one turn that into a polite `queue_full` instead. 64 MB is ~40 maximum-size photos waiting
+// for one offline person, far above real use within the one-hour TTL.
+export const MAX_INBOX_BYTES = 64 * 1024 * 1024;
+export const MAX_TOTAL_QUEUE_BYTES = 2 * 1024 * 1024 * 1024;
 // Audit 2026-11-12: was 1000, which was also the hard cap on registered users. A `send` can no
 // longer create an inbox (only an authenticated `put_bundle`/`listen` can), so this is now just a
 // resource ceiling, not something an anonymous sender can exhaust.

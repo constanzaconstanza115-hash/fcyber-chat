@@ -52,5 +52,14 @@ Hecha por el equipo (no es una auditoría externa). Base: código en C:\Chat (v9
 - Relay: límite de velocidad por conexión; **hoy:** cierre de conexiones anónimas sin login a los 6 minutos (probado en la Dell: 360 s).
 - Dependencias: control automático; **hoy:** semver 7.8.6 (GHSA-rfgr-cjwv-66j6). 235/235 pruebas.
 
+## Segunda vuelta (26 dic, después de publicar v99)
+1. **Relay — memoria sin tope en bytes (ALTA, arreglado en el código).** Cada buzón aceptaba 500 mensajes de hasta 1.5 MB (~750 MB en RAM), y cualquiera puede crear cuentas y llenarlas de forma anónima: con una docena se agotaban los 16 GB de la Dell, el relay se caía y se perdían los mensajes en espera de todos. Ahora hay tope de 64 MB por buzón y 2 GB en total (`MAX_INBOX_BYTES`, `MAX_TOTAL_QUEUE_BYTES`); al llegar al tope el relay responde `queue_full` y la app muestra el envío como fallido. Prueba T13b. Límite que queda: un atacante con muchas cuentas aún puede llenar el tope global (los envíos fallan un rato), pero ya no tumba el servidor.
+2. **App — foto recibida decodificada sin límite (MEDIA, arreglado).** Un PNG de menos de 900 KB y 30000×30000 píxeles pedía ~3.6 GB al abrirlo y cerraba la app: cualquier contacto o miembro de un grupo podía tumbarla. Ahora se lee primero el tamaño, se reduce a 2048 px como máximo y cualquier fallo (incluida la falta de memoria) se trata como "sin imagen".
+3. **App — enlace de invitación sin confirmación (MEDIA, arreglado).** Tocar un enlace agregaba el contacto y le mandaba nuestro nombre sin preguntar, y la forma `fcyberchat://` la puede abrir cualquier página o app. Ahora sale "¿Agregar contacto?" con el nombre y un aviso; escanear dentro de la app no cambia.
+4. **Actualizaciones (BAJA, endurecido).** Si el manifiesto firmado no traía la huella del APK, se instalaba sin comprobar. Ahora sin huella válida no se instala nada.
+5. **Revisado y BIEN:** la app y el Tor embebido no escriben nada en el registro del sistema en la versión publicada (el log de Tor no se enlaza con logcat; WebRTC con log apagado); las llamadas solo se aceptan de contactos; el relay escucha solo en 127.0.0.1.
+
+Estos arreglos de la app salen en la próxima versión (v100); el del relay se aplica al reiniciarlo en la Dell.
+
 ## 10. Legal — abogado
 AGPL cumplida (repo público). Pendiente: exportación de cifrado (BIS) y revisar que los textos de privacidad no prometan más de lo real (sobre todo con las llamadas).

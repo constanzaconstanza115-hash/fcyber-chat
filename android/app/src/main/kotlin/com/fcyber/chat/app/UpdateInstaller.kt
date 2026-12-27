@@ -34,19 +34,20 @@ object UpdateInstaller {
 
     /** Downloads, checks and installs. Returns false on any failure (network, hash, installer) -- never throws. */
     fun downloadAndInstall(context: Context, url: String, sha256: String? = null): Boolean {
+        // Audit 2026-12-26 (2nd round): never install an APK whose hash the signed manifest did not
+        // vouch for (a manifest missing the field used to mean "install unchecked").
+        if (sha256 == null || !sha256.matches(Regex("[0-9a-fA-F]{64}"))) return false
         val file = File(context.cacheDir, "fcyber-chat-update.apk")
         try {
             // Privacy audit 2026-12-16: the APK is downloaded only over embedded Tor, never direct.
             if (!TorHttp.download(url, file)) { file.delete(); return false }
-            if (sha256 != null) {
-                val d = MessageDigest.getInstance("SHA-256")
-                file.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) { val n = input.read(buf); if (n < 0) break; d.update(buf, 0, n) }
-                }
-                val got = d.digest().joinToString("") { "%02x".format(it) }
-                if (!got.equals(sha256, ignoreCase = true)) { file.delete(); return false }
+            val d = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = input.read(buf); if (n < 0) break; d.update(buf, 0, n) }
             }
+            val got = d.digest().joinToString("") { "%02x".format(it) }
+            if (!got.equals(sha256, ignoreCase = true)) { file.delete(); return false }
         } catch (_: Exception) {
             file.delete()
             return false

@@ -7,7 +7,7 @@ import type { WebSocket } from 'ws';
 import {
   FakeClock, startTestServer, connect, recvJson, rpc, authenticate, challengeOf, makeIdentity, b64uOf, fromB64uStrict, type TestIdentity,
 } from './kit.ts';
-import { MAX_INBOXES, MAX_QUEUE, RATE_BURST, MAX_FRAME, MAX_BODY } from '../src/wire.ts';
+import { MAX_INBOXES, MAX_QUEUE, RATE_BURST, MAX_FRAME, MAX_BODY, MAX_INBOX_BYTES, MAX_TOTAL_QUEUE_BYTES, TTL_MS } from '../src/wire.ts';
 import { MemStore } from '../src/store.ts';
 
 async function setup() {
@@ -271,6 +271,27 @@ test('T13 queue full', async () => {
   } finally {
     s.teardown();
   }
+});
+
+test('T13b byte budget per inbox and in total (audit 2026-12-26): queue_full, freed by ack and sweep', async () => {
+  const st = new MemStore();
+  const a = Buffer.alloc(32, 1);
+  const b = Buffer.alloc(32, 2);
+  st._setBundleRaw(a, Buffer.from('x'));
+  st._setBundleRaw(b, Buffer.from('x'));
+  const body = Buffer.alloc(MAX_BODY);
+  const perInbox = Math.floor(MAX_INBOX_BYTES / MAX_BODY);
+  const mid = (n: number) => { const m = Buffer.alloc(16); m.writeUInt32BE(n, 12); return m; };
+  for (let i = 0; i < perInbox; i++) assert.equal(await st.enqueue(a, mid(i), body, 0), 'ok');
+  assert.equal(await st.enqueue(a, mid(9999), body, 0), 'full');
+  assert.equal(await st.enqueue(b, mid(1), Buffer.from('small'), 0), 'ok'); // another inbox is unaffected
+  assert.equal(st._queuedBytes(a), perInbox * MAX_BODY);
+  assert.equal(await st.ack(a, mid(0)), true);
+  assert.equal(await st.enqueue(a, mid(9999), body, 0), 'ok'); // ack frees room
+  await st.sweep(TTL_MS + 1);
+  assert.equal(st._queuedBytes(), 0); // expiry frees everything, counters back to zero
+  assert.equal(st._queuedBytes(a), 0);
+  assert.ok(MAX_TOTAL_QUEUE_BYTES >= MAX_INBOX_BYTES * 16 && MAX_TOTAL_QUEUE_BYTES <= 4 * 1024 ** 3);
 });
 
 test('T14 inbox limit busy, an existing inbox is still served', async () => {

@@ -482,7 +482,7 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
     }
     Dialog(onDismissRequest = onDismiss) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            val bitmap = remember(bytes) { decodeReceivedImage(bytes) }
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
@@ -494,6 +494,32 @@ private fun ImageViewerDialog(bytes: ByteArray, ttlSeconds: Int, onDismiss: () -
             Text("$remaining s", modifier = Modifier.padding(16.dp))
         }
     }
+}
+
+/** Longest side a received photo is decoded at (a phone screen needs no more). */
+private const val MAX_RECEIVED_IMAGE_SIDE = 2048
+
+/**
+ * Audit 2026-12-26 (2nd round): a received photo is attacker-controlled. Decoded at full size, a
+ * < 900 KB single-colour PNG of 30000 x 30000 px asks for ~3.6 GB and the app dies with an
+ * OutOfMemoryError (or "Canvas: trying to draw too large bitmap"), so any contact or group member
+ * could crash it. Read the dimensions first, subsample to at most [MAX_RECEIVED_IMAGE_SIDE], and
+ * treat any decoding failure, OOM included, as "no image".
+ */
+internal fun decodeReceivedImage(bytes: ByteArray): android.graphics.Bitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val w = bounds.outWidth
+    val h = bounds.outHeight
+    if (w <= 0 || h <= 0) {
+        null
+    } else {
+        var sample = 1
+        while (w / sample > MAX_RECEIVED_IMAGE_SIDE || h / sample > MAX_RECEIVED_IMAGE_SIDE) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+} catch (_: Throwable) {
+    null
 }
 
 /**

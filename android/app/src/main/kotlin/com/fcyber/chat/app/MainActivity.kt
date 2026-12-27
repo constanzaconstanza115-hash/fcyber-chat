@@ -783,11 +783,29 @@ class MainActivity : ComponentActivity() {
             // Owner 2026-11-28: a tapped invite link lands in `pendingDeepLink`. Once the session and
             // relay are ready (and onboarding is done), add that contact exactly like a scanned code:
             // on success jump to the chat list, on error surface it on the scan screen. Consumed once.
+            // Audit 2026-12-26 (2nd round): a link used to add the contact AND send them our name at
+            // once, with no question asked -- and the fcyberchat:// form can be fired by any web page
+            // or app, so a disguised link could make this phone introduce itself to a stranger. Now
+            // the user confirms first (scanning in-app is already a deliberate act and is unchanged).
             val deepLink = pendingDeepLink.value
-            LaunchedEffect(deepLink, session, relayState, needsOnboarding) {
+            var confirmedLink by remember { mutableStateOf<String?>(null) }
+            if (deepLink != null && confirmedLink != deepLink && session != null && !needsOnboarding) {
+                val alias = remember(deepLink) {
+                    QrWire.parseQr(deepLink)?.alias.orEmpty().filter { !it.isISOControl() }.take(40).ifBlank { "esta persona" }
+                }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { pendingDeepLink.value = null },
+                    title = { Text("¿Agregar contacto?") },
+                    text = { Text("Abriste un enlace de invitación de «$alias». Si lo agregas, le llega tu nombre y podrán escribirse. Agrégalo solo si sabes quién te lo mandó.") },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmedLink = deepLink }) { Text("Agregar") } },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingDeepLink.value = null }) { Text("Cancelar") } },
+                )
+            }
+            LaunchedEffect(deepLink, confirmedLink, session, relayState, needsOnboarding) {
                 val s = session
-                if (deepLink != null && s != null && relayState == RelayState.Ready && !needsOnboarding) {
+                if (deepLink != null && confirmedLink == deepLink && s != null && relayState == RelayState.Ready && !needsOnboarding) {
                     pendingDeepLink.value = null
+                    confirmedLink = null
                     val result = withContext(Dispatchers.IO) { s.addContactFromQr(deepLink) }
                     when (result) {
                         is AddContactResult.Ok -> {

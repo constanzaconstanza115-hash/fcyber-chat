@@ -4,7 +4,7 @@
 // `PgStore` (pgStore.ts) against Railway's Postgres. Ciphertext/bundle bytes only; no sender
 // address is ever part of this interface.
 import type { Buf } from '@chat/protocol';
-import { MAX_ACCOUNTS, MAX_INBOXES, MAX_QUEUE, TTL_MS } from './wire.ts';
+import { MAX_ACCOUNTS, MAX_INBOXES, MAX_INBOX_BYTES, MAX_QUEUE, MAX_TOTAL_QUEUE_BYTES, TTL_MS } from './wire.ts';
 
 export type EnqueueResult = 'ok' | 'duplicate' | 'full' | 'busy';
 export interface QueuedItem { mid: Buf; body: Buf; queuedAt: number }
@@ -35,6 +35,9 @@ export interface Store {
 export class MemStore implements Store {
   private bundles = new Map<string, Buf>();
   private queues = new Map<string, Map<string, { body: Buf; queuedAt: number }>>();
+  // Audit 2026-12-26: bytes queued per inbox and in total (see MAX_INBOX_BYTES in wire.ts).
+  private queueBytes = new Map<string, number>();
+  private totalBytes = 0;
   // since = when this binding is known to have started: the issue time of a certificate the client
   // showed back, else the moment it was first seen here. lastSeen drives eviction when the map is full.
   private accounts = new Map<string, { ik: Buf; since: number; lastSeen: number }>();
@@ -116,9 +119,27 @@ export class MemStore implements Store {
     if (!q) { q = new Map(); this.queues.set(k, q); }
     const mk = this.key(mid);
     if (q.has(mk)) return 'duplicate';
-    if (q.size >= MAX_QUEUE) return 'full';
+    const used = this.queueBytes.get(k) ?? 0;
+    if (q.size >= MAX_QUEUE || used + body.length > MAX_INBOX_BYTES || this.totalBytes + body.length > MAX_TOTAL_QUEUE_BYTES) {
+      if (q.size === 0) this.queues.delete(k);
+      return 'full';
+    }
     q.set(mk, { body: Buffer.from(body), queuedAt: now });
+    this.queueBytes.set(k, used + body.length);
+    this.totalBytes += body.length;
     return 'ok';
+  }
+
+  /** Bookkeeping for one removed item; drops the per-inbox counter when the queue empties. */
+  private released(k: string, n: number, emptied: boolean): void {
+    this.totalBytes = Math.max(0, this.totalBytes - n);
+    if (emptied) this.queueBytes.delete(k);
+    else this.queueBytes.set(k, Math.max(0, (this.queueBytes.get(k) ?? 0) - n));
+  }
+
+  /** TEST ONLY: bytes currently queued (total, or for one inbox). */
+  _queuedBytes(inboxId?: Uint8Array): number {
+    return inboxId ? (this.queueBytes.get(this.key(inboxId)) ?? 0) : this.totalBytes;
   }
 
   async ack(inboxId: Uint8Array, mid: Uint8Array): Promise<boolean> {
@@ -126,8 +147,11 @@ export class MemStore implements Store {
     const q = this.queues.get(k);
     if (!q) return false;
     const mk = this.key(mid);
-    if (!q.delete(mk)) return false;
+    const item = q.get(mk);
+    if (!item) return false;
+    q.delete(mk);
     if (q.size === 0) this.queues.delete(k);
+    this.released(k, item.body.length, q.size === 0);
     return true;
   }
 
@@ -141,9 +165,9 @@ export class MemStore implements Store {
     let dropped = 0;
     for (const [k, q] of [...this.queues]) {
       for (const [mk, v] of [...q]) {
-        if (now - v.queuedAt >= TTL_MS) { q.delete(mk); dropped++; }
+        if (now - v.queuedAt >= TTL_MS) { q.delete(mk); dropped++; this.released(k, v.body.length, q.size === 0); }
       }
-      if (q.size === 0) this.queues.delete(k);
+      if (q.size === 0) { this.queues.delete(k); this.queueBytes.delete(k); }
     }
     return dropped;
   }
