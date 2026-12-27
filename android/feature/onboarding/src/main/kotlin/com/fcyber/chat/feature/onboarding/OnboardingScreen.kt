@@ -7,14 +7,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.fcyber.chat.core.wire.Primitives
 
 /**
@@ -35,12 +44,17 @@ fun OnboardingScreen(
     consentAccepted: Boolean,
     onConsentAcceptedChange: (Boolean) -> Unit,
     onContinue: (alias: String, lang: String, consentVersion: String, consentText: String) -> Unit,
+    termsText: String,
+    privacyText: String,
     testBuild: Boolean = true,
 ) {
     fun t(key: OnboardingKey) = OnboardingStrings.t(lang, key)
     val cleanAlias = Primitives.normalizeAlias(alias)
     val aliasValid = Primitives.isValidAlias(cleanAlias)
-    val consentText = t(OnboardingKey.CONSENT_BODY)
+    // What gets hashed into the consent record: the summary AND the full texts actually accepted.
+    val consentText = consentRecordText(lang, termsText, privacyText)
+    var reading by remember { mutableStateOf<Pair<String, String>?>(null) }
+    reading?.let { (title, body) -> LegalTextDialog(lang, title, body) { reading = null } }
 
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -65,7 +79,11 @@ fun OnboardingScreen(
         )
 
         Text(t(OnboardingKey.CONSENT_TITLE))
-        Text(consentText)
+        Text(t(OnboardingKey.CONSENT_BODY))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { reading = t(OnboardingKey.READ_TERMS) to termsText }) { Text(t(OnboardingKey.READ_TERMS)) }
+            OutlinedButton(onClick = { reading = t(OnboardingKey.READ_PRIVACY) to privacyText }) { Text(t(OnboardingKey.READ_PRIVACY)) }
+        }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Checkbox(checked = consentAccepted, onCheckedChange = onConsentAcceptedChange)
             Text(t(OnboardingKey.CONSENT_ACCEPT))
@@ -80,5 +98,63 @@ fun OnboardingScreen(
     }
 }
 
-/** Bump when CONSENT_BODY's wording changes for either language -- forces re-acceptance. */
-const val CONSENT_VERSION = "v3"
+/**
+ * Bump when CONSENT_BODY or the Terms/Privacy texts change, in either language: `:app` compares the
+ * stored version with this one and shows [ReconsentDialog] to anyone who accepted an older one.
+ * v4 (2026-12-27): first full Terms of use + Privacy policy, checked against the code and servers.
+ */
+const val CONSENT_VERSION = "v4"
+
+/** The exact text a consent record stands for: summary + full Terms + full Privacy policy. */
+fun consentRecordText(lang: String, termsText: String, privacyText: String): String =
+    OnboardingStrings.t(lang, OnboardingKey.CONSENT_BODY) + "\n\n" + termsText + "\n\n" + privacyText
+
+/** A long legal text in a scrollable dialog. */
+@Composable
+fun LegalTextDialog(lang: String, title: String, body: String, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) { Text(body) } },
+        confirmButton = { TextButton(onClick = onClose) { Text(OnboardingStrings.t(lang, OnboardingKey.CLOSE)) } },
+    )
+}
+
+/**
+ * Shown over the app to someone who accepted an OLDER version of the terms (see [CONSENT_VERSION]).
+ * It cannot be dismissed: accept (recorded by `:app`) or exit the app.
+ */
+@Composable
+fun ReconsentDialog(
+    lang: String,
+    termsText: String,
+    privacyText: String,
+    onAccept: (consentVersion: String, consentText: String) -> Unit,
+    onExit: () -> Unit,
+) {
+    fun t(key: OnboardingKey) = OnboardingStrings.t(lang, key)
+    var reading by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val current = reading
+    if (current != null) {
+        LegalTextDialog(lang, current.first, current.second) { reading = null }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text(t(OnboardingKey.RECONSENT_TITLE)) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t(OnboardingKey.CONSENT_BODY))
+                TextButton(onClick = { reading = t(OnboardingKey.READ_TERMS) to termsText }) { Text(t(OnboardingKey.READ_TERMS)) }
+                TextButton(onClick = { reading = t(OnboardingKey.READ_PRIVACY) to privacyText }) { Text(t(OnboardingKey.READ_PRIVACY)) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onAccept(CONSENT_VERSION, consentRecordText(lang, termsText, privacyText)) }) {
+                Text(t(OnboardingKey.RECONSENT_ACCEPT))
+            }
+        },
+        dismissButton = { TextButton(onClick = onExit) { Text(t(OnboardingKey.RECONSENT_EXIT)) } },
+    )
+}

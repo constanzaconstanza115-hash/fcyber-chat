@@ -45,39 +45,94 @@ object SettingsStrings {
         SettingsKey.ACCENT_LABEL to "Accent color",
 
         SettingsKey.LEGAL_SECTION to "Legal & info",
-        SettingsKey.TERMS_TITLE to "Terms & consent",
+        SettingsKey.TERMS_TITLE to "Terms of use",
         SettingsKey.TERMS_BODY to
-            "By installing or using this app you accept these terms, and you confirm that you are " +
-                "18 years of age or older. This app is not intended for minors.\n\n" +
-                "The app deletes messages shortly after they are read and keeps no record of what " +
-                "was said. Because of that, FCyberSecurity LLC cannot see, recover, moderate, or " +
-                "provide as evidence anything sent or received through it, under any circumstance.\n\n" +
-                "You alone are responsible for everything you send, receive, and do with this app, " +
-                "and for who you choose to talk to. Do not use it for anything unlawful.\n\n" +
-                "The app is provided \"as is\", with no warranty that it is fit for any particular " +
-                "purpose. To the maximum extent the law allows, FCyberSecurity LLC accepts no " +
-                "liability for the use of the app or for any loss, damage, or legal consequence " +
-                "arising from that use.\n\n" +
-                "This app does not connect to emergency services (911 and similar). We may suspend " +
-                "or end the service; you may end it at any time by uninstalling the app.",
+            "Last updated: December 27, 2026 (v4). FCyber Chat is provided by FCYBERSECURITY LLC, " +
+                "New York, USA (\"we\").\n\n" +
+                "1. Acceptance and age. By installing or using the app you accept these terms and " +
+                "the Privacy policy. You must be 18 or older.\n\n" +
+                "2. The service. The app is free. We may change, pause or end the service, or any " +
+                "feature, at any time. It may stop working and messages may not arrive. It does " +
+                "not connect to emergency services (911 or similar).\n\n" +
+                "3. Your responsibility. You alone are responsible for what you send, receive and " +
+                "do with the app, and for who you talk to. Messages and calls are end-to-end " +
+                "encrypted, so we cannot see, moderate, recover or hand over their content.\n\n" +
+                "4. Prohibited use. Do not use the app for anything illegal, including: material " +
+                "that sexually exploits minors; threats, harassment or extortion; fraud or scams; " +
+                "spam; malware; or attacks on the service or on other people. If you receive such " +
+                "content, you can report it to the police (in the USA, child sexual abuse " +
+                "material can be reported to NCMEC at report.cybertip.org). You can also write " +
+                "to us.\n\n" +
+                "5. Export and sanctions. The app contains encryption. You must comply with the " +
+                "export control and sanctions laws of the USA and of your country. You may not " +
+                "use the app if you are on a US sanctions list, or for any purpose those laws " +
+                "prohibit.\n\n" +
+                "6. Free software. The app and its server are free software under the GNU AGPL " +
+                "v3. That license governs the code; these terms govern the use of our " +
+                "servers.\n\n" +
+                "7. No warranty. The app is provided \"as is\", without warranties of any kind. " +
+                "It has not had an independent security audit yet.\n\n" +
+                "8. Limitation of liability. To the maximum extent the law allows, FCYBERSECURITY " +
+                "LLC is not liable for any damage, loss or legal consequence arising from using, " +
+                "or not being able to use, the app.\n\n" +
+                "9. Voluntary payments. Support payments are voluntary and one-time. They give no " +
+                "extra features and are not tax deductible. If you were charged by mistake, write " +
+                "to us.\n\n" +
+                "10. Governing law. These terms are governed by the laws of the State of New " +
+                "York, USA, and its courts have jurisdiction, unless the law of your country " +
+                "requires otherwise.\n\n" +
+                "11. Changes. If we change these terms, the app will tell you and ask you to " +
+                "accept them again.\n\n" +
+                "Contact: soporte@fcybersecurity.com",
 
-        SettingsKey.PRIVACY_TITLE to "Privacy",
+        SettingsKey.PRIVACY_TITLE to "Privacy policy",
         SettingsKey.PRIVACY_BODY to
-            "We do not ask for your phone number, your real name, or access to your contacts. You " +
-                "sign in with an alias and connect with people through a QR code or link.\n\n" +
-                "Messages and calls are end-to-end encrypted: we cannot read or listen to them. " +
-                "Messages delete themselves after you open them. If the other phone is offline, " +
-                "the server holds the message only encrypted, in memory, for up to 1 hour.\n\n" +
-                "Message contents use a hybrid post-quantum key exchange; authentication and the " +
-                "network transport are still classical. This app has not had an independent " +
-                "security audit yet.\n\n" +
-                "Calls go through our own relay server, which can see the IP addresses of the " +
-                "people on the call while it lasts (never what is said). It keeps no log: when " +
-                "the call ends, nothing is saved. Messages go through Tor, so our server does " +
-                "not see your IP address.\n\n" +
-                "We do not sell, rent, or monetize your data -- we have no access to it. We do not " +
-                "use third-party advertising or tracking.\n\n" +
-                "If we ever change this policy, we will tell you inside the app.",
+            "Last updated: December 27, 2026 (v4). Responsible: FCYBERSECURITY LLC, New York, " +
+                "USA. Contact: soporte@fcybersecurity.com\n\n" +
+                "1. What we never ask for. No phone number, email, real name, account or " +
+                "password. The app does not read your contacts or your location. No ads, no " +
+                "analytics, no crash reporting and no Google services. We do not sell, rent or " +
+                "share data about you.\n\n" +
+                "2. What stays on your phone. Your alias, contacts, messages and encryption keys " +
+                "are kept only on your phone, in an encrypted database. Messages delete " +
+                "themselves after they are opened, on the timer you choose. There is no cloud " +
+                "backup: if you uninstall the app or lose your phone, everything is gone and " +
+                "cannot be recovered.\n\n" +
+                "3. Messages. Messages are end-to-end encrypted (Signal protocol plus a hybrid " +
+                "post-quantum key exchange). They reach our server only through the Tor network, " +
+                "so the server does not see your IP address and does not know who sent each " +
+                "message. The server is in the USA and keeps, only in memory (never on disk): a " +
+                "random identifier, your public keys, the time you last connected, and encrypted " +
+                "messages waiting for a phone that is offline, for up to 1 hour. A delivered " +
+                "message is deleted at once. The server writes no logs.\n\n" +
+                "4. Calls and video calls. Calls are end-to-end encrypted, but they cannot travel " +
+                "through Tor: they go through our own call server in Finland (hosted by " +
+                "Hetzner). While a call lasts, that server sees the IP address of each person on " +
+                "the call, so the people on the call do not see each other's IP. It never hears " +
+                "what is said and keeps no record of calls.\n\n" +
+                "5. Photos. Before sending, photos are compressed again, which removes hidden " +
+                "data such as the GPS location. Other files are sent as they are.\n\n" +
+                "6. Updates. The app checks for and downloads updates only through Tor.\n\n" +
+                "7. Our web pages. The page where you download the app or open an invitation " +
+                "link is hosted by Railway, and our website by Cloudflare. Like any website, they " +
+                "can see your IP address when you visit them. The invitation code goes after the " +
+                "\"#\" in the link, and browsers do not send that part to the server.\n\n" +
+                "8. Voluntary payments. They open a page in your browser. Stripe processes the " +
+                "card and sees your payment details. The payment is not linked to your chat: the " +
+                "app sends nothing about you.\n\n" +
+                "9. Requests from authorities. We only hand over information when the law " +
+                "requires it, and only what exists. We have no readable messages, names, phone " +
+                "numbers, contacts, or IP addresses of messages.\n\n" +
+                "10. Your rights. Because we cannot identify you, we cannot look up data about " +
+                "you. You control your data on your phone: deleting a contact or uninstalling the " +
+                "app deletes it. For any privacy question, write to us.\n\n" +
+                "11. Security. We protect and update the servers, but no system is perfect. Some " +
+                "parts, such as the network transport and calls, still use classical (not " +
+                "post-quantum) cryptography, and the app has not had an independent audit " +
+                "yet.\n\n" +
+                "12. Minors. The app is only for people 18 and older.\n\n" +
+                "13. Changes. If we change this policy, the app will tell you and ask you to " +
+                "accept it again.",
 
         SettingsKey.HELP_TITLE to "Help",
         SettingsKey.HELP_BODY to
@@ -130,42 +185,98 @@ object SettingsStrings {
         SettingsKey.ACCENT_LABEL to "Color de acento",
 
         SettingsKey.LEGAL_SECTION to "Legal e información",
-        SettingsKey.TERMS_TITLE to "Términos y consentimiento",
+        SettingsKey.TERMS_TITLE to "Términos de uso",
         SettingsKey.TERMS_BODY to
-            "Al instalar o usar esta app aceptás estos términos, y confirmás que tenés 18 años o " +
-                "más. Esta app no está destinada a menores de edad.\n\n" +
-                "La app borra los mensajes poco después de leerlos y no guarda registro de lo que " +
-                "se dijo. Por eso, FCyberSecurity LLC no puede ver, recuperar, moderar, ni " +
-                "entregar como prueba nada de lo que se envíe o reciba por ella, bajo ninguna " +
-                "circunstancia.\n\n" +
-                "Vos, y solo vos, sos responsable de todo lo que envíes, recibas y hagas con esta " +
-                "app, y de con quién decidas hablar. No la uses para nada ilegal.\n\n" +
-                "La app se ofrece \"tal como está\", sin garantía de que sirva para ningún " +
-                "propósito en particular. Hasta el máximo que permita la ley, FCyberSecurity LLC " +
-                "no asume ninguna responsabilidad por el uso de la app ni por ninguna pérdida, " +
-                "daño o consecuencia legal que resulte de ese uso.\n\n" +
-                "Esta app no conecta con servicios de emergencia (911 y similares). Podemos " +
-                "suspender o terminar el servicio; vos podés terminarlo cuando quieras " +
-                "desinstalando la app.",
+            "Última actualización: 27 de diciembre de 2026 (v4). FCyber Chat lo ofrece " +
+                "FCYBERSECURITY LLC, Nueva York, EE. UU. (\"nosotros\").\n\n" +
+                "1. Aceptación y edad. Al instalar o usar la app aceptas estos términos y la " +
+                "Política de privacidad. Debes tener 18 años o más.\n\n" +
+                "2. El servicio. La app es gratis. Podemos cambiar, pausar o terminar el " +
+                "servicio, o cualquier función, en cualquier momento. Puede dejar de funcionar y " +
+                "los mensajes pueden no llegar. No conecta con servicios de emergencia (911 o " +
+                "similares).\n\n" +
+                "3. Tu responsabilidad. Solo tú eres responsable de lo que envías, recibes y " +
+                "haces con la app, y de con quién hablas. Los mensajes y las llamadas van " +
+                "cifrados de extremo a extremo, así que no podemos ver, moderar, recuperar ni " +
+                "entregar su contenido.\n\n" +
+                "4. Uso prohibido. No uses la app para nada ilegal, por ejemplo: material de " +
+                "explotación sexual de menores; amenazas, acoso o extorsión; fraudes o estafas; " +
+                "spam; programas maliciosos; o ataques al servicio o a otras personas. Si recibes " +
+                "ese tipo de contenido, puedes denunciarlo a la policía (en EE. UU., el material " +
+                "de abuso sexual infantil se denuncia a NCMEC en report.cybertip.org). También " +
+                "puedes escribirnos.\n\n" +
+                "5. Exportación y sanciones. La app contiene cifrado. Debes cumplir las leyes de " +
+                "control de exportaciones y de sanciones de EE. UU. y de tu país. No puedes usar " +
+                "la app si estás en una lista de sanciones de EE. UU., ni para fines que esas " +
+                "leyes prohíban.\n\n" +
+                "6. Software libre. La app y su servidor son software libre bajo la licencia GNU " +
+                "AGPL v3. Esa licencia rige el código; estos términos rigen el uso de nuestros " +
+                "servidores.\n\n" +
+                "7. Sin garantía. La app se ofrece \"tal como está\", sin garantías de ningún " +
+                "tipo. Todavía no ha tenido una auditoría de seguridad independiente.\n\n" +
+                "8. Límite de responsabilidad. Hasta el máximo que permita la ley, FCYBERSECURITY " +
+                "LLC no responde por ningún daño, pérdida o consecuencia legal que resulte de " +
+                "usar la app, o de no poder usarla.\n\n" +
+                "9. Pagos voluntarios. Los pagos de apoyo son voluntarios y de una sola vez. No " +
+                "dan funciones extra y no son deducibles de impuestos. Si te cobraron por error, " +
+                "escríbenos.\n\n" +
+                "10. Ley aplicable. Estos términos se rigen por las leyes del Estado de Nueva " +
+                "York, EE. UU., y sus tribunales son los competentes, salvo que la ley de tu país " +
+                "exija otra cosa.\n\n" +
+                "11. Cambios. Si cambiamos estos términos, la app te avisará y te pedirá que los " +
+                "aceptes de nuevo.\n\n" +
+                "Contacto: soporte@fcybersecurity.com",
 
-        SettingsKey.PRIVACY_TITLE to "Privacidad",
+        SettingsKey.PRIVACY_TITLE to "Política de privacidad",
         SettingsKey.PRIVACY_BODY to
-            "No te pedimos número de teléfono, nombre real, ni acceso a tu agenda. Entrás con un " +
-                "alias y te conectás con la gente por un código QR o un link.\n\n" +
-                "Los mensajes y las llamadas van cifrados de extremo a extremo: no podemos leerlos " +
-                "ni escucharlos. Los mensajes se autodestruyen al abrirlos. Si el otro teléfono " +
-                "está apagado, el servidor guarda el mensaje solo cifrado, en memoria, hasta 1 " +
-                "hora.\n\n" +
-                "El contenido de los mensajes usa un intercambio de llaves poscuántico híbrido; la " +
-                "autenticación y el transporte de red siguen siendo clásicos. Esta app todavía no " +
-                "ha tenido una auditoría de seguridad independiente.\n\n" +
-                "Las llamadas pasan por nuestro servidor de relevo, que puede ver las direcciones " +
-                "IP de quienes están en la llamada mientras dura (nunca lo que se dice). No guarda " +
-                "ningún registro: al terminar la llamada no queda nada. Los mensajes van por " +
-                "Tor, así que nuestro servidor no ve tu dirección IP.\n\n" +
-                "No vendemos, rentamos ni monetizamos tus datos -- no tenemos acceso a ellos. No " +
-                "usamos publicidad ni rastreo de terceros.\n\n" +
-                "Si alguna vez cambiamos esta política, te lo avisaremos dentro de la app.",
+            "Última actualización: 27 de diciembre de 2026 (v4). Responsable: FCYBERSECURITY " +
+                "LLC, Nueva York, EE. UU. Contacto: soporte@fcybersecurity.com\n\n" +
+                "1. Lo que nunca pedimos. Ni número de teléfono, ni correo, ni nombre real, ni " +
+                "cuenta, ni contraseña. La app no lee tu agenda ni tu ubicación. Sin publicidad, " +
+                "sin analíticas, sin informes de fallos y sin servicios de Google. No vendemos, " +
+                "alquilamos ni compartimos datos tuyos.\n\n" +
+                "2. Lo que queda en tu teléfono. Tu alias, tus contactos, tus mensajes y tus " +
+                "llaves de cifrado se guardan solo en tu teléfono, en una base de datos cifrada. " +
+                "Los mensajes se borran solos después de abrirlos, en el tiempo que elijas. No " +
+                "hay copia en la nube: si desinstalas la app o pierdes el teléfono, todo se " +
+                "pierde y no se puede recuperar.\n\n" +
+                "3. Mensajes. Los mensajes van cifrados de extremo a extremo (protocolo Signal más " +
+                "un intercambio de llaves poscuántico híbrido). Llegan a nuestro servidor solo " +
+                "por la red Tor, así que el servidor no ve tu dirección IP ni sabe quién envió " +
+                "cada mensaje. El servidor está en EE. UU. y guarda, solo en memoria (nunca en " +
+                "disco): un identificador aleatorio, tus llaves públicas, la hora de tu última " +
+                "conexión y los mensajes cifrados que esperan a un teléfono apagado, hasta 1 " +
+                "hora. Un mensaje entregado se borra al instante. El servidor no escribe " +
+                "registros.\n\n" +
+                "4. Llamadas y videollamadas. Las llamadas van cifradas de extremo a extremo, pero " +
+                "no pueden viajar por Tor: pasan por nuestro propio servidor de llamadas en " +
+                "Finlandia (alojado en Hetzner). Mientras dura la llamada, ese servidor ve la " +
+                "dirección IP de cada participante, para que los participantes no vean la IP del " +
+                "otro. Nunca escucha lo que se dice y no guarda registro de las llamadas.\n\n" +
+                "5. Fotos. Antes de enviarlas, las fotos se vuelven a comprimir, lo que borra " +
+                "datos ocultos como la ubicación GPS. Los demás archivos se envían tal cual.\n\n" +
+                "6. Actualizaciones. La app busca y descarga las actualizaciones solo por Tor.\n\n" +
+                "7. Nuestras páginas web. La página donde descargas la app o abres un enlace de " +
+                "invitación está alojada en Railway, y nuestra web en Cloudflare. Como cualquier " +
+                "web, pueden ver tu dirección IP cuando las visitas. El código de invitación va " +
+                "después del \"#\" del enlace, y los navegadores no envían esa parte al " +
+                "servidor.\n\n" +
+                "8. Pagos voluntarios. Se abren en una página de tu navegador. Stripe procesa la " +
+                "tarjeta y ve los datos del pago. El pago no queda ligado a tu chat: la app no " +
+                "envía nada sobre ti.\n\n" +
+                "9. Pedidos de autoridades. Solo entregamos información cuando la ley lo exige, y " +
+                "solo la que existe. No tenemos mensajes legibles, nombres, teléfonos, contactos " +
+                "ni direcciones IP de los mensajes.\n\n" +
+                "10. Tus derechos. Como no podemos identificarte, no podemos buscar datos tuyos. " +
+                "Tú controlas tus datos en tu teléfono: al borrar un contacto o desinstalar la " +
+                "app, se borran. Para cualquier duda de privacidad, escríbenos.\n\n" +
+                "11. Seguridad. Protegemos y actualizamos los servidores, pero ningún sistema es " +
+                "perfecto. Algunas partes, como el transporte de red y las llamadas, todavía usan " +
+                "criptografía clásica (no poscuántica), y la app aún no ha tenido una auditoría " +
+                "independiente.\n\n" +
+                "12. Menores. La app es solo para personas de 18 años o más.\n\n" +
+                "13. Cambios. Si cambiamos esta política, la app te avisará y te pedirá que la " +
+                "aceptes de nuevo.",
 
         SettingsKey.HELP_TITLE to "Ayuda",
         SettingsKey.HELP_BODY to

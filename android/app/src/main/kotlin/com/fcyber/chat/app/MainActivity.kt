@@ -79,6 +79,10 @@ import com.fcyber.chat.feature.messaging.Preview
 import com.fcyber.chat.feature.onboarding.OnboardingKey
 import com.fcyber.chat.feature.onboarding.OnboardingScreen
 import com.fcyber.chat.feature.onboarding.OnboardingStrings
+import com.fcyber.chat.feature.onboarding.CONSENT_VERSION
+import com.fcyber.chat.feature.onboarding.ReconsentDialog
+import com.fcyber.chat.feature.settings.SettingsKey
+import com.fcyber.chat.feature.settings.SettingsStrings
 import com.fcyber.chat.feature.qr.MyQrScreen
 import com.fcyber.chat.feature.qr.ScanQrScreen
 import com.fcyber.chat.feature.settings.SettingsScreen
@@ -246,6 +250,8 @@ class MainActivity : ComponentActivity() {
             var updating by remember { mutableStateOf(false) }
             var updateError by remember { mutableStateOf<String?>(null) }
             var showLegalDialog by remember { mutableStateOf(false) }
+            // v4 (2026-12-27): someone who accepted an older version of the terms is asked again.
+            var needsReconsent by remember { mutableStateOf(false) }
 
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
@@ -688,6 +694,9 @@ class MainActivity : ComponentActivity() {
                         themeModeStr = profile.themeMode
                         accentStr = profile.accent
                         s.disappear.setTtl(profile.ttlSeconds)
+                        needsReconsent = withContext(Dispatchers.IO) {
+                            ConsentStore(s.stores.db).get()?.termsVersion != CONSENT_VERSION
+                        }
                         needsOnboarding = false
                     } else {
                         needsOnboarding = true
@@ -958,8 +967,28 @@ class MainActivity : ComponentActivity() {
                                     needsOnboarding = false
                                 }
                             },
+                            termsText = SettingsStrings.t(lang, SettingsKey.TERMS_BODY),
+                            privacyText = SettingsStrings.t(lang, SettingsKey.PRIVACY_BODY),
                         )
                     } else {
+                    if (needsReconsent) {
+                        ReconsentDialog(
+                            lang = lang,
+                            termsText = SettingsStrings.t(lang, SettingsKey.TERMS_BODY),
+                            privacyText = SettingsStrings.t(lang, SettingsKey.PRIVACY_BODY),
+                            onAccept = { version, text ->
+                                val s = session
+                                if (s != null) {
+                                    val now = System.currentTimeMillis()
+                                    coroutineScope.launch {
+                                        withContext(Dispatchers.IO) { ConsentStore(s.stores.db).record(version, text, now) }
+                                        needsReconsent = false
+                                    }
+                                }
+                            },
+                            onExit = { (context as? android.app.Activity)?.finish() },
+                        )
+                    }
                     if (showLegalDialog) {
                         AlertDialog(
                             onDismissRequest = { showLegalDialog = false },

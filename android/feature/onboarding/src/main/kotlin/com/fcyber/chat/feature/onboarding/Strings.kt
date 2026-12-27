@@ -9,6 +9,9 @@ enum class OnboardingKey {
     ALIAS_LABEL, ALIAS_HINT, ALIAS_ERROR,
     CONSENT_TITLE, CONSENT_BODY, CONSENT_ACCEPT,
     CONTINUE_BUTTON, TEST_BUILD_BANNER,
+    // v4 (2026-12-27): the full Terms + Privacy texts (owned by :feature:settings, passed in by :app)
+    // can be opened from here, and users who accepted an older version are asked again.
+    READ_TERMS, READ_PRIVACY, CLOSE, RECONSENT_TITLE, RECONSENT_ACCEPT, RECONSENT_EXIT,
 }
 
 object OnboardingStrings {
@@ -22,18 +25,21 @@ object OnboardingStrings {
         OnboardingKey.ALIAS_ERROR to "Use 1 to 32 characters (letters, numbers or emoji)",
         OnboardingKey.CONSENT_TITLE to "Before you continue",
         OnboardingKey.CONSENT_BODY to
-            "This app deletes messages shortly after they are read and keeps no record of what " +
-                "was said. Because of that, FCyberSecurity LLC cannot see, recover, moderate, or " +
-                "provide as evidence anything sent or received through this app, under any " +
-                "circumstance. YOU alone are fully responsible for everything you send, receive, " +
-                "or do using this app, and for who you choose to talk to. FCyberSecurity LLC " +
-                "provides this app \"as is\", makes no warranty about its fitness for any purpose, " +
-                "and disclaims all liability for how it is used or for any loss, damage, or legal " +
-                "consequence arising from that use, to the maximum extent the law allows. You also " +
-                "confirm that you are 18 years of age or older; this app is not intended for minors.",
-        OnboardingKey.CONSENT_ACCEPT to "I am 18 or older, and I have read and accept this",
+            "In short: messages and calls are end-to-end encrypted and we cannot see them. " +
+                "Messages travel through Tor; calls go through our server in Finland, which sees " +
+                "your IP address while the call lasts. We do not ask for your phone number, email " +
+                "or name, and we do not sell anything about you. You alone are responsible for how " +
+                "you use the app, it is provided \"as is\", and you must be 18 or older.\n\n" +
+                "Please read the full Terms of use and Privacy policy before accepting.",
+        OnboardingKey.CONSENT_ACCEPT to "I am 18 or older, and I have read and accept the Terms of use and the Privacy policy",
         OnboardingKey.CONTINUE_BUTTON to "Continue",
         OnboardingKey.TEST_BUILD_BANNER to "No independent security audit yet. You alone are responsible for what you send and receive.",
+        OnboardingKey.READ_TERMS to "Terms of use",
+        OnboardingKey.READ_PRIVACY to "Privacy policy",
+        OnboardingKey.CLOSE to "Close",
+        OnboardingKey.RECONSENT_TITLE to "We updated the Terms and the Privacy policy",
+        OnboardingKey.RECONSENT_ACCEPT to "I am 18 or older and I accept",
+        OnboardingKey.RECONSENT_EXIT to "Exit",
     )
 
     val es: Map<OnboardingKey, String> = mapOf(
@@ -46,19 +52,22 @@ object OnboardingStrings {
         OnboardingKey.ALIAS_ERROR to "Escribí entre 1 y 32 caracteres (letras, números o emojis)",
         OnboardingKey.CONSENT_TITLE to "Antes de continuar",
         OnboardingKey.CONSENT_BODY to
-            "Esta aplicación borra los mensajes poco después de leerlos y no guarda registro de " +
-                "lo que se dijo. Por eso, FCyberSecurity LLC no puede ver, recuperar, moderar, ni " +
-                "entregar como prueba nada de lo que se envíe o reciba por esta app, bajo ninguna " +
-                "circunstancia. TÚ, y solo tú, eres el único responsable de todo lo que envíes, " +
-                "recibas o hagas usando esta app, y de con quién decidas hablar. FCyberSecurity " +
-                "LLC ofrece esta app \"tal como está\", sin garantía de que sirva para ningún " +
-                "propósito en particular, y no asume ninguna responsabilidad por el uso que se le " +
-                "dé, ni por ninguna pérdida, daño o consecuencia legal que resulte de ese uso, " +
-                "hasta el máximo que permita la ley. También confirmás que tenés 18 años o más; " +
-                "esta app no está destinada a menores de edad.",
-        OnboardingKey.CONSENT_ACCEPT to "Tengo 18 años o más, y leí y acepto esto",
+            "En resumen: los mensajes y las llamadas van cifrados de extremo a extremo y no " +
+                "podemos verlos. Los mensajes viajan por Tor; las llamadas pasan por nuestro " +
+                "servidor en Finlandia, que ve tu dirección IP mientras dura la llamada. No te " +
+                "pedimos teléfono, correo ni nombre, y no vendemos nada sobre ti. Solo tú eres " +
+                "responsable de cómo usas la app, se ofrece \"tal como está\" y debes tener 18 años " +
+                "o más.\n\n" +
+                "Lee los Términos de uso y la Política de privacidad completos antes de aceptar.",
+        OnboardingKey.CONSENT_ACCEPT to "Tengo 18 años o más, y leí y acepto los Términos de uso y la Política de privacidad",
         OnboardingKey.CONTINUE_BUTTON to "Continuar",
         OnboardingKey.TEST_BUILD_BANNER to "Todavía sin auditoría de seguridad independiente. Tú, y solo tú, eres responsable de lo que envíes y recibas.",
+        OnboardingKey.READ_TERMS to "Términos de uso",
+        OnboardingKey.READ_PRIVACY to "Política de privacidad",
+        OnboardingKey.CLOSE to "Cerrar",
+        OnboardingKey.RECONSENT_TITLE to "Actualizamos los Términos y la Política de privacidad",
+        OnboardingKey.RECONSENT_ACCEPT to "Tengo 18 años o más y acepto",
+        OnboardingKey.RECONSENT_EXIT to "Salir",
     )
 
     fun t(lang: String, key: OnboardingKey): String = (if (lang == "es") es else en)[key]!!
