@@ -22,8 +22,35 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
+// Owner 2026-12-27: no downloads from North Korea (US sanctions; the one country with no general
+// license found for communications software -- see the legal notes). Its whole official IPv4
+// allocation is APNIC's 175.45.176.0/22 (Star JV, AS131279). The address is only compared here,
+// in memory, never stored or logged. Anyone can still get around it with a VPN or Tor; this is the
+// reasonable, good-faith measure, not a guarantee.
+function clientIp(req) {
+  const real = req.headers['x-real-ip'];
+  const fwd = req.headers['x-forwarded-for'];
+  const ip = (typeof real === 'string' && real) || (typeof fwd === 'string' && fwd.split(',').pop().trim()) || req.socket.remoteAddress || '';
+  return ip.replace(/^::ffff:/, '');
+}
+
+export function isBlockedRegion(ip) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return false;
+  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return a === 175 && b === 45 && c >= 176 && c <= 179; // 175.45.176.0/22
+}
+
+const BLOCKED_BODY = 'This download is not available in your region (US sanctions).\n' +
+  'Esta descarga no está disponible en tu región (sanciones de EE. UU.).\n';
+
 const server = http.createServer((req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  if (isBlockedRegion(clientIp(req))) {
+    res.writeHead(451, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(BLOCKED_BODY);
+    return;
+  }
   const reqPath = decodeURIComponent(req.url.split('?')[0]);
 
   // Owner 2026-11-28: Android App Links verification. The OS fetches this to confirm the app owns
