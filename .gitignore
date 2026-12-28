@@ -35,3 +35,7 @@ distrib/public/*.apk
 
 # Update-manifest signing keys (PRIVATE) -- never commit
 release-signing/
+
+# Rebuilt Tor package (6.5 MB, over the repo's 1 MB limit). Kept on the build PC only; rebuild
+# it with android/third_party/TOR_ARTI_REBUILD.md. Its sha256 is pinned in gradle/verification-metadata.xml.
+android/third_party/maven/**/*.aar

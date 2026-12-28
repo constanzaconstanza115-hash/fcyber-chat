@@ -1123,19 +1123,40 @@ class ChatSession(context: Context) {
     fun keyChangedContacts(): Set<String> = stores.keyChanges.all()
 
     /**
-     * The owner accepts a contact's NEW security key (they reinstalled or changed phones). Their
-     * current bundle is fetched by that key and accepted only if it really is theirs (same uuid,
-     * same key, both hybrid signatures valid); then it replaces the pinned keys and the old sessions
-     * are dropped. Returns false if it could not be done right now (no connection / not verifiable).
+     * Audit 11 (2026-12-28, owner: "sí hazlo con el QR"): a changed key is accepted ONLY by scanning
+     * the contact's QR (or opening their link) again. Before, "Accept new key" trusted whatever the
+     * relay served for the new key -- and the relay also issues sender certificates, so whoever ran
+     * the relay could pose as a contact with their own key and be accepted with one tap. The QR pins
+     * the identity key and PQ key hash directly, so the relay cannot fake it.
+     *
+     * Results: [KeyCheck.Accepted] (QR shows a new key: pinned), [KeyCheck.Unchanged] (QR shows the
+     * key we already had: the change notice did NOT come from their phone -- dismissed, old key kept),
+     * or [KeyCheck.Failed] with a scanErrorLabel reason.
      */
-    suspend fun acceptNewKey(peer: String): Boolean {
-        val newIk = stores.keyChanges.get(peer) ?: return false
-        val frame = try { relay.getBundle(sha256(newIk)) } catch (_: Exception) { return false }
-        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle ?: return false
-        val bundle = BundleWire.parseBundle(bundleBytes) ?: return false
-        if (bundle.fields.uuid != peer || !bundle.fields.ik.contentEquals(newIk)) return false
-        if (verifyHybridBundle(bundle, pinned = null) !is VerifyResult.Ok) return false
-        val old = stores.contacts.get(peer) ?: return false
+    sealed class KeyCheck {
+        data object Accepted : KeyCheck()
+        data object Unchanged : KeyCheck()
+        data class Failed(val reason: String) : KeyCheck()
+    }
+
+    suspend fun acceptNewKeyFromQr(peer: String, qrText: String): KeyCheck {
+        if (stores.keyChanges.get(peer) == null) return KeyCheck.Failed("no_key_change")
+        val old = stores.contacts.get(peer) ?: return KeyCheck.Failed("no_key_change")
+        val payload = QrWire.parseQr(qrText) ?: return KeyCheck.Failed("bad_qr")
+        if (old.pinnedIk != null && payload.ik.contentEquals(old.pinnedIk)) {
+            // Their real QR still carries the key we trust: the "key changed" message was not theirs.
+            stores.keyChanges.remove(peer)
+            onContactAdded(peer)
+            return KeyCheck.Unchanged
+        }
+        val frame = try { relay.getBundle(payload.inbox) } catch (_: Exception) { return KeyCheck.Failed("network_error") }
+        val bundleBytes = (frame as? ServerFrame.Bundle)?.bundle
+            ?: return KeyCheck.Failed((frame as? ServerFrame.Error)?.reason ?: "not_found")
+        val bundle = BundleWire.parseBundle(bundleBytes) ?: return KeyCheck.Failed("bad_bundle")
+        QrWire.checkBundleAgainstQr(payload, bundle)?.takeIf { it != "qr_hash_mismatch" }?.let { return KeyCheck.Failed(it) }
+        if (bundle.fields.uuid != peer) return KeyCheck.Failed("qr_other_person")
+        val v = verifyHybridBundle(bundle, pinned = null)
+        if (v !is VerifyResult.Ok) return KeyCheck.Failed((v as VerifyResult.Fail).reason)
         stores.contacts.upsert(
             Contact(peer, old.alias, old.nickname, bundle.fields.ik, bundle.fields.pqik, bundle.fields.iat, old.isContact),
         )
@@ -1145,7 +1166,7 @@ class ChatSession(context: Context) {
         }
         stores.keyChanges.remove(peer)
         onContactAdded(peer)
-        return true
+        return KeyCheck.Accepted
     }
 
     private val outboxMutex = Mutex() // only one whole-outbox flush at a time
@@ -1574,6 +1595,12 @@ class ChatSession(context: Context) {
         )
         if (!ok) return
         val existing = stores.groups.get(rec.groupId)
+        // Audit 11 (2026-12-28): a group's admin never changes (there is no hand-over feature). Before
+        // this, ANY contact who knew the group id (every member does) could sign a roster naming
+        // THEMSELVES admin with a higher epoch: it was saved, so they took the group over (renamed it,
+        // chose who our group messages fan out to, and a huge epoch locked the real admin out for good)
+        // -- even a group WE created. A roster from a different admin for a group we hold is now ignored.
+        if (existing != null && existing.adminUuid != rec.adminUuid) return
         if (existing != null && rec.epoch < existing.epoch) return // stale: never moves us backwards
         // If we voluntarily left this group, we hold a leave tombstone (VERSION 5). It guards against a
         // stale or in-flight roster resurrecting the group before the admin processes our leave.

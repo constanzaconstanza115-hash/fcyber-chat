@@ -240,6 +240,8 @@ class MainActivity : ComponentActivity() {
             var needsOnboarding by remember { mutableStateOf(false) }
             var consentAccepted by remember { mutableStateOf(false) }
             var currentPeer by rememberSaveable { mutableStateOf<String?>(null) }
+            // Audit 11: the contact whose changed key is being confirmed by scanning their QR ("rekey" screen).
+            var keyScanPeer by rememberSaveable { mutableStateOf<String?>(null) }
             var draft by rememberSaveable { mutableStateOf("") }
             var quotingMid by rememberSaveable { mutableStateOf<String?>(null) }
             var disappearTick by remember { mutableStateOf(0) }
@@ -782,7 +784,9 @@ class MainActivity : ComponentActivity() {
                 "qr_ik_mismatch", "qr_pq_mismatch", "qr_hash_mismatch" -> "El código no coincide con los datos reales de esa persona"
                 "not_found" -> "No se encontró a esa persona en el servidor (puede que no haya abierto la app todavía)"
                 "bad_bundle" -> "Los datos recibidos del servidor están dañados"
-                "identity_mismatch" -> "¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron -- podría ser un ataque"
+                "identity_mismatch" -> "¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron. Si cambió de teléfono, abre su chat y toca \"Escanear su QR\""
+                "qr_other_person" -> "Ese QR es de otra persona, no de este contacto"
+                "no_key_change" -> "Ya no hay ninguna llave nueva pendiente para este contacto"
                 "rollback", "expired", "not_yet_valid", "bad_signature" -> "No se pudo verificar la identidad de esa persona de forma segura"
                 "not_connected" -> "Todavía no estás conectado al servidor, espera un momento"
                 "network_error" -> "No hay conexión a internet. Conéctate y volvé a escanear el código."
@@ -1043,6 +1047,7 @@ class MainActivity : ComponentActivity() {
                                                 "scan" -> "Agregar contacto"
                                                 "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
                                                 "managegroup" -> if (lang == "es") "Administrar grupo" else "Manage group"
+                                                "rekey" -> if (lang == "es") "Confirmar llave nueva" else "Confirm new key"
                                                 "conversation" -> contacts.firstOrNull { it.peerUuid == currentPeer }?.alias ?: "Chat"
                                                 else -> "FCyber Chat"
                                             },
@@ -1051,7 +1056,7 @@ class MainActivity : ComponentActivity() {
                                     navigationIcon = {
                                         if (screen != "home") {
                                             // Managing a group backs out to its conversation, not all the way home.
-                                            IconButton(onClick = { screen = if (screen == "managegroup") "conversation" else "home" }) {
+                                            IconButton(onClick = { screen = if (screen == "managegroup" || screen == "rekey") "conversation" else "home" }) {
                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
                                             }
                                         }
@@ -1354,6 +1359,51 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            "rekey" -> {
+                                val s = session
+                                val peer = keyScanPeer
+                                if (s == null || peer == null) {
+                                    Text(if (lang == "es") "Todavía no hay conexión" else "Not connected yet", modifier = Modifier.padding(24.dp))
+                                } else {
+                                    val name = contacts.firstOrNull { it.peerUuid == peer }?.alias ?: ""
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Text(
+                                            if (lang == "es") "Escanea el QR de $name en persona (o pega el link que te mandó por otro medio). Así la app comprueba que la llave nueva es de verdad suya."
+                                            else "Scan $name's QR in person (or paste the link they sent you another way). That way the app checks the new key really is theirs.",
+                                            modifier = Modifier.padding(16.dp),
+                                        )
+                                        key(scanAttempt) {
+                                            ScanQrScreen(
+                                                lang = lang,
+                                                errorText = scanError,
+                                                onResult = { text ->
+                                                    coroutineScope.launch {
+                                                        val r = withContext(Dispatchers.IO) {
+                                                            runCatching { s.acceptNewKeyFromQr(peer, text) }.getOrDefault(ChatSession.KeyCheck.Failed("network_error"))
+                                                        }
+                                                        when (r) {
+                                                            is ChatSession.KeyCheck.Failed -> {
+                                                                scanError = scanErrorLabel(r.reason)
+                                                                scanAttempt += 1
+                                                            }
+                                                            else -> {
+                                                                withContext(Dispatchers.IO) { reloadContacts(s) }
+                                                                if (r is ChatSession.KeyCheck.Unchanged) {
+                                                                    mediaError = if (lang == "es") "Su QR tiene la misma llave de siempre: el aviso no venía de su teléfono. Se mantiene la llave anterior."
+                                                                    else "Their QR has the same key as always: the notice did not come from their phone. The old key is kept."
+                                                                }
+                                                                keyScanPeer = null
+                                                                currentPeer = peer
+                                                                screen = "conversation"
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             "newgroup" -> {
                                 val s = session
                                 if (s == null) {
@@ -1600,11 +1650,11 @@ class MainActivity : ComponentActivity() {
                                                 keyChangedName = if (!isGroupThread(peer) && contacts.firstOrNull { it.peerUuid == peer }?.keyChanged == true)
                                                     contacts.firstOrNull { it.peerUuid == peer }?.alias else null,
                                                 onAcceptNewKey = {
-                                                    coroutineScope.launch {
-                                                        val ok = runCatching { s.acceptNewKey(peer) }.getOrDefault(false)
-                                                        reloadContacts(s)
-                                                        if (!ok) mediaError = "No se pudo verificar la llave nueva ahora. Probá de nuevo con conexión."
-                                                    }
+                                                    // Audit 11: only by scanning their QR (the relay cannot fake it).
+                                                    keyScanPeer = peer
+                                                    scanError = null
+                                                    scanAttempt += 1
+                                                    screen = "rekey"
                                                 },
                                                 onBlockKeyChange = {
                                                     s.blockPeer(peer)

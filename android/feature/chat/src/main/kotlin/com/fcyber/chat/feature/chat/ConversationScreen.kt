@@ -248,15 +248,15 @@ fun ConversationScreen(
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
                     )
                     Text(
-                        if (lang == "es") "Puede ser que reinstaló la app o cambió de teléfono. Si no estás seguro, confirmalo en persona antes de aceptar. Hasta entonces sus mensajes nuevos no llegan."
-                        else "They may have reinstalled the app or changed phones. If unsure, confirm in person before accepting. Until then their new messages are not received.",
+                        if (lang == "es") "Puede ser que reinstaló la app o cambió de teléfono, o que alguien se hace pasar por esa persona. Para aceptarla, escanea su QR en persona o abre el link que te mande por otro medio. Hasta entonces sus mensajes nuevos no llegan."
+                        else "They may have reinstalled the app or changed phones, or someone may be posing as them. To accept it, scan their QR in person or open the link they send you another way. Until then their new messages are not received.",
                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onBlockKeyChange) { Text(if (lang == "es") "Bloquear" else "Block") }
-                        Button(onClick = onAcceptNewKey) { Text(if (lang == "es") "Aceptar nueva llave" else "Accept new key") }
+                        Button(onClick = onAcceptNewKey) { Text(if (lang == "es") "Escanear su QR" else "Scan their QR") }
                     }
                 }
             }

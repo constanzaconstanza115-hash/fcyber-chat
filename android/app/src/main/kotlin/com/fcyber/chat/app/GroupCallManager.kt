@@ -216,7 +216,10 @@ class GroupCallManager(
 
     /** A group-call record arrived from [from], already checked to be a member of [s].groupId. */
     fun onSignal(from: String, s: GroupCallWire.Signal) = onMain {
-        val sameCall = callId?.contentEquals(s.callId) == true
+        // Audit 12 (2026-12-28): the same call id AND the same group. The sender was checked to be a member of
+        // s.groupId only, so without this a member of ANOTHER group we share, who knew this call's id (say,
+        // removed from this group mid-call), could join this group's call.
+        val sameCall = callId?.contentEquals(s.callId) == true && groupId?.contentEquals(s.groupId) == true
         when (s.kind) {
             GroupCallWire.Kind.INVITE -> {
                 if (state == GroupCallUi.State.IDLE && !isBusyElsewhere()) {

@@ -202,9 +202,10 @@ class ChatForegroundService : Service() {
                     main.post {
                         when (signal.kind) {
                             CallWire.Kind.OFFER -> cm.onRemoteOffer(sender, signal.callId, signal.payload)
-                            CallWire.Kind.ANSWER -> cm.onRemoteAnswer(signal.callId, signal.payload)
-                            CallWire.Kind.ICE -> cm.onRemoteIce(signal.callId, signal.payload)
-                            CallWire.Kind.HANGUP, CallWire.Kind.BUSY -> cm.onRemoteHangup(signal.callId)
+                            // Audit 12: everything but a new offer must come from the person the call is with.
+                            CallWire.Kind.ANSWER -> if (cm.isCurrentPeer(sender)) cm.onRemoteAnswer(signal.callId, signal.payload)
+                            CallWire.Kind.ICE -> if (cm.isCurrentPeer(sender)) cm.onRemoteIce(signal.callId, signal.payload)
+                            CallWire.Kind.HANGUP, CallWire.Kind.BUSY -> if (cm.isCurrentPeer(sender)) cm.onRemoteHangup(signal.callId)
                         }
                     }
                 }

@@ -173,6 +173,13 @@ class CallManager(
     // The one call in flight. callId ties offer/answer/candidates/hangup together; peer is who we talk to.
     private var callId: ByteArray? = null
     private var peer: String? = null
+
+    /**
+     * Audit 12 (2026-12-28): answer/ICE/hangup are accepted only from the person this call is with.
+     * They were matched on the call id alone; the id is random and only ever sent to that person, so
+     * this is defence in depth, not a reachable hole.
+     */
+    fun isCurrentPeer(uuid: String): Boolean = peer == uuid
     private var state: CallState = CallState.IDLE
     // An incoming offer waiting for the user to Accept (we only build the PeerConnection on accept).
     private var pendingOfferSdp: String? = null

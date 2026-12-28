@@ -34,8 +34,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 105
-        versionName = "0.105.0-dev"
+        versionCode = 106
+        versionName = "0.106.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK
@@ -144,6 +144,14 @@ dependencies {
     // the Tor instance (needs a Context); tor-okhttp routes RelayClient's WebSocket through it.
     implementation(libs.tor)
     implementation(libs.tor.okhttp)
+    // Same Kotlin code as tor-android 0.2.1, native Tor rebuilt with Arti 2.9 (settings.gradle.kts).
+    configurations.configureEach {
+        resolutionStrategy.dependencySubstitution {
+            substitute(module("io.github.androidpoet:tor-android"))
+                .using(module("io.github.androidpoet:tor-android:0.2.1-arti0.49"))
+                .because("Arti 2.8/2.9 security fixes; upstream 0.2.1 ships Arti 2.7")
+        }
+    }
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
