@@ -24,8 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.zxing.common.BitMatrix
 
@@ -43,7 +42,7 @@ import com.google.zxing.common.BitMatrix
 fun MyQrScreen(qrText: String, lang: String, onChangeLink: (() -> Unit)? = null) {
     fun t(key: QrKey) = QrStrings.t(lang, key)
     val bitmap = remember(qrText) { QrCodec.encode(qrText).toBitmap().asImageBitmap() }
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     // Reset when the link itself changes (used by someone, or "Cambiar mi link").
     var copied by remember(qrText) { mutableStateOf(false) }
     var changed by remember { mutableStateOf(false) }
@@ -67,7 +66,7 @@ fun MyQrScreen(qrText: String, lang: String, onChangeLink: (() -> Unit)? = null)
         }
         OutlinedButton(
             onClick = {
-                clipboard.setText(AnnotatedString(qrText))
+                copySensitive(context, qrText)
                 copied = true
             },
             modifier = Modifier.fillMaxWidth(),
@@ -87,6 +86,22 @@ fun MyQrScreen(qrText: String, lang: String, onChangeLink: (() -> Unit)? = null)
             if (changed) Text(t(QrKey.LINK_CHANGED), style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+/**
+ * Audit 2026-12-27 (8th round): the invite link is a pass that adds you as a contact. Copied as a
+ * plain clip, Android 13+ showed it in the copy preview bubble and keyboards with a clipboard
+ * history (Gboard and others) kept it -- some sync that history to the cloud. Marked sensitive, the
+ * preview shows dots and keyboards that honor the flag do not store or suggest it.
+ * The string form of ClipDescription.EXTRA_IS_SENSITIVE works on API 31-32 too (keyboards read it).
+ */
+internal fun copySensitive(context: android.content.Context, text: String) {
+    val cm = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
+    val clip = android.content.ClipData.newPlainText("FCyber Chat", text)
+    clip.description.extras = android.os.PersistableBundle().apply {
+        putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    cm.setPrimaryClip(clip)
 }
 
 fun BitMatrix.toBitmap(): Bitmap {
