@@ -612,6 +612,28 @@ class MainActivity : ComponentActivity() {
                 if (granted) reallyStartRecording() else voiceError = tr("Se necesita permiso del micrófono para grabar una nota de voz", "Recording a voice note needs microphone permission")
             }
 
+            // Audit 2026-12-29: leaving the chat (back arrow or the phone's Back) while recording left the
+            // microphone on with nothing on screen, and at the time limit the note went to whichever chat
+            // was open then. Leaving the chat now cancels the recording; nothing is sent.
+            LaunchedEffect(screen, currentPeer) {
+                if (isRecordingVoice) {
+                    isRecordingVoice = false
+                    voiceRecorder.cancel()
+                }
+            }
+            // Same if the app leaves the screen (home button, screen off): the mic never keeps going unseen.
+            val recLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(recLifecycle) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+                    if (ev == androidx.lifecycle.Lifecycle.Event.ON_STOP && isRecordingVoice) {
+                        isRecordingVoice = false
+                        voiceRecorder.cancel()
+                    }
+                }
+                recLifecycle.lifecycle.addObserver(obs)
+                onDispose { recLifecycle.lifecycle.removeObserver(obs) }
+            }
+
             LaunchedEffect(isRecordingVoice) {
                 while (isRecordingVoice && recordingSecondsLeft > 0) {
                     delay(1000)
