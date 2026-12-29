@@ -1178,7 +1178,10 @@ class MainActivity : ComponentActivity() {
                                         )
                                     },
                                     navigationIcon = {
-                                        if (screen != "home") {
+                                        // Audit 2026-12-29: no back arrow while the account is going to the new phone.
+                                        val tState = session?.transfer?.collectAsState()?.value
+                                        val transferBusy = screen == "transfer_out" && (tState is ChatSession.Transfer.OutSending || tState is ChatSession.Transfer.OutNotifying || tState is ChatSession.Transfer.OutDone)
+                                        if (screen != "home" && !transferBusy) {
                                             // Managing a group backs out to its conversation, not all the way home.
                                             IconButton(onClick = { screen = if (screen == "managegroup" || screen == "rekey") "conversation" else "home" }) {
                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Atrás", "Back"))

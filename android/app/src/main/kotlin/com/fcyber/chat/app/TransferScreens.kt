@@ -73,6 +73,11 @@ fun TransferInScreen(session: ChatSession?, relayState: RelayState, lang: String
     val es = lang != "en"
     val state by (session?.transfer ?: remember { kotlinx.coroutines.flow.MutableStateFlow<ChatSession.Transfer>(ChatSession.Transfer.Idle) }).collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
+    // Audit 2026-12-29: the phone's Back button closed the app in the middle of receiving. While
+    // receiving it does nothing; otherwise it does what "Cancelar" does.
+    androidx.activity.compose.BackHandler {
+        if (state !is ChatSession.Transfer.InReceiving && state !is ChatSession.Transfer.InDone) onCancel()
+    }
     LaunchedEffect(session, relayState) {
         val s = session ?: return@LaunchedEffect
         if (relayState != RelayState.Ready || s.transfer.value !is ChatSession.Transfer.Idle) return@LaunchedEffect
@@ -149,6 +154,11 @@ fun TransferOutScreen(
     val state by (session?.transfer ?: remember { kotlinx.coroutines.flow.MutableStateFlow<ChatSession.Transfer>(ChatSession.Transfer.Idle) }).collectAsState()
     var step by remember { mutableStateOf("intro") }
     var understood by remember { mutableStateOf(false) }
+    // Audit 2026-12-29: while the account is going out (or is gone), the phone's Back button does nothing,
+    // so the person keeps seeing the progress and the final "Listo".
+    androidx.activity.compose.BackHandler(
+        enabled = state is ChatSession.Transfer.OutSending || state is ChatSession.Transfer.OutNotifying || state is ChatSession.Transfer.OutDone,
+    ) {}
     var scanError by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var finalConfirm by remember { mutableStateOf(false) }
