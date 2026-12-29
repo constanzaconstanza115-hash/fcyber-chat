@@ -178,6 +178,9 @@ class MainActivity : ComponentActivity() {
             }
 
             var lang by remember { mutableStateOf("es") }
+            // Audit 2026-12-29: ~75 screen texts here were Spanish only, even for people who chose English.
+            fun tr(es: String, en: String): String = if (lang == "es") es else en
+            androidx.compose.runtime.SideEffect { AppLang.set(applicationContext, lang) }
             var themeModeStr by remember { mutableStateOf("auto") }
             var accentStr by remember { mutableStateOf("teal") }
             var ttlSeconds by remember { mutableStateOf(30) }
@@ -192,6 +195,11 @@ class MainActivity : ComponentActivity() {
             // reasoning applies to voice notes (`isRecordingVoice`/`recordingSecondsLeft` don't
             // need this -- recording never leaves this Activity to another one).
             var screen by rememberSaveable { mutableStateOf("home") }
+            // Audit 2026-12-29: the phone's Back button closed the whole app from any inner screen (Settings,
+            // a chat...). It now does what the back arrow in the top bar does.
+            androidx.activity.compose.BackHandler(enabled = screen != "home") {
+                screen = if (screen == "managegroup" || screen == "rekey") "conversation" else "home"
+            }
             // All/Groups/Direct filter + its three-dot overflow menu for the chat list (owner
             // feedback 2026-11-23: the chip row distorted the screen; moved into the ⋮ menu).
             var chatFilter by rememberSaveable { mutableStateOf(ChatFilter.ALL) }
@@ -345,7 +353,7 @@ class MainActivity : ComponentActivity() {
             ) { granted ->
                 val a = pendingMicAction
                 pendingMicAction = null
-                if (granted) a?.invoke() else sendError = "Se necesita permiso del micrófono para la llamada"
+                if (granted) a?.invoke() else sendError = tr("Se necesita permiso del micrófono para la llamada", "The call needs microphone permission")
             }
             fun withMicPermission(action: () -> Unit) {
                 if (hasPerm(android.Manifest.permission.RECORD_AUDIO)) action()
@@ -381,8 +389,8 @@ class MainActivity : ComponentActivity() {
             // raw exception's own .message (technical, often long) -- ChatSession already
             // normalizes a connectivity failure to ChatError("network_error") before it gets here.
             fun friendlySendError(prefix: String, e: Throwable): String =
-                if (e.message == "network_error") "No hay conexión a internet. Conéctate y vuelve a intentarlo."
-                else "$prefix: ${e::class.simpleName}: ${e.message ?: "(sin mensaje)"}"
+                if (e.message == "network_error") tr("No hay conexión a internet. Conéctate y vuelve a intentarlo.", "No internet connection. Connect and try again.")
+                else "$prefix: ${e::class.simpleName}: ${e.message ?: tr("(sin mensaje)", "(no message)")}"
 
             var imageError by remember { mutableStateOf<String?>(null) }
 
@@ -425,7 +433,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             val compressed = ImageCodec.compress(context.contentResolver, uri, com.fcyber.chat.core.wire.InnerWire.MAX_IMAGE_BYTES)
                             if (compressed == null) {
-                                imageError = "No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)"
+                                imageError = tr("No se pudo preparar esa foto (el archivo puede estar dañado o no ser una imagen)", "That photo could not be prepared (the file may be damaged or not a picture)")
                             } else {
                                 // A group thread fans the photo out (B.7); a 1:1 thread sends over its single session.
                                 val gid = groupIdFromThreadKey(peer)
@@ -437,7 +445,7 @@ class MainActivity : ComponentActivity() {
                                 // are both confirmed working, a successful send says nothing at all.
                             }
                         } catch (e: Throwable) {
-                            imageError = friendlySendError("No se pudo enviar la foto", e)
+                            imageError = friendlySendError(tr("No se pudo enviar la foto", "Could not send the photo"), e)
                         } finally {
                             // Audit 2026-11-12: a photo taken with the camera was written to the
                             // cache dir and never deleted -- a plaintext copy of every photo sent.
@@ -491,10 +499,10 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { null } ?: "documento"
             fun sendMedia(isVideo: Boolean, bytes: ByteArray?, name: String, mime: String) {
                 val s = session; val peer = currentPeer
-                if (s == null || peer == null) { mediaError = "No hay una conversación abierta"; return }
-                if (bytes == null || bytes.isEmpty()) { mediaError = "No se pudo leer el archivo"; return }
+                if (s == null || peer == null) { mediaError = tr("No hay una conversación abierta", "No conversation is open"); return }
+                if (bytes == null || bytes.isEmpty()) { mediaError = tr("No se pudo leer el archivo", "Could not read the file"); return }
                 if (bytes.size > com.fcyber.chat.core.wire.InnerWire.MAX_FILE_BYTES) {
-                    mediaError = if (isVideo) "El video pesa más de 1,3 MB. Grábalo más corto (unos 20 segundos)." else "El documento pesa más de 1,3 MB, todavía no se puede enviar."
+                    mediaError = if (isVideo) tr("El video pesa más de 1,3 MB. Grábalo más corto (unos 20 segundos).", "The video is over 1.3 MB. Record a shorter one (about 20 seconds).") else tr("El documento pesa más de 1,3 MB, todavía no se puede enviar.", "The document is over 1.3 MB and cannot be sent yet.")
                     return
                 }
                 // Owner 2026-12-29: videos and pictures sent as files lose their hidden data (GPS location,
@@ -504,8 +512,8 @@ class MainActivity : ComponentActivity() {
                     is com.fcyber.chat.core.wire.MediaScrub.Result.Clean -> { sendName = r.name.ifEmpty { name }; r.bytes }
                     com.fcyber.chat.core.wire.MediaScrub.Result.NotMedia -> bytes
                     com.fcyber.chat.core.wire.MediaScrub.Result.Unsupported -> {
-                        mediaError = if (isVideo) "Este video no se puede limpiar de datos ocultos (como la ubicación), así que no se envió. Grábalo con el botón de video de la app."
-                        else "Esta foto o video puede llevar datos ocultos (como tu ubicación) y ese formato no se puede limpiar, así que no se envió. Para fotos, usa el botón de foto."
+                        mediaError = if (isVideo) tr("Este video no se puede limpiar de datos ocultos (como la ubicación), así que no se envió. Grábalo con el botón de video de la app.", "This video cannot be cleaned of hidden data (such as the location), so it was not sent. Record it with the app's video button.")
+                        else tr("Esta foto o video puede llevar datos ocultos (como tu ubicación) y ese formato no se puede limpiar, así que no se envió. Para fotos, usa el botón de foto.", "This photo or video may carry hidden data (such as your location) and its format cannot be cleaned, so it was not sent. For photos, use the photo button.")
                         return
                     }
                 }
@@ -514,7 +522,7 @@ class MainActivity : ComponentActivity() {
                     try {
                         if (isVideo) s.sendVideo(peer, clean) else s.sendFile(peer, sendName, mime, clean)
                     } catch (e: Throwable) {
-                        mediaError = friendlySendError(if (isVideo) "No se pudo enviar el video" else "No se pudo enviar el documento", e)
+                        mediaError = friendlySendError(if (isVideo) tr("No se pudo enviar el video", "Could not send the video") else "No se pudo enviar el documento", e)
                     }
                 }
             }
@@ -546,7 +554,7 @@ class MainActivity : ComponentActivity() {
                 val uri = result.data?.data
                 if (result.resultCode == android.app.Activity.RESULT_OK && uri != null && bytes != null) {
                     runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
-                        .onFailure { mediaError = "No se pudo guardar el documento" }
+                        .onFailure { mediaError = tr("No se pudo guardar el documento", "Could not save the document") }
                 }
             }
 
@@ -557,13 +565,13 @@ class MainActivity : ComponentActivity() {
 
             fun sendRecordedVoice(bytes: ByteArray?) {
                 if (bytes == null) {
-                    voiceError = "La nota de voz no se pudo grabar (salió vacía)"
+                    voiceError = tr("La nota de voz no se pudo grabar (salió vacía)", "The voice note could not be recorded (it was empty)")
                     return
                 }
                 val s = session
                 val peer = currentPeer
                 if (s == null || peer == null) {
-                    voiceError = "No se pudo enviar: no hay una conversación abierta todavía"
+                    voiceError = tr("No se pudo enviar: no hay una conversación abierta todavía", "Could not send: no conversation is open yet")
                     return
                 }
                 // Same reasoning as the photo path above: runs on the service's durable scope,
@@ -577,7 +585,7 @@ class MainActivity : ComponentActivity() {
                         // Same reasoning as the photo path: no more leftover "✓ enviada" text
                         // with no way to clear itself, now that this is confirmed working.
                     } catch (e: Throwable) {
-                        voiceError = friendlySendError("No se pudo enviar la nota de voz", e)
+                        voiceError = friendlySendError(tr("No se pudo enviar la nota de voz", "Could not send the voice note"), e)
                     }
                 }
             }
@@ -594,14 +602,14 @@ class MainActivity : ComponentActivity() {
                     })
                     isRecordingVoice = true
                 } catch (e: Exception) {
-                    voiceError = "No se pudo grabar: ${e.message ?: e.toString()}"
+                    voiceError = tr("No se pudo grabar: ${e.message ?: e.toString()}", "Could not record: ${e.message ?: e.toString()}")
                 }
             }
 
             val recordAudioPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
             ) { granted ->
-                if (granted) reallyStartRecording() else voiceError = "Se necesita permiso del micrófono para grabar una nota de voz"
+                if (granted) reallyStartRecording() else voiceError = tr("Se necesita permiso del micrófono para grabar una nota de voz", "Recording a voice note needs microphone permission")
             }
 
             LaunchedEffect(isRecordingVoice) {
@@ -684,7 +692,7 @@ class MainActivity : ComponentActivity() {
                             // Audit 2026-12-28 (slow emulator): this used to give up for good after 20 s,
                             // leaving the error on screen even when the session came up seconds later.
                             // Now the hint shows while it keeps waiting, and goes away once it is ready.
-                            if (km?.isDeviceLocked != true) startupError = "Está tardando más de lo normal en conectarse. Espera un momento; si no avanza, cierra la app por completo y ábrela de nuevo."
+                            if (km?.isDeviceLocked != true) startupError = tr("Está tardando más de lo normal en conectarse. Espera un momento; si no avanza, cierra la app por completo y ábrela de nuevo.", "Connecting is taking longer than usual. Wait a moment; if nothing happens, close the app completely and open it again.")
                             null
                         }
                     }
@@ -771,7 +779,7 @@ class MainActivity : ComponentActivity() {
                         updating = true
                         val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                         updating = false
-                        if (!ok) updateError = "No se pudo descargar la actualización -- toca Actualizar para intentar de nuevo"
+                        if (!ok) updateError = tr("No se pudo descargar la actualización -- toca Actualizar para intentar de nuevo", "Could not download the update -- tap Update to try again")
                     }
                 }
             }
@@ -820,25 +828,25 @@ class MainActivity : ComponentActivity() {
             // The relay is reached over Tor (ONION_RELAY_URL), whose first circuit takes ~10-25 s --
             // so show a plain "Conectando…" meanwhile (no need to expose the word "Tor" to the user).
             fun relayStatusLabel(): String = when (val st = relayState) {
-                RelayState.Disconnected -> "Conectando…"
-                RelayState.Connecting -> "Conectando…"
-                RelayState.Authenticating -> "Conectando… (casi listo)"
-                RelayState.Ready -> "Conectado"
-                is RelayState.Failed -> "Conectando…"
+                RelayState.Disconnected -> tr("Conectando…", "Connecting…")
+                RelayState.Connecting -> tr("Conectando…", "Connecting…")
+                RelayState.Authenticating -> tr("Conectando… (casi listo)", "Connecting… (almost ready)")
+                RelayState.Ready -> tr("Conectado", "Connected")
+                is RelayState.Failed -> tr("Conectando…", "Connecting…")
             }
 
             fun scanErrorLabel(reason: String): String = when (reason) {
-                "bad_qr" -> "Ese código no es de FCyber Chat"
-                "qr_ik_mismatch", "qr_pq_mismatch", "qr_hash_mismatch" -> "El código no coincide con los datos reales de esa persona"
-                "not_found" -> "No se encontró a esa persona en el servidor (puede que no haya abierto la app todavía)"
-                "bad_bundle" -> "Los datos recibidos del servidor están dañados"
-                "identity_mismatch" -> "¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron. Si cambió de teléfono, abre su chat y toca \"Escanear su QR\""
-                "qr_other_person" -> "Ese QR es de otra persona, no de este contacto"
-                "no_key_change" -> "Ya no hay ninguna llave nueva pendiente para este contacto"
-                "rollback", "expired", "not_yet_valid", "bad_signature" -> "No se pudo verificar la identidad de esa persona de forma segura"
-                "not_connected" -> "Todavía no estás conectado al servidor, espera un momento"
-                "network_error" -> "No hay conexión a internet. Conéctate y vuelve a escanear el código."
-                else -> "No se pudo agregar el contacto ($reason)"
+                "bad_qr" -> tr("Ese código no es de FCyber Chat", "That code is not from FCyber Chat")
+                "qr_ik_mismatch", "qr_pq_mismatch", "qr_hash_mismatch" -> tr("El código no coincide con los datos reales de esa persona", "The code does not match that person's real data")
+                "not_found" -> tr("No se encontró a esa persona en el servidor (puede que no haya abierto la app todavía)", "That person was not found on the server (they may not have opened the app yet)")
+                "bad_bundle" -> tr("Los datos recibidos del servidor están dañados", "The data received from the server is damaged")
+                "identity_mismatch" -> tr("¡Alerta! Esta persona ya era un contacto y sus llaves cambiaron. Si cambió de teléfono, abre su chat y toca \"Escanear su QR\"", "Warning! This person was already a contact and their keys changed. If they changed phones, open their chat and tap \"Scan their QR\"")
+                "qr_other_person" -> tr("Ese QR es de otra persona, no de este contacto", "That QR belongs to someone else, not this contact")
+                "no_key_change" -> tr("Ya no hay ninguna llave nueva pendiente para este contacto", "There is no pending new key for this contact anymore")
+                "rollback", "expired", "not_yet_valid", "bad_signature" -> tr("No se pudo verificar la identidad de esa persona de forma segura", "That person's identity could not be verified safely")
+                "not_connected" -> tr("Todavía no estás conectado al servidor, espera un momento", "You are not connected to the server yet, wait a moment")
+                "network_error" -> tr("No hay conexión a internet. Conéctate y vuelve a escanear el código.", "No internet connection. Connect and scan the code again.")
+                else -> tr("No se pudo agregar el contacto ($reason)", "Could not add the contact ($reason)")
             }
 
             // Owner 2026-11-28: a tapped invite link lands in `pendingDeepLink`. Once the session and
@@ -877,10 +885,10 @@ class MainActivity : ComponentActivity() {
                 }
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { pendingDeepLink.value = null },
-                    title = { Text("¿Agregar contacto?") },
-                    text = { Text("Abriste un enlace de invitación de «$alias». Si lo agregas, le llega tu nombre y podrán escribirse. Agrégalo solo si sabes quién te lo mandó.") },
-                    confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmedLink = deepLink }) { Text("Agregar") } },
-                    dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingDeepLink.value = null }) { Text("Cancelar") } },
+                    title = { Text(tr("¿Agregar contacto?", "Add contact?")) },
+                    text = { Text(tr("Abriste un enlace de invitación de «$alias». Si lo agregas, le llega tu nombre y podrán escribirse. Agrégalo solo si sabes quién te lo mandó.", "You opened an invitation link from “$alias”. If you add them, they get your name and you can write to each other. Add them only if you know who sent it.")) },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmedLink = deepLink }) { Text(tr("Agregar", "Add")) } },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingDeepLink.value = null }) { Text(tr("Cancelar", "Cancel")) } },
                 )
             }
             LaunchedEffect(deepLink, confirmedLink, session, relayState, needsOnboarding) {
@@ -925,9 +933,9 @@ class MainActivity : ComponentActivity() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             NeonIcons.Shield?.let { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp)) }
-                            Text("Actualización obligatoria", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+                            Text(tr("Actualización obligatoria", "Required update"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
                             Text(
-                                "Hay una versión nueva de FCyber Chat que es obligatoria. Actualizá para seguir usándola.",
+                                tr("Hay una versión nueva de FCyber Chat que es obligatoria. Actualizá para seguir usándola.", "There is a required new version of FCyber Chat. Update to keep using it."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 12.dp),
@@ -939,9 +947,9 @@ class MainActivity : ComponentActivity() {
                                     val info = updateInfo ?: withContext(Dispatchers.IO) { UpdateCheck.fetch() }?.also { updateInfo = it }
                                     val ok = info != null && withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                                     updating = false
-                                    if (!ok) updateError = "No se pudo descargar -- revisa tu conexión e intenta de nuevo"
+                                    if (!ok) updateError = tr("No se pudo descargar -- revisa tu conexión e intenta de nuevo", "Could not download -- check your connection and try again")
                                 }
-                            }) { Text(if (updating) "Descargando..." else "Actualizar") }
+                            }) { Text(if (updating) "Descargando..." else tr("Actualizar", "Update")) }
                             updateError?.let { Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp)) }
                         }
                         return@Surface
@@ -958,8 +966,9 @@ class MainActivity : ComponentActivity() {
                                 dialogWindow?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                             }
                             val gid = groupCallUi.groupId
-                            val gname = gid?.let { g -> session?.stores?.groups?.get(g)?.name } ?: "Grupo"
+                            val gname = gid?.let { g -> session?.stores?.groups?.get(g)?.name } ?: tr("Grupo", "Group")
                             GroupCallScreen(
+                                es = lang == "es",
                                 ui = groupCallUi,
                                 groupName = gname,
                                 nameOf = { u ->
@@ -1021,14 +1030,14 @@ class MainActivity : ComponentActivity() {
                         }
                     } else if (!profileLoaded) {
                         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-                            Text("Cargando...")
+                            Text(tr("Cargando...", "Loading..."))
                             // Real bug found 2026-11-09: a startup failure here used to set
                             // startupError but the text was only ever rendered on the home screen
                             // further down -- which is never reached if startup itself is what
                             // failed. Result: stuck on "Cargando..." forever with zero feedback
                             // (reported on a real S25; same build opened fine on an A33). Show it
                             // here too so a real failure is visible instead of silent.
-                            startupError?.let { Text("Error al iniciar: $it") }
+                            startupError?.let { Text(tr("Error al iniciar: $it", "Startup error: $it")) }
                         }
                     } else if (needsOnboarding && transferInActive) {
                         TransferInScreen(
@@ -1112,7 +1121,7 @@ class MainActivity : ComponentActivity() {
                             onDismissRequest = { showLegalDialog = false },
                             title = { Text("Aviso legal -- v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") },
                             text = { Text(OnboardingStrings.t(lang, OnboardingKey.CONSENT_BODY)) },
-                            confirmButton = { TextButton(onClick = { showLegalDialog = false }) { Text("Cerrar") } },
+                            confirmButton = { TextButton(onClick = { showLegalDialog = false }) { Text(tr("Cerrar", "Close")) } },
                         )
                     }
                     Scaffold(
@@ -1157,9 +1166,9 @@ class MainActivity : ComponentActivity() {
                                         } else Text(
                                             when (screen) {
                                                 "qr" -> "QR"
-                                                "settings" -> "Ajustes"
+                                                "settings" -> tr("Ajustes", "Settings")
                                                 "transfer_out" -> if (lang == "es") "Teléfono nuevo" else "New phone"
-                                                "scan" -> "Agregar contacto"
+                                                "scan" -> tr("Agregar contacto", "Add contact")
                                                 "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
                                                 "managegroup" -> if (lang == "es") "Administrar grupo" else "Manage group"
                                                 "rekey" -> if (lang == "es") "Confirmar llave nueva" else "Confirm new key"
@@ -1172,7 +1181,7 @@ class MainActivity : ComponentActivity() {
                                         if (screen != "home") {
                                             // Managing a group backs out to its conversation, not all the way home.
                                             IconButton(onClick = { screen = if (screen == "managegroup" || screen == "rekey") "conversation" else "home" }) {
-                                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
+                                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Atrás", "Back"))
                                             }
                                         }
                                     },
@@ -1181,7 +1190,7 @@ class MainActivity : ComponentActivity() {
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == true) {
                                             // Owner 2026-12-02: group VOICE call (neon, like the 1:1 buttons).
                                             currentPeer?.let { p ->
-                                                NeonTopButton(NeonIcons.Call, "📞", "Llamada grupal") {
+                                                NeonTopButton(NeonIcons.Call, "📞", tr("Llamada grupal", "Group call")) {
                                                     groupIdFromThreadKey(p)?.let { gid -> withMicPermission { ChatForegroundService.currentGroupCallManager?.start(gid) } }
                                                 }
                                             }
@@ -1195,7 +1204,7 @@ class MainActivity : ComponentActivity() {
                                             currentPeer?.let { p ->
                                                 // Owner 2026-12-02: same neon style as the call buttons.
                                                 NeonTopButton(NeonIcons.Videocam, "🎥", "Videollamada") { startCallWithPermission(p, video = true) }
-                                                NeonTopButton(NeonIcons.Call, "📞", "Llamar") { startCallWithPermission(p) }
+                                                NeonTopButton(NeonIcons.Call, "📞", tr("Llamar", "Call")) { startCallWithPermission(p) }
                                             }
                                         }
                                         // Chat-list three-dot menu (WhatsApp-style): All/Groups/Direct
@@ -1247,7 +1256,7 @@ class MainActivity : ComponentActivity() {
                                                 // moved out of the bottom bar into the three-dot menu).
                                                 DropdownMenuItem(
                                                     leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                                                    text = { Text("Ajustes") },
+                                                    text = { Text(tr("Ajustes", "Settings")) },
                                                     onClick = { chatMenuOpen = false; screen = "settings" },
                                                 )
                                             }
@@ -1294,7 +1303,7 @@ class MainActivity : ComponentActivity() {
                                     scanAttempt += 1
                                     qrTab = 1 // open the QR screen straight on the Escanear tab
                                     screen = "qr"
-                                }) { Icon(Icons.Filled.Add, contentDescription = "Agregar") }
+                                }) { Icon(Icons.Filled.Add, contentDescription = tr("Agregar", "Add")) }
                             }
                         },
                     ) { innerPadding ->
@@ -1303,20 +1312,20 @@ class MainActivity : ComponentActivity() {
                             Surface(color = androidx.compose.ui.graphics.Color(0xFF2E7D6B), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                                     Text(
-                                        "Ponle un apodo y, si quieres, su nombre completo (solo lo ves tú)",
+                                        tr("Ponle un apodo y, si quieres, su nombre completo (solo lo ves tú)", "Give them a nickname and, if you like, their full name (only you see it)"),
                                         color = androidx.compose.ui.graphics.Color.White,
                                         style = MaterialTheme.typography.labelMedium,
                                     )
                                     androidx.compose.material3.OutlinedTextField(
                                         value = renameDraft,
                                         onValueChange = { renameDraft = it },
-                                        label = { Text("Apodo") },
+                                        label = { Text(tr("Apodo", "Nickname")) },
                                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                                     )
                                     androidx.compose.material3.OutlinedTextField(
                                         value = renameFullDraft,
                                         onValueChange = { renameFullDraft = it },
-                                        label = { Text("Nombre completo (opcional)") },
+                                        label = { Text(tr("Nombre completo (opcional)", "Full name (optional)")) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                                     )
@@ -1337,8 +1346,8 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                             renamingPeer = null
-                                        }) { Text("Guardar") }
-                                        TextButton(onClick = { renamingPeer = null }) { Text("Después") }
+                                        }) { Text(tr("Guardar", "Save")) }
+                                        TextButton(onClick = { renamingPeer = null }) { Text(tr("Después", "Later")) }
                                     }
                                 }
                             }
@@ -1352,7 +1361,7 @@ class MainActivity : ComponentActivity() {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         Text(
-                                            if (updating) "Descargando la actualización..." else "Hay una versión nueva (${info.versionName}) -- la tuya está vieja",
+                                            if (updating) tr("Descargando la actualización...", "Downloading the update...") else tr("Hay una versión nueva (${info.versionName}) -- la tuya está vieja", "A new version is available (${info.versionName}) -- yours is out of date"),
                                             color = androidx.compose.ui.graphics.Color.White,
                                             modifier = Modifier.weight(1f),
                                             style = MaterialTheme.typography.labelMedium,
@@ -1363,9 +1372,9 @@ class MainActivity : ComponentActivity() {
                                             coroutineScope.launch {
                                                 val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                                                 updating = false
-                                                if (!ok) updateError = "No se pudo descargar -- revisa tu conexión e intenta de nuevo"
+                                                if (!ok) updateError = tr("No se pudo descargar -- revisa tu conexión e intenta de nuevo", "Could not download -- check your connection and try again")
                                             }
-                                        }) { Text("Actualizar") }
+                                        }) { Text(tr("Actualizar", "Update")) }
                                     }
                                     updateError?.let { Text(it, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall) }
                                 }
@@ -1450,7 +1459,7 @@ class MainActivity : ComponentActivity() {
                                                 },
                                             )
                                         } else {
-                                            Text("Generando tu QR...", modifier = Modifier.padding(24.dp))
+                                            Text(tr("Generando tu QR...", "Generating your QR..."), modifier = Modifier.padding(24.dp))
                                         }
                                     } else {
                                         key(scanAttempt) {
@@ -1533,7 +1542,7 @@ class MainActivity : ComponentActivity() {
                             "newgroup" -> {
                                 val s = session
                                 if (s == null) {
-                                    Text("Error: todavía no hay conexión", modifier = Modifier.padding(24.dp))
+                                    Text(tr("Error: todavía no hay conexión", "Error: not connected yet"), modifier = Modifier.padding(24.dp))
                                 } else {
                                     val options = contacts.filter { !it.isGroup }.map { GroupMemberOption(it.peerUuid, it.alias) }
                                     CreateGroupScreen(
@@ -1563,7 +1572,7 @@ class MainActivity : ComponentActivity() {
                                 val gid = peer?.let { groupIdFromThreadKey(it) }
                                 val group = gid?.let { s?.stores?.groups?.get(it) }
                                 if (s == null || gid == null || group == null) {
-                                    Text("Error: no hay grupo abierto", modifier = Modifier.padding(24.dp))
+                                    Text(tr("Error: no hay grupo abierto", "Error: no group is open"), modifier = Modifier.padding(24.dp))
                                 } else {
                                     // Recomputed on every reloadContacts (onGroupsChanged fires after add/remove),
                                     // since `contacts` is read below and is Compose state.
@@ -1596,7 +1605,7 @@ class MainActivity : ComponentActivity() {
                                                 try {
                                                     s.addMembers(gid, uuids)
                                                 } catch (e: Throwable) {
-                                                    sendError = friendlySendError("No se pudo agregar al grupo", e)
+                                                    sendError = friendlySendError(tr("No se pudo agregar al grupo", "Could not add to the group"), e)
                                                 }
                                             }
                                         },
@@ -1605,7 +1614,7 @@ class MainActivity : ComponentActivity() {
                                                 try {
                                                     s.removeMembers(gid, listOf(uuid))
                                                 } catch (e: Throwable) {
-                                                    sendError = friendlySendError("No se pudo quitar del grupo", e)
+                                                    sendError = friendlySendError(tr("No se pudo quitar del grupo", "Could not remove from the group"), e)
                                                 }
                                             }
                                         },
@@ -1614,7 +1623,7 @@ class MainActivity : ComponentActivity() {
                                                 try {
                                                     s.renameGroup(gid, newName)
                                                 } catch (e: Throwable) {
-                                                    sendError = friendlySendError("No se pudo renombrar el grupo", e)
+                                                    sendError = friendlySendError(tr("No se pudo renombrar el grupo", "Could not rename the group"), e)
                                                 }
                                             }
                                         },
@@ -1626,7 +1635,7 @@ class MainActivity : ComponentActivity() {
                                                 try {
                                                     s.deleteGroup(gid)
                                                 } catch (e: Throwable) {
-                                                    sendError = friendlySendError("No se pudo eliminar el grupo", e)
+                                                    sendError = friendlySendError(tr("No se pudo eliminar el grupo", "Could not delete the group"), e)
                                                 }
                                             }
                                             currentPeer = null
@@ -1649,7 +1658,7 @@ class MainActivity : ComponentActivity() {
                                                 try {
                                                     s.leaveGroup(gid)
                                                 } catch (e: Throwable) {
-                                                    sendError = friendlySendError("No se pudo salir del grupo", e)
+                                                    sendError = friendlySendError(tr("No se pudo salir del grupo", "Could not leave the group"), e)
                                                 }
                                             }
                                             currentPeer = null
@@ -1662,7 +1671,7 @@ class MainActivity : ComponentActivity() {
                                 val peer = currentPeer
                                 val s = session
                                 if (peer == null || s == null) {
-                                    Text("Error: no hay conversación abierta", modifier = Modifier.padding(24.dp))
+                                    Text(tr("Error: no hay conversación abierta", "Error: no conversation is open"), modifier = Modifier.padding(24.dp))
                                 } else {
                                     // Real bug found 2026-11-10 (reported: a voice note "se envió
                                     // pero no se escucha" -- arrived, but playing it produced no
@@ -1734,7 +1743,7 @@ class MainActivity : ComponentActivity() {
                                                         putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 0)
                                                         addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
-                                                    runCatching { recordVideoLauncher.launch(i) }.onFailure { mediaError = "No hay una app de cámara para grabar video" }
+                                                    runCatching { recordVideoLauncher.launch(i) }.onFailure { mediaError = tr("No hay una app de cámara para grabar video", "There is no camera app to record video") }
                                                 },
                                                 onOpenFileWith = { name, mime, bytes ->
                                                     runCatching {
@@ -1748,7 +1757,7 @@ class MainActivity : ComponentActivity() {
                                                         // Now the type comes from the cleaned name's extension, and installers are never opened.
                                                         val safeMime = openableMime(safe)
                                                         if (safeMime == null || looksLikeAndroidPackage(bytes)) {
-                                                            mediaError = "Por seguridad, FCyber Chat no abre instaladores de apps recibidos."
+                                                            mediaError = tr("Por seguridad, FCyber Chat no abre instaladores de apps recibidos.", "For safety, FCyber Chat does not open app installers it receives.")
                                                             return@runCatching
                                                         }
                                                         val f = java.io.File(context.cacheDir, "share-" + safe)
@@ -1766,8 +1775,8 @@ class MainActivity : ComponentActivity() {
                                                             setDataAndType(uri, safeMime)
                                                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                         }
-                                                        context.startActivity(android.content.Intent.createChooser(view, "Abrir con"))
-                                                    }.onFailure { mediaError = "No hay una app para abrir este documento" }
+                                                        context.startActivity(android.content.Intent.createChooser(view, tr("Abrir con", "Open with")))
+                                                    }.onFailure { mediaError = tr("No hay una app para abrir este documento", "There is no app to open this document") }
                                                 },
                                                 onSaveFile = { name, mime, bytes ->
                                                     pendingSave = bytes
@@ -1776,7 +1785,7 @@ class MainActivity : ComponentActivity() {
                                                         type = mime.ifBlank { "application/octet-stream" }
                                                         putExtra(android.content.Intent.EXTRA_TITLE, name)
                                                     }
-                                                    runCatching { saveFileLauncher.launch(i) }.onFailure { pendingSave = null; mediaError = "No se pudo abrir el selector para guardar" }
+                                                    runCatching { saveFileLauncher.launch(i) }.onFailure { pendingSave = null; mediaError = tr("No se pudo abrir el selector para guardar", "Could not open the save dialog") }
                                                 },
                                                 onReact = { mid, emoji ->
                                                     ChatForegroundService.launchDurable { runCatching { s.sendReaction(peer, mid, emoji) } }
@@ -1842,7 +1851,7 @@ class MainActivity : ComponentActivity() {
                                                                 if (gid != null) s.sendGroupText(gid, text.toByteArray(Charsets.UTF_8), quoteBytes)
                                                                 else s.sendText(peer, text.toByteArray(Charsets.UTF_8), quoteBytes)
                                                             } catch (e: Throwable) {
-                                                                sendError = friendlySendError("No se pudo enviar", e)
+                                                                sendError = friendlySendError(tr("No se pudo enviar", "Could not send"), e)
                                                             }
                                                         }
                                                     }
@@ -1911,7 +1920,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (mostrarAvisoInicio) {
                                         Text(
-                                            "Los mensajes se borran después de verse",
+                                            tr("Los mensajes se borran después de verse", "Messages are deleted after they are seen"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
@@ -1920,12 +1929,13 @@ class MainActivity : ComponentActivity() {
                                     }
                                     session?.let { s ->
                                         MessageRequestsSection(
+                                            lang = lang,
                                             requests = requests,
                                             onAccept = { peer ->
                                                 coroutineScope.launch {
                                                     val ok = runCatching { s.acceptRequest(peer) }.getOrDefault(false)
                                                     if (ok) reloadContacts(s)
-                                                    else android.widget.Toast.makeText(this@MainActivity, "No se pudo aceptar ahora. Revisa la conexión e inténtalo de nuevo.", android.widget.Toast.LENGTH_LONG).show()
+                                                    else android.widget.Toast.makeText(this@MainActivity, tr("No se pudo aceptar ahora. Revisa la conexión e inténtalo de nuevo.", "Could not accept right now. Check the connection and try again."), android.widget.Toast.LENGTH_LONG).show()
                                                 }
                                             },
                                             onReject = { peer -> s.rejectRequest(peer) },
@@ -1934,7 +1944,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     if (contacts.isEmpty()) {
                                         Column(modifier = Modifier.padding(24.dp)) {
-                                            Text("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.")
+                                            Text(tr("Todavía no tienes contactos. Toca \"Agregar\" y escanea el QR de alguien.", "You have no contacts yet. Tap \"Add\" and scan someone's QR."))
                                         }
                                     } else {
                                         ChatListScreen(
@@ -1964,7 +1974,7 @@ class MainActivity : ComponentActivity() {
                                     // Owner asked 2026-11-09 to hide the connection-status line while
                                     // they're the only one testing, to see the clean screen -- the
                                     // startup error stays visible (real failures, not cosmetic).
-                                    startupError?.let { Text("Error al iniciar: $it") }
+                                    startupError?.let { Text(tr("Error al iniciar: $it", "Startup error: $it")) }
                                 }
                             }
                         }
@@ -1985,36 +1995,38 @@ class MainActivity : ComponentActivity() {
  */
 @androidx.compose.runtime.Composable
 private fun MessageRequestsSection(
+    lang: String,
     requests: List<MessageRequestStore.Request>,
     onAccept: (String) -> Unit,
     onReject: (String) -> Unit,
     onBlock: (String) -> Unit,
 ) {
     if (requests.isEmpty()) return
+    fun tr(es: String, en: String): String = if (lang == "es") es else en
     var open by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(
-                "Solicitudes de mensaje (${requests.size})" + if (open) "" else " · tocar para ver",
+                tr("Solicitudes de mensaje (${requests.size})", "Message requests (${requests.size})") + if (open) "" else " · tocar para ver",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp),
             )
             if (open) {
                 Text(
-                    "Personas que no son tus contactos y usaron un link viejo o ya usado. El nombre lo escribieron ellas. Si aceptas, tendrán que escribirte de nuevo.",
+                    tr("Personas que no son tus contactos y usaron un link viejo o ya usado. El nombre lo escribieron ellas. Si aceptas, tendrán que escribirte de nuevo.", "People who are not your contacts and used an old or already-used link. They wrote the name themselves. If you accept, they will have to write to you again."),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
                 for (r in requests) {
-                    val name = r.alias ?: ("Sin nombre · " + r.uuid.take(4) + "…" + r.uuid.takeLast(4))
+                    val name = r.alias ?: (tr("Sin nombre", "No name") + " · " + r.uuid.take(4) + "…" + r.uuid.takeLast(4))
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Text(name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onTertiaryContainer)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onAccept(r.uuid) }) { Text("Aceptar") }
-                            TextButton(onClick = { onReject(r.uuid) }) { Text("Rechazar") }
-                            TextButton(onClick = { onBlock(r.uuid) }) { Text("Bloquear") }
+                            Button(onClick = { onAccept(r.uuid) }) { Text(tr("Aceptar", "Accept")) }
+                            TextButton(onClick = { onReject(r.uuid) }) { Text(tr("Rechazar", "Reject")) }
+                            TextButton(onClick = { onBlock(r.uuid) }) { Text(tr("Bloquear", "Block")) }
                         }
                     }
                 }

@@ -146,6 +146,7 @@ fun ConversationScreen(
     var reactingTo by remember { mutableStateOf<String?>(null) }
     viewingFile?.let { (mid, body) ->
         FileViewerDialog(
+            lang = lang,
             body = body,
             onOpenWith = onOpenFileWith,
             onSave = onSaveFile,
@@ -633,6 +634,7 @@ private fun ReactionPickerDialog(onPick: (String) -> Unit, onDismiss: () -> Unit
  */
 @Composable
 private fun FileViewerDialog(
+    lang: String,
     body: ByteArray,
     onOpenWith: (String, String, ByteArray) -> Unit,
     onSave: (String, String, ByteArray) -> Unit,
@@ -643,23 +645,23 @@ private fun FileViewerDialog(
         androidx.compose.material3.Surface(shape = RoundedCornerShape(24.dp), color = androidx.compose.material3.MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (f == null) {
-                    Text("No se pudo leer el documento")
+                    Text(if (lang == "es") "No se pudo leer el documento" else "The document could not be read")
                 } else {
                     val name = com.fcyber.chat.core.wire.FileWire.safeName(f.name)
                     Text("📄", fontSize = androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp))
                     Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                     Text("%.1f KB".format(f.bytes.size / 1024.0), style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
                     Text(
-                        "Se borra de FCyber cuando cierres esto. Si lo guardás o lo abrís con otra app, esa copia queda en tu teléfono.",
+                        if (lang == "es") "Se borra de FCyber cuando cierres esto. Si lo guardas o lo abres con otra app, esa copia queda en tu teléfono." else "It is deleted from FCyber when you close this. If you save it or open it with another app, that copy stays on your phone.",
                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(vertical = 10.dp),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onOpenWith(name, f.mime, f.bytes) }) { Text("Abrir") }
-                        Button(onClick = { onSave(name, f.mime, f.bytes) }) { Text("Guardar") }
+                        Button(onClick = { onOpenWith(name, f.mime, f.bytes) }) { Text(if (lang == "es") "Abrir" else "Open") }
+                        Button(onClick = { onSave(name, f.mime, f.bytes) }) { Text(if (lang == "es") "Guardar" else "Save") }
                     }
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 6.dp)) { Text("Listo") }
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 6.dp)) { Text(if (lang == "es") "Listo" else "Done") }
             }
         }
     }

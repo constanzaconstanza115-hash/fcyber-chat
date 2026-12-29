@@ -193,7 +193,7 @@ object SettingsStrings {
     )
 
     val es: Map<SettingsKey, String> = mapOf(
-        SettingsKey.TITLE to "Configuración",
+        SettingsKey.TITLE to "Ajustes",
         SettingsKey.ALIAS_LABEL to "Tu nombre",
         SettingsKey.ALIAS_HINT to "Esto es lo que ve la gente cuando te agrega por QR",
         SettingsKey.LANG_LABEL to "Idioma",

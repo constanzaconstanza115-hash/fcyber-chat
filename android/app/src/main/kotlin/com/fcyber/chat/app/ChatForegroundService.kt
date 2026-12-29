@@ -316,14 +316,14 @@ class ChatForegroundService : Service() {
     private fun createNotificationChannels() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CONNECTION_CHANNEL_ID, "Conexión", NotificationManager.IMPORTANCE_MIN),
+            NotificationChannel(CONNECTION_CHANNEL_ID, AppLang.t(this, "Conexión", "Connection"), NotificationManager.IMPORTANCE_MIN),
         )
         nm.createNotificationChannel(
-            NotificationChannel(ALERTS_CHANNEL_ID, "Mensajes y actualizaciones", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(ALERTS_CHANNEL_ID, AppLang.t(this, "Mensajes y actualizaciones", "Messages and updates"), NotificationManager.IMPORTANCE_DEFAULT),
         )
         nm.createNotificationChannel(
-            NotificationChannel(CALLS_CHANNEL_ID, "Llamadas", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Avisa de una llamada de voz entrante"
+            NotificationChannel(CALLS_CHANNEL_ID, AppLang.t(this, "Llamadas", "Calls"), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = AppLang.t(this@ChatForegroundService, "Avisa de una llamada de voz entrante", "Tells you about an incoming call")
                 setSound(null, null) // CallManager rings; this channel only pops the call up on screen
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -358,7 +358,7 @@ class ChatForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CONNECTION_CHANNEL_ID)
-            .setContentTitle("FCyber Chat conectado")
+            .setContentTitle(AppLang.t(this, "FCyber Chat conectado", "FCyber Chat connected"))
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -372,7 +372,7 @@ class ChatForegroundService : Service() {
         val openIntent = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notif = NotificationCompat.Builder(this, CALLS_CHANNEL_ID)
             .setContentTitle("FCyber Chat")
-            .setContentText("Llamada grupal entrante")
+            .setContentText(AppLang.t(this, "Llamada grupal entrante", "Incoming group call"))
             .setSmallIcon(R.drawable.ic_notification)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -395,7 +395,7 @@ class ChatForegroundService : Service() {
         )
         val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
             .setContentTitle("FCyber Chat")
-            .setContentText("Tienes un mensaje nuevo")
+            .setContentText(AppLang.t(this, "Tienes un mensaje nuevo", "You have a new message"))
             .setSmallIcon(R.drawable.ic_notification)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
@@ -405,9 +405,9 @@ class ChatForegroundService : Service() {
 
     private fun postStrictRejectNotification() {
         val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
-            .setContentTitle("Un mensaje fue rechazado")
-            .setContentText("Un contacto escribe con una versión sin el sobre poscuántico. Pídele que actualice la app.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("Un contacto escribe con una versión sin el sobre poscuántico y su mensaje no se mostró. Pídele que actualice la app."))
+            .setContentTitle(AppLang.t(this, "Un mensaje fue rechazado", "A message was refused"))
+            .setContentText(AppLang.t(this, "Un contacto escribe con una versión sin el sobre poscuántico. Pídele que actualice la app.", "A contact is writing from a version without the post-quantum envelope. Ask them to update the app."))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(AppLang.t(this, "Un contacto escribe con una versión sin el sobre poscuántico y su mensaje no se mostró. Pídele que actualice la app.", "A contact is writing from a version without the post-quantum envelope and their message was not shown. Ask them to update the app.")))
             .setSmallIcon(R.drawable.ic_notification)
             .setAutoCancel(true)
             .build()
@@ -422,8 +422,8 @@ class ChatForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val notif = NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
-            .setContentTitle("Hay una versión nueva de FCyber Chat")
-            .setContentText("Toca para descargarla (${info.versionName})")
+            .setContentTitle(AppLang.t(this, "Hay una versión nueva de FCyber Chat", "A new version of FCyber Chat is available"))
+            .setContentText(AppLang.t(this, "Toca para descargarla (${info.versionName})", "Tap to download it (${info.versionName})"))
             .setSmallIcon(R.drawable.ic_notification)
             .setAutoCancel(true)
             .setContentIntent(downloadIntent)

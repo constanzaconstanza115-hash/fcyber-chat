@@ -377,6 +377,7 @@ fun GroupCallScreen(
     onHangup: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    es: Boolean = true,
 ) {
     var seconds by remember(ui.state) { mutableStateOf(0) }
     LaunchedEffect(ui.state) {
@@ -396,8 +397,8 @@ fun GroupCallScreen(
             Text(groupName, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 14.dp))
             Text(
                 when (ui.state) {
-                    GroupCallUi.State.RINGING -> "Llamada grupal entrante" + (ui.inviter?.let { " · " + nameOf(it) } ?: "")
-                    else -> if (ui.participants.isEmpty()) "Llamando al grupo..." else "%02d:%02d · %d en la llamada".format(seconds / 60, seconds % 60, ui.participants.size + 1)
+                    GroupCallUi.State.RINGING -> (if (es) "Llamada grupal entrante" else "Incoming group call") + (ui.inviter?.let { " · " + nameOf(it) } ?: "")
+                    else -> if (ui.participants.isEmpty()) (if (es) "Llamando al grupo..." else "Calling the group...") else (if (es) "%02d:%02d · %d en la llamada" else "%02d:%02d · %d on the call").format(seconds / 60, seconds % 60, ui.participants.size + 1)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -413,7 +414,7 @@ fun GroupCallScreen(
                         ) { Text(nameOf(uuid).trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?", color = NEON_CYAN) }
                         Text(nameOf(uuid), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp).weight(1f))
                         Text(
-                            if (connected) "✓" else "conectando…",
+                            if (connected) "✓" else if (es) "conectando…" else "connecting…",
                             color = if (connected) NEON_CYAN else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -422,12 +423,12 @@ fun GroupCallScreen(
             }
             NeonDock {
                 if (ui.state == GroupCallUi.State.RINGING) {
-                    NeonCallButton(NeonIcons.Call, "📞", "Aceptar", accent = NEON_GREEN, onClick = onAccept)
-                    NeonCallButton(NeonIcons.CallEnd, "📞", "Rechazar", accent = NEON_RED, hangup = true, onClick = onDecline)
+                    NeonCallButton(NeonIcons.Call, "📞", if (es) "Aceptar" else "Accept", accent = NEON_GREEN, onClick = onAccept)
+                    NeonCallButton(NeonIcons.CallEnd, "📞", if (es) "Rechazar" else "Decline", accent = NEON_RED, hangup = true, onClick = onDecline)
                 } else {
-                    NeonCallButton(if (muted) NeonIcons.MicOff else NeonIcons.Mic, if (muted) "🔇" else "🎤", if (muted) "Activar" else "Silenciar", active = !muted, onClick = onToggleMute)
-                    NeonCallButton(if (speaker) NeonIcons.VolumeUp else NeonIcons.VolumeOff, if (speaker) "🔊" else "🔈", "Altavoz", active = speaker, onClick = onToggleSpeaker)
-                    NeonCallButton(NeonIcons.CallEnd, "📞", "Colgar", accent = NEON_RED, hangup = true, onClick = onHangup)
+                    NeonCallButton(if (muted) NeonIcons.MicOff else NeonIcons.Mic, if (muted) "🔇" else "🎤", if (muted) (if (es) "Activar" else "Unmute") else (if (es) "Silenciar" else "Mute"), active = !muted, onClick = onToggleMute)
+                    NeonCallButton(if (speaker) NeonIcons.VolumeUp else NeonIcons.VolumeOff, if (speaker) "🔊" else "🔈", if (es) "Altavoz" else "Speaker", active = speaker, onClick = onToggleSpeaker)
+                    NeonCallButton(NeonIcons.CallEnd, "📞", if (es) "Colgar" else "Hang up", accent = NEON_RED, hangup = true, onClick = onHangup)
                 }
             }
         }

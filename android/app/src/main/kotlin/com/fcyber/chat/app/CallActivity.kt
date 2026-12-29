@@ -32,7 +32,7 @@ class CallActivity : ComponentActivity() {
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
         if (has(android.Manifest.permission.RECORD_AUDIO)) ChatForegroundService.currentCallManager?.accept()
-        else android.widget.Toast.makeText(this, "Se necesita permiso del micrófono para contestar", android.widget.Toast.LENGTH_LONG).show()
+        else android.widget.Toast.makeText(this, AppLang.t(this, "Se necesita permiso del micrófono para contestar", "Answering needs microphone permission"), android.widget.Toast.LENGTH_LONG).show()
     }
 
     private fun has(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(this, p) ==

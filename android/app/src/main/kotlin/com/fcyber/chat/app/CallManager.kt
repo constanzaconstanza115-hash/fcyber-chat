@@ -425,7 +425,7 @@ class CallManager(
         }
         val declinePi = PendingIntent.getBroadcast(appContext, 102, declineIntent, piFlags)
         // Generic caller name only -- never the real sender (the project's notification privacy bar).
-        val caller = androidx.core.app.Person.Builder().setName(if (isVideo) "Videollamada entrante" else "Llamada entrante").build()
+        val caller = androidx.core.app.Person.Builder().setName(if (isVideo) AppLang.t(appContext, "Videollamada entrante", "Incoming video call") else AppLang.t(appContext, "Llamada entrante", "Incoming call")).build()
         val notif = NotificationCompat.Builder(appContext, ChatForegroundService.CALLS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setCategory(NotificationCompat.CATEGORY_CALL)
