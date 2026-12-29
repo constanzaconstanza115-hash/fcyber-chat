@@ -62,7 +62,9 @@ object SettingsStrings {
                 "spam; malware; or attacks on the service or on other people. If you receive such " +
                 "content, you can report it to the police (in the USA, child sexual abuse " +
                 "material can be reported to NCMEC at report.cybertip.org). You can also write " +
-                "to us.\n\n" +
+                "to us. We may stop providing the service to any account that breaks these " +
+                "terms or the law; since we do not know who you are, we could only do that for a " +
+                "specific account if someone gives us its contact code.\n\n" +
                 "5. Export and sanctions. The app contains encryption. You must comply with the " +
                 "export control and sanctions laws of the USA and of your country. You may not " +
                 "use the app if you are on a US sanctions list, or for any purpose those laws " +
@@ -74,7 +76,10 @@ object SettingsStrings {
                 "It has not had an independent security audit yet.\n\n" +
                 "8. Limitation of liability. To the maximum extent the law allows, FCYBERSECURITY " +
                 "LLC is not liable for any damage, loss or legal consequence arising from using, " +
-                "or not being able to use, the app.\n\n" +
+                "or not being able to use, the app. If we were still found liable, the total will " +
+                "not exceed what you paid us in the previous 12 months, or 50 US dollars if you " +
+                "paid nothing. None of this limits liability for harm caused on purpose or by " +
+                "gross negligence, or any liability the law does not allow to be limited.\n\n" +
                 "9. Voluntary payments. Support payments are voluntary and one-time. They give no " +
                 "extra features and are not tax deductible. If you were charged by mistake, write " +
                 "to us.\n\n" +
@@ -84,8 +89,8 @@ object SettingsStrings {
                 "11. Changes. If we change these terms, the app will tell you and ask you to " +
                 "accept them again.\n\n" +
                 "12. Other clauses. If any part of these terms is not valid, the rest still " +
-                "applies. If the Spanish and English versions differ, the English version " +
-                "prevails.\n\n" +
+                "applies. If the Spanish and English versions differ, the version in the " +
+                "language in which you accepted these terms prevails.\n\n" +
                 "Contact: soporte@fcybersecurity.com",
 
         SettingsKey.PRIVACY_TITLE to "Privacy policy",
@@ -223,7 +228,9 @@ object SettingsStrings {
                 "spam; programas maliciosos; o ataques al servicio o a otras personas. Si recibes " +
                 "ese tipo de contenido, puedes denunciarlo a la policía (en EE. UU., el material " +
                 "de abuso sexual infantil se denuncia a NCMEC en report.cybertip.org). También " +
-                "puedes escribirnos.\n\n" +
+                "puedes escribirnos. Podemos dejar de dar el servicio a cualquier cuenta que " +
+                "viole estos términos o la ley; como no sabemos quién eres, solo podríamos " +
+                "hacerlo con una cuenta concreta si alguien nos da su código de contacto.\n\n" +
                 "5. Exportación y sanciones. La app contiene cifrado. Debes cumplir las leyes de " +
                 "control de exportaciones y de sanciones de EE. UU. y de tu país. No puedes usar " +
                 "la app si estás en una lista de sanciones de EE. UU., ni para fines que esas " +
@@ -235,7 +242,11 @@ object SettingsStrings {
                 "tipo. Todavía no ha tenido una auditoría de seguridad independiente.\n\n" +
                 "8. Límite de responsabilidad. Hasta el máximo que permita la ley, FCYBERSECURITY " +
                 "LLC no responde por ningún daño, pérdida o consecuencia legal que resulte de " +
-                "usar la app, o de no poder usarla.\n\n" +
+                "usar la app, o de no poder usarla. Si aun así se nos considerara responsables, " +
+                "el total no pasará de lo que nos hayas pagado en los 12 meses anteriores, o de " +
+                "50 dólares estadounidenses si no pagaste nada. Nada de esto limita la " +
+                "responsabilidad por daños causados a propósito o por negligencia grave, ni la " +
+                "que la ley no permita limitar.\n\n" +
                 "9. Pagos voluntarios. Los pagos de apoyo son voluntarios y de una sola vez. No " +
                 "dan funciones extra y no son deducibles de impuestos. Si te cobraron por error, " +
                 "escríbenos.\n\n" +
@@ -245,8 +256,8 @@ object SettingsStrings {
                 "11. Cambios. Si cambiamos estos términos, la app te avisará y te pedirá que los " +
                 "aceptes de nuevo.\n\n" +
                 "12. Otras cláusulas. Si alguna parte de estos términos no fuera válida, el resto " +
-                "sigue vigente. Si la versión en español y la inglesa no coinciden, vale la " +
-                "inglesa.\n\n" +
+                "sigue vigente. Si la versión en español y la inglesa no coinciden, vale la del " +
+                "idioma en que aceptaste estos términos.\n\n" +
                 "Contacto: soporte@fcybersecurity.com",
 
         SettingsKey.PRIVACY_TITLE to "Política de privacidad",
