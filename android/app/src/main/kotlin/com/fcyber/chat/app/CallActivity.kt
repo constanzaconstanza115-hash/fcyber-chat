@@ -62,6 +62,8 @@ class CallActivity : ComponentActivity() {
                 // screen (a video call showed the other person's face to any capture).
                 WindowManager.LayoutParams.FLAG_SECURE,
         )
+        // Audit 14 (2026-12-28): no other app's overlay over the call screen (answer/decline can't be steered).
+        window.setHideOverlayWindows(true)
         val answerOnOpen = intent?.action == CallActionReceiver.ACTION_ANSWER
 
         setContent {

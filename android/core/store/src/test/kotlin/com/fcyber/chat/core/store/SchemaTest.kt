@@ -26,7 +26,7 @@ class SchemaTest {
     @Test
     fun `no message tables at all`() {
         for (table in Schema.TABLES) assertFalse(table.lowercase() in forbiddenTableNames, "table name looks like a message table: $table")
-        assertEquals(21, Schema.TABLES.size)
+        assertEquals(22, Schema.TABLES.size)
         assertEquals(Schema.TABLES.toSet(), Schema.CREATE_STATEMENTS.map(::tableName).toSet())
     }
 

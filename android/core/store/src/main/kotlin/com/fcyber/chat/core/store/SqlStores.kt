@@ -192,6 +192,7 @@ class SqlStores(val db: SQLiteDatabase, ownIdentity: IdentityKeyPair, registrati
     val requests = MessageRequestStore(db)
     val chatPrefs = ChatPrefsStore(db)
     val keyChanges = KeyChangeStore(db)
+    val ownCert = OwnCertStore(db)
     private val senderKey = NoopSenderKeyStore()
 
     override fun getIdentityKeyPair(): IdentityKeyPair = identity.identityKeyPair

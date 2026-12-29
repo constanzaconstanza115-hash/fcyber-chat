@@ -138,6 +138,9 @@ class MainActivity : ComponentActivity() {
         // Lock-screen answering is handled by the dedicated CallActivity, not here -- MainActivity
         // deliberately never shows over the lock screen, so the chat list is never exposed there.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Audit 14 (2026-12-28): other apps' overlays ("draw over other apps") are hidden while this
+        // window shows, so none can cover the chat with a fake layer or steer a tap (minSdk 31 = API 31+).
+        window.setHideOverlayWindows(true)
         setContent { NoKeyboardLearning {
             val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -436,7 +439,12 @@ class MainActivity : ComponentActivity() {
             var pendingCameraUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
             val takePhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
-            ) { success -> if (success) pendingImageUri = pendingCameraUri }
+            ) { success ->
+                if (success) pendingImageUri = pendingCameraUri
+                // Audit 19 (2026-12-28): a cancelled or failed shot left its (possibly partly written)
+                // camera-*.jpg in the cache until the next app start. Delete it now.
+                else context.cacheDir.listFiles { f -> f.name.startsWith("camera-") }?.forEach { it.delete() }
+            }
 
             // ---- owner 2026-12-02: documents and short videos ----
             var mediaError by remember { mutableStateOf<String?>(null) }
@@ -1627,6 +1635,14 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                         val f = java.io.File(context.cacheDir, "share-" + safe)
                                                         f.writeBytes(bytes)
+                                                        // Audit 13 (2026-12-28): this plaintext copy was deleted only when the viewer was
+                                                        // closed here, or when the service restarted (often days later). If the user went
+                                                        // straight to the other app and never came back, a disappearing document stayed on
+                                                        // disk. Now it also goes after 5 minutes, the same backstop the message itself has.
+                                                        ChatForegroundService.launchDurable {
+                                                            kotlinx.coroutines.delay(5 * 60_000L)
+                                                            f.delete()
+                                                        }
                                                         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                                                         val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
                                                             setDataAndType(uri, safeMime)

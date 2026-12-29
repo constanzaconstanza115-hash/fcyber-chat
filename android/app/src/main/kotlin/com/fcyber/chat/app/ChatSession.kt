@@ -88,6 +88,14 @@ fun groupIdFromThreadKey(threadKey: String): ByteArray? =
 
 /** The Railway staging deployment from A10 (docs/PHASE_A_RESULTS.md). Clearnet (leaves IP/metadata
  *  to the host) -- this is what the free tier would use. */
+/** Audit 18 (2026-12-28): caps on what may wait unopened (see handleDelivery). ~26 full-size photos per chat. */
+const val MAX_UNOPENED_PER_THREAD = 300
+const val MAX_UNOPENED_BYTES_PER_THREAD = 24L * 1024 * 1024
+const val MAX_UNOPENED_BYTES_TOTAL = 96L * 1024 * 1024
+/** Audit 18: groups someone else may put us in (our own groups are not limited by this). */
+const val MAX_GROUPS_PER_ADMIN = 30
+const val MAX_GROUPS_TOTAL = 200
+
 const val STAGING_RELAY_URL = "wss://chat-server-production-6dc5.up.railway.app"
 
 /**
@@ -210,7 +218,9 @@ class ChatSession(context: Context) {
                 com.fcyber.chat.core.net.PqTls.apply(b, pqPin)
             },
             pqEnabled = { PqTunnelGate.enabled },
-            senderCert = { cert?.takeIf { it.expiration > System.currentTimeMillis() + 60_000L }?.serialized },
+            // Audit 16 (2026-12-28): the latest certificate even if EXPIRED, kept on disk across restarts --
+            // the relay now accepts an expired one as proof that we held our uuid first (see OwnCertStore).
+            senderCert = { cert?.serialized ?: runCatching { stores.ownCert.get() }.getOrNull() },
         )
     }
 
@@ -411,7 +421,7 @@ class ChatSession(context: Context) {
         val c = turnCreds
         if (c != null && c.expiresAtMs - System.currentTimeMillis() > 60 * 60_000L) return
         val f = relay.requestTurn() as? ServerFrame.Turn ?: return
-        val urls = f.urls.split(',').map { it.trim() }.filter { it.startsWith("turn:") || it.startsWith("turns:") }
+        val urls = f.urls.split(',').map { it.trim() }.filter { turnUrlAllowed(it) }
         if (urls.isNotEmpty()) turnCreds = TurnCreds(urls, f.user, f.pass, System.currentTimeMillis() + f.ttl * 1000L)
     }
 
@@ -552,7 +562,10 @@ class ChatSession(context: Context) {
             throw ChatError("network_error")
         }
         val bytes = (frame as? ServerFrame.Cert)?.cert ?: throw ChatError("cert_failed")
-        SenderCertificate(bytes).also { cert = it }
+        SenderCertificate(bytes).also {
+            cert = it
+            runCatching { stores.ownCert.put(bytes) } // audit 16: proof of our uuid after a relay restart
+        }
     }
 
     /** Establishes a real libsignal session with [contact] if one doesn't already exist, fetching and verifying their CURRENT bundle fresh. */
@@ -760,6 +773,7 @@ class ChatSession(context: Context) {
      * Not suspend: the caller already dispatches store/crypto work to Dispatchers.IO.
      */
     fun createGroup(name: String, memberUuids: List<String>): ByteArray {
+        val name = com.fcyber.chat.core.wire.Primitives.cleanGroupName(name).ifEmpty { throw ChatError("empty_group_name") } // audit 22
         val groupId = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val epoch = 1L
         val allUuids = (listOf(uuid) + memberUuids).distinct() // the admin is always a member too
@@ -972,7 +986,7 @@ class ChatSession(context: Context) {
     suspend fun renameGroup(groupId: ByteArray, newName: String): Group {
         val group = stores.groups.get(groupId) ?: throw ChatError("unknown_group")
         if (group.adminUuid != uuid) throw ChatError("not_group_admin")
-        val trimmed = newName.trim()
+        val trimmed = com.fcyber.chat.core.wire.Primitives.cleanGroupName(newName) // audit 22
         if (trimmed.isEmpty()) throw ChatError("empty_group_name")
         if (trimmed == group.name) return group
         val updated = resignRosterAtEpoch(group, stores.groups.members(groupId), group.epoch + 1, name = trimmed)
@@ -1199,7 +1213,7 @@ class ChatSession(context: Context) {
                 // goes first, and nothing newer overtakes a message that could not be sent yet. The
                 // receiver relies on this order (the intro with the invitation pass before the first text).
                 // Exception (2026-12-26): queued receipts are skipped by a real message and sent after it.
-                for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
+                for (row in stores.outbox.forInbox(to)) {
                     val isThis = row.wireMid.contentEquals(wireMid)
                     val rowKey = b64u(row.wireMid)
                     if (!lowPriority && !isThis && rowKey in lowPriorityMids) { skippedLow = true; continue }
@@ -1226,7 +1240,7 @@ class ChatSession(context: Context) {
 
     /** Sends everything still queued for ONE recipient, in order. Stops at the first transient failure. */
     private suspend fun flushInbox(to: ByteArray) = inboxLock(to).withLock {
-        for (row in stores.outbox.all().filter { it.toInbox.contentEquals(to) }) {
+        for (row in stores.outbox.forInbox(to)) {
             val reply = try {
                 relay.sendNow(row.toInbox, row.wireMid, row.sealed)
             } catch (_: Exception) {
@@ -1242,7 +1256,7 @@ class ChatSession(context: Context) {
     private suspend fun flushOutbox() = outboxMutex.withLock {
         val now = System.currentTimeMillis()
         stores.outbox.deleteCreatedBefore(now - UNOPENED_TTL_MS) // the receiver would drop it unread anyway
-        val inboxes = stores.outbox.all().map { it.toInbox }.distinctBy { b64u(it) }
+        val inboxes = stores.outbox.inboxes() // audit 24: no blobs loaded
         kotlinx.coroutines.coroutineScope {
             for (to in inboxes) launch { runCatching { flushInbox(to) } } // recipients in parallel, each in order
         }
@@ -1560,6 +1574,20 @@ class ChatSession(context: Context) {
         // (The row keeps only the thread key, not the group sender -- an unopened group message
         // restored after an app restart shows without its sender label until opened; it expires
         // within the hour regardless. Persisting the sender is a later refinement, not a schema bump now.)
+        // Audit 18 (2026-12-28): unopened messages are held in memory AND in the database until opened or
+        // 1 hour old, and nothing capped them. A contact or a group member could keep sending large photos
+        // and files until the app ran out of memory -- and since every restart loads the unopened rows back,
+        // it then crashed again on each start until they expired. Past these caps a new message is not kept:
+        // it shows as "expired" (so the owner sees something arrived) and its bytes are wiped at once.
+        val incomingBytes = decoded.text.size.toLong() + (decoded.quote?.size ?: 0)
+        val (threadRows, threadBytes) = stores.unopened.usage(threadKey)
+        if (threadRows >= MAX_UNOPENED_PER_THREAD ||
+            threadBytes + incomingBytes > MAX_UNOPENED_BYTES_PER_THREAD ||
+            stores.unopened.totalBytes() + incomingBytes > MAX_UNOPENED_BYTES_TOTAL
+        ) {
+            disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, UNOPENED_TTL_MS / 60_000L, sender = if (group != null) senderUuid else null)
+            return true
+        }
         stores.unopened.put(UnopenedRow(midB64, threadKey, decoded.meta.kind.wire, decoded.text.copyOf(), decoded.quote?.copyOf(), queuedAt))
         disappear.addIncoming(threadKey, midB64, decoded.text, decoded.quote, ageMin, sender = if (group != null) senderUuid else null)
         relay.keepWarm(90_000L) // a reply usually follows: have a ready connection for it
@@ -1601,6 +1629,11 @@ class ChatSession(context: Context) {
         // chose who our group messages fan out to, and a huge epoch locked the real admin out for good)
         // -- even a group WE created. A roster from a different admin for a group we hold is now ignored.
         if (existing != null && existing.adminUuid != rec.adminUuid) return
+        // Audit 18 (2026-12-28): a NEW group from someone else's roster is capped -- a contact could otherwise
+        // put us in thousands of groups (each roster up to ~15 KB), filling the chat list and the database.
+        if (existing == null && rec.members.any { it.uuid == uuid } &&
+            (stores.groups.countByAdmin(rec.adminUuid) >= MAX_GROUPS_PER_ADMIN || stores.groups.countAll() >= MAX_GROUPS_TOTAL)
+        ) return
         if (existing != null && rec.epoch < existing.epoch) return // stale: never moves us backwards
         // If we voluntarily left this group, we hold a leave tombstone (VERSION 5). It guards against a
         // stale or in-flight roster resurrecting the group before the admin processes our leave.
@@ -1630,9 +1663,16 @@ class ChatSession(context: Context) {
         // so equal epoch means an identical roster).
         if (existing != null && rec.epoch == existing.epoch) return
         stores.groups.save(
-            Group(rec.groupId, rec.name, createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
+            // Audit 22 (2026-12-28): the name and the members' names are the admin's free text. Stored
+            // cleaned (no invisible/direction tricks, capped). Only the admin ever re-signs a roster, from
+            // its own copy, so the signature is never checked against these stored strings.
+            Group(rec.groupId, com.fcyber.chat.core.wire.Primitives.cleanGroupName(rec.name).ifEmpty { "Grupo" },
+                createdBy = rec.adminUuid, adminUuid = rec.adminUuid, epoch = rec.epoch,
                 adminSigC = rec.sigC, adminSigPq = rec.sigPQ, createdAt = System.currentTimeMillis()),
-            rec.members.map { GroupMember(it.uuid, it.joinedEpoch, it.ik, it.pqikHash, it.alias.ifBlank { null }) },
+            rec.members.map {
+                GroupMember(it.uuid, it.joinedEpoch, it.ik, it.pqikHash,
+                    com.fcyber.chat.core.wire.Primitives.cleanForeignAlias(it.alias).ifBlank { null })
+            },
         )
         onGroupsChanged()
     }
@@ -1753,7 +1793,7 @@ class ChatSession(context: Context) {
                     ensureBundlePublished()
                     flushOutbox()
                     runCatching { refreshTurnIfDue() }
-                    busy = stores.outbox.all().isNotEmpty() || gen != lastGen
+                    busy = !stores.outbox.isEmpty() || gen != lastGen // audit 24: no blobs loaded
                     lastGen = gen
                 } else {
                     busy = true // offline: check again soon so we reconnect/send quickly

@@ -103,6 +103,11 @@ class GroupStore(private val db: SQLiteDatabase) {
             out
         }
 
+    /** Audit 18 (2026-12-28): how many groups we hold, in total and with [adminUuid] as admin. */
+    fun countAll(): Int = db.query("SELECT COUNT(*) FROM chat_groups", arrayOf<Any?>()).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    fun countByAdmin(adminUuid: String): Int =
+        db.query("SELECT COUNT(*) FROM chat_groups WHERE admin_uuid = ?", arrayOf<Any?>(adminUuid)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
     fun delete(groupId: ByteArray) {
         val gid = hex(groupId)
         db.beginTransaction()

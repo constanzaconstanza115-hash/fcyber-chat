@@ -1,7 +1,6 @@
 package com.fcyber.chat.core.store
 
 import android.content.Context
-import android.database.sqlite.SQLiteException
 import org.signal.libsignal.protocol.IdentityKeyPair
 import java.util.UUID
 
@@ -38,14 +37,21 @@ class ChatStorage(private val context: Context, private val dbName: String = "ch
         }
         return try {
             openWith(ready.key, wasReset = false, ready.unlockedDeviceRequired)
-        } catch (_: SQLiteException) {
+        } catch (_: net.zetetic.database.sqlcipher.SQLiteNotADatabaseException) {
             // The key didn't actually open the (pre-existing) file -- same recovery as above.
             resetAndOpen()
+        } catch (_: android.database.sqlite.SQLiteDatabaseCorruptException) {
+            resetAndOpen()
         }
+        // Audit 21 (2026-12-28): this used to catch EVERY SQLiteException and reset, wiping the
+        // identity, contacts and groups on a full disk, a locked file, an I/O error or a failed
+        // schema migration. Now only "wrong key" and "corrupt file" reset; anything else is thrown
+        // so the caller retries later with the data intact.
     }
 
     private fun resetAndOpen(): Opened {
-        dbFile.delete()
+        // Audit 21: also the -wal / -shm / -journal files written under the old key.
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(dbFile)
         val ready = keyManager.reset()
         return openWith(ready.key, wasReset = true, ready.unlockedDeviceRequired)
     }

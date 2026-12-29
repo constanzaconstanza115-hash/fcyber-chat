@@ -5,6 +5,10 @@
          "chat-server and FCM"; FCM is dropped per owner decision E3, so this is the chat-server
          connection only). CAMERA for QR scan (feature:qr). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Audit 14 (2026-12-28): lets the app ask Android to hide other apps' "draw over other apps"
+         windows while the chat or a call is on screen, so an overlay cannot cover the chat with a fake
+         layer or trick a tap. Normal permission: granted at install, no prompt. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- 2026-12-26: WebRTC's network monitor needs this (normal, install-time permission). The old
          GetStream build declared it in its own manifest; the upstream webrtc-sdk build does not, and
          without it every call crashed the app (SecurityException then a native abort). -->

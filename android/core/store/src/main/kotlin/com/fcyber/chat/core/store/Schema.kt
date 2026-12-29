@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 11
+    const val VERSION = 12
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -35,6 +35,8 @@ object Schema {
         // VERSION 10 (owner 2026-12-02): per-chat pin/mute/archive flags, and "this contact's security
         // key changed" notices (uuid + the new public key + when). No message content.
         "chat_prefs", "key_changes",
+        // VERSION 12 (audit 16, 2026-12-28): our own last sender certificate (public, proof of our uuid).
+        "own_cert",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -127,7 +129,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS + V10_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS + V10_STATEMENTS + V12_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -298,6 +300,22 @@ object Schema {
             """.trimIndent(),
         )
 
+    /**
+     * Added in VERSION 12 (audit 16, 2026-12-28): the last sender certificate the relay issued us. Not a
+     * secret (every message we send carries it). Kept so that, after the relay restarts, the app can
+     * prove it held its uuid first even if the certificate has expired (the relay accepts it as proof
+     * for up to 180 days). One row only.
+     */
+    private val V12_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE own_cert (
+                id INTEGER PRIMARY KEY CHECK (id = 0),
+                cert BLOB NOT NULL
+            )
+            """.trimIndent(),
+        )
+
     private val V9_STATEMENTS: List<String>
         get() = listOf(
             "ALTER TABLE group_members ADD COLUMN ik BLOB",
@@ -364,6 +382,9 @@ object Schema {
         if (oldVersion < 11) {
             // VERSION 11 (owner 2026-12-13): optional full name the owner types for a contact; local only, never sent.
             db.execSQL("ALTER TABLE contacts ADD COLUMN full_name TEXT")
+        }
+        if (oldVersion < 12) {
+            for (sql in V12_STATEMENTS) db.execSQL(sql)
         }
     }
 }

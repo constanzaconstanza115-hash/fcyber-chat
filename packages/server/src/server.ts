@@ -21,6 +21,8 @@ import { MemStore, type Store } from './store.ts';
 
 /** Anonymous (never authenticated) connection with no request for this long is closed. */
 export const UNAUTH_IDLE_MS = 6 * 60_000;
+/** Audit 16: how old a sender certificate may be and still prove who held a uuid first (see certSince). */
+export const MAX_CERT_PROOF_AGE_MS = 180 * 24 * 3600_000;
 
 class Bucket {
   private tokens = RATE_BURST;
@@ -260,16 +262,27 @@ export class Relay {
     this.send(conn, existed ? { t: 'ok', for: 'ack' } : { t: 'error', reason: 'bad_message' });
   }
 
-  /** Issue time of [sc] if it is a still-valid certificate from THIS relay for exactly (uuid, ik); else undefined. */
+  /**
+   * Issue time of [sc] if it is a certificate THIS relay issued for exactly (uuid, ik); else undefined.
+   *
+   * Audit 16 (2026-12-28): it used to count only while still valid (24 h). A phone that was off for a
+   * day, or whose app restarted, then had no proof left, so after a relay restart -- or after the
+   * account table filled up and evicted bindings idle for a day -- anyone who knew its uuid (every
+   * contact, anyone with its QR or link) could claim the uuid first and lock it out of its own inbox.
+   * The certificate only has to prove the binding EXISTED at its issue time, which stays true after it
+   * expires, so an expired one now counts too (checked as of its issue time), up to MAX_CERT_PROOF_AGE_MS.
+   * A squatter can never hold a certificate older than its own claim, so the real owner's older one wins.
+   */
   private certSince(sc: Buf | undefined, uuid: string, ik: Buf): number | undefined {
     if (!sc) return undefined;
     try {
       const c = SenderCertificate.deserialize(sc);
       const now = this.clock();
-      if (!c.validate(this.rootPub, now)) return undefined;
-      if (c.senderUuid() !== uuid || !Buffer.from(c.key().serialize()).equals(Buffer.from(ik))) return undefined;
       const issued = Number(c.expiration()) - this.certTtlMs;
-      return issued <= now ? issued : undefined;
+      if (issued > now || now - issued > MAX_CERT_PROOF_AGE_MS) return undefined;
+      if (!c.validate(this.rootPub, issued)) return undefined;
+      if (c.senderUuid() !== uuid || !Buffer.from(c.key().serialize()).equals(Buffer.from(ik))) return undefined;
+      return issued;
     } catch {
       return undefined;
     }

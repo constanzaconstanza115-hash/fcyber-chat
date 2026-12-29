@@ -99,6 +99,35 @@ object Primitives {
      * duplicate-name warning. Drops every code point [isValidAlias] rejects, then normalizes and caps it;
      * returns "" if nothing valid is left (the receiver then shows the uuid-based fallback and can rename).
      */
+    /**
+     * Audit 22 (2026-12-28): a group's name is chosen by its admin and was shown on every member's
+     * phone exactly as signed: any length (up to the 16 KB record), line breaks, invisible and
+     * direction-reversing characters -- enough to look like another group or a system notice.
+     * Same character filter as [cleanForeignAlias], at most [MAX_GROUP_NAME] UTF-16 units; "" if
+     * nothing is left (the caller shows a fallback).
+     */
+    const val MAX_GROUP_NAME = 48
+    fun cleanGroupName(s: String): String {
+        // Line breaks and tabs become spaces first (they are control characters and would otherwise glue words).
+        var n = normalizeAlias(dropUnsafeCodePoints(s.replace(Regex("[\\s\u2028\u2029]+"), " ")))
+        while (n.length > MAX_GROUP_NAME) n = n.dropLast(1).trimEnd()
+        while (n.isNotEmpty() && Character.isHighSurrogate(n.last())) n = n.dropLast(1).trimEnd()
+        return n
+    }
+
+    private fun dropUnsafeCodePoints(s: String): String {
+        val sb = StringBuilder()
+        for (cp in s.codePoints()) {
+            if (cp == 0x2028 || cp == 0x2029) continue
+            when (Character.getType(cp)) {
+                Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+                Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> continue
+            }
+            sb.appendCodePoint(cp)
+        }
+        return sb.toString()
+    }
+
     fun cleanForeignAlias(s: String): String {
         val sb = StringBuilder()
         for (cp in s.codePoints()) {

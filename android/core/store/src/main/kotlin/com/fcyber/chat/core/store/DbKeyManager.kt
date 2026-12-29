@@ -38,6 +38,9 @@ const val DB_KEY_LEN = 32
  * stronger tier is actually active (`unlockedDeviceRequired`) so the UI can nudge the user to set
  * a lock screen, without blocking them.
  */
+/** Audit 21: the DB key could not be read right now, but nothing says it is lost. Try again later; never reset. */
+class DbKeyUnavailableException(cause: Throwable) : Exception("db_key_unavailable", cause)
+
 sealed class DbKeyResult {
     data class Ready(val key: ByteArray, val unlockedDeviceRequired: Boolean) : DbKeyResult()
     /** The wrapped key could not be recovered (missing/invalidated Keystore key, corrupt file). The caller resets, never crashes. */
@@ -65,8 +68,17 @@ class DbKeyManager(context: Context, private val wrappedKeyFile: File = File(con
             cipher.init(Cipher.DECRYPT_MODE, wrapKey, GCMParameterSpec(GCM_TAG_BITS, iv))
             val key = cipher.doFinal(ct)
             if (key.size != DB_KEY_LEN) DbKeyResult.ResetRequired else DbKeyResult.Ready(key, protectedTier)
-        } catch (_: Exception) {
-            DbKeyResult.ResetRequired
+        } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            DbKeyResult.ResetRequired // the wrapping key is gone for good
+        } catch (_: javax.crypto.AEADBadTagException) {
+            DbKeyResult.ResetRequired // the wrapped-key file is corrupt or belongs to another key
+        } catch (e: Exception) {
+            // Audit 21 (2026-12-28): EVERY other failure used to mean "reset", which deletes the
+            // identity, every contact and every group. But most of them are temporary: the phone
+            // locked between the "is it unlocked?" check and this call (the wrapping key refuses
+            // to work while locked), a busy Keystore right after boot, a file read error. Those
+            // now throw, the service waits and tries again, and nothing is lost.
+            throw DbKeyUnavailableException(e)
         }
     }
 
