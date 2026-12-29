@@ -193,6 +193,19 @@ class SqlStores(val db: SQLiteDatabase, ownIdentity: IdentityKeyPair, registrati
     val chatPrefs = ChatPrefsStore(db)
     val keyChanges = KeyChangeStore(db)
     val ownCert = OwnCertStore(db)
+    val moves = MoveStore(db)
+
+    /** Runs [block] in one database transaction (all of it or nothing). */
+    fun <T> transaction(block: () -> T): T {
+        db.beginTransaction()
+        try {
+            val r = block()
+            db.setTransactionSuccessful()
+            return r
+        } finally {
+            db.endTransaction()
+        }
+    }
     private val senderKey = NoopSenderKeyStore()
 
     override fun getIdentityKeyPair(): IdentityKeyPair = identity.identityKeyPair

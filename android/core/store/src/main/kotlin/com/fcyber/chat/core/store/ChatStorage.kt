@@ -50,10 +50,16 @@ class ChatStorage(private val context: Context, private val dbName: String = "ch
     }
 
     private fun resetAndOpen(): Opened {
+        // Owner 2026-12-28: tell the user when an account that HAD data was wiped. Only when a database
+        // file existed (a first install whose key creation failed has nothing to lose: no notice). The
+        // flag is written BEFORE deleting, with commit(), so a crash half-way still shows the notice;
+        // it lives outside the database (which is being wiped) and holds nothing but a yes/no.
+        val hadData = dbFile.exists()
+        if (hadData) notices(context).edit().putBoolean(resetKey(dbName), true).commit()
         // Audit 21: also the -wal / -shm / -journal files written under the old key.
         android.database.sqlite.SQLiteDatabase.deleteDatabase(dbFile)
         val ready = keyManager.reset()
-        return openWith(ready.key, wasReset = true, ready.unlockedDeviceRequired)
+        return openWith(ready.key, wasReset = hadData, ready.unlockedDeviceRequired)
     }
 
     private fun openWith(key: ByteArray, wasReset: Boolean, unlockedDeviceRequired: Boolean): Opened {
@@ -79,6 +85,54 @@ class ChatStorage(private val context: Context, private val dbName: String = "ch
         val classicalKeyPair = IdentityKeyPair(classical.first)
         val stores = SqlStores(db, classicalKeyPair, registrationId)
         return Opened(stores, uuid, registrationId, wasReset, unlockedDeviceRequired)
+    }
+
+    /**
+     * "Transferir a teléfono nuevo" (owner 2026-12-28), last step on the OLD phone: the account is
+     * gone from here. The "moved" flag is written FIRST (commit) so that, whatever happens next, the
+     * app never silently creates a new account in its place; then the database (+ -wal/-shm), the
+     * wrapped key and the Keystore entry are deleted. No reset notice: the owner did this on purpose.
+     */
+    fun destroyAfterTransfer() {
+        notices(context).edit().putBoolean(MOVED_KEY, true).commit()
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(dbFile)
+        keyManager.destroy()
+    }
+
+    companion object {
+        private const val MOVED_KEY = "account_moved"
+
+        /** The new phone confirmed it has the account: from now on this phone never opens it again. */
+        fun markMoved(context: Context) { notices(context).edit().putBoolean(MOVED_KEY, true).commit() }
+
+        /** Deletes whatever is left of a moved account (a phone that died between the confirmation and the wipe). */
+        fun wipeAfterMove(context: Context, dbName: String = "chat.db") {
+            val f = context.getDatabasePath(dbName)
+            if (f.exists()) android.database.sqlite.SQLiteDatabase.deleteDatabase(f)
+            DbKeyManager(context).destroy()
+        }
+
+        /** True after this phone handed its account to a new phone, until the owner starts a new account here. */
+        fun accountMoved(context: Context): Boolean = notices(context).getBoolean(MOVED_KEY, false)
+
+        /** The owner chose to start a brand-new account on this (old) phone. Wipes any leftover first. */
+        fun startFreshAfterMove(context: Context, dbName: String = "chat.db") {
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(context.getDatabasePath(dbName))
+            DbKeyManager(context).destroy()
+            notices(context).edit().remove(MOVED_KEY).commit()
+        }
+
+        private fun notices(context: Context) = context.getSharedPreferences("fcyber_notices", Context.MODE_PRIVATE)
+        private fun resetKey(dbName: String) = "reset_pending_$dbName"
+
+        /** True from the moment an account with data was wiped until the user has seen the notice. */
+        fun resetNoticePending(context: Context, dbName: String = "chat.db"): Boolean =
+            notices(context).getBoolean(resetKey(dbName), false)
+
+        /** The user saw (and closed) the "your account was reset" notice. */
+        fun clearResetNotice(context: Context, dbName: String = "chat.db") {
+            notices(context).edit().remove(resetKey(dbName)).commit()
+        }
     }
 
     /** The 32-byte ML-DSA seed for the own identity (`:core:crypto`'s `pqIdentityFromSeed` re-derives the rest). */

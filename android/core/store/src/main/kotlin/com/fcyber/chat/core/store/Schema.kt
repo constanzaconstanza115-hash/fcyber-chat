@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  * ciphertext waiting to reach the relay. `SchemaTest` pins both shapes.
  */
 object Schema {
-    const val VERSION = 12
+    const val VERSION = 13
 
     val TABLES = listOf(
         "own_identity", "identities", "sessions", "prekeys", "signed_prekeys",
@@ -37,6 +37,10 @@ object Schema {
         "chat_prefs", "key_changes",
         // VERSION 12 (audit 16, 2026-12-28): our own last sender certificate (public, proof of our uuid).
         "own_cert",
+        // VERSION 13 (owner 2026-12-28, "Transferir a teléfono nuevo"): this account's own signed MOVED
+        // links (public: old/new uuid + public keys + signatures), the contacts not yet confirmed on the
+        // new account, and old uuids of contacts that moved (old -> new). No message content.
+        "move_chain", "move_pending", "moved_away",
     )
 
     /** The raw `CREATE TABLE` statements, exposed (not just executed) so a static test can scan them for a message-text column. */
@@ -129,7 +133,7 @@ object Schema {
             accent TEXT NOT NULL DEFAULT 'teal'
         )
         """.trimIndent(),
-    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS + V10_STATEMENTS + V12_STATEMENTS
+    ) + V3_STATEMENTS + V4_STATEMENTS + V5_STATEMENTS + V6_STATEMENTS + V7_STATEMENTS + V8_STATEMENTS + V10_STATEMENTS + V12_STATEMENTS + V13_STATEMENTS
 
     /** Added in VERSION 3 (audit 2026-11-12); shared by [create] and [migrate] so both produce the same shape. */
     private val V3_STATEMENTS: List<String>
@@ -316,6 +320,29 @@ object Schema {
             """.trimIndent(),
         )
 
+    private val V13_STATEMENTS: List<String>
+        get() = listOf(
+            """
+            CREATE TABLE move_chain (
+                idx INTEGER PRIMARY KEY,
+                link BLOB NOT NULL
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE move_pending (
+                uuid TEXT PRIMARY KEY
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE moved_away (
+                old_uuid TEXT PRIMARY KEY,
+                new_uuid TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                noted INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+
     private val V9_STATEMENTS: List<String>
         get() = listOf(
             "ALTER TABLE group_members ADD COLUMN ik BLOB",
@@ -385,6 +412,9 @@ object Schema {
         }
         if (oldVersion < 12) {
             for (sql in V12_STATEMENTS) db.execSQL(sql)
+        }
+        if (oldVersion < 13) {
+            for (sql in V13_STATEMENTS) db.execSQL(sql)
         }
     }
 }

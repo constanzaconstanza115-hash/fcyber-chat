@@ -89,6 +89,17 @@ class CallActivity : ComponentActivity() {
                     }
                 }
             }
+            // Owner 2026-12-28: over the lock screen the call shows NO name (nor its initial), so anyone
+            // looking at a locked phone can't see who is calling. Rechecked every 0.5 s: once the owner
+            // unlocks (even mid-call), the name appears.
+            val keyguard = remember { getSystemService(android.app.KeyguardManager::class.java) }
+            var locked by remember { mutableStateOf(keyguard?.isKeyguardLocked ?: true) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    locked = keyguard?.isKeyguardLocked ?: true
+                    kotlinx.coroutines.delay(500)
+                }
+            }
             LaunchedEffect(ui.state) {
                 if (ui.state != CallState.IDLE) seenActive = true
                 else if (seenActive) finish()
@@ -98,7 +109,7 @@ class CallActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     CallScreen(
                         state = ui.state,
-                        peerName = peerName,
+                        peerName = if (locked) "" else peerName,
                         lang = "es",
                         muted = muted,
                         speaker = speaker,

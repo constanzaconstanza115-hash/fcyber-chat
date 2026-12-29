@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.fcyber.chat.core.crypto.ChatError
 import com.fcyber.chat.core.net.RelayState
+import com.fcyber.chat.core.store.ChatStorage
 import com.fcyber.chat.core.store.ConsentStore
 import com.fcyber.chat.core.store.MessageRequestStore
 import com.fcyber.chat.core.store.ProfileStore
@@ -107,6 +108,8 @@ import kotlinx.coroutines.withTimeout
  * full wiring and the reasoning for not routing it through `:core:crypto`'s `Account` type.
  */
 class MainActivity : ComponentActivity() {
+    /** What to run once the phone's own unlock screen (transfer) comes back OK. */
+    private var pendingUnlockAction: (() -> Unit)? = null
     // Owner 2026-12-02: a video call's camera runs only while one of our screens is visible.
     override fun onStart() { super.onStart(); CallManager.uiShown(); uiVisible.value = true }
     override fun onStop() { CallManager.uiHidden(); uiVisible.value = false; super.onStop() }
@@ -241,6 +244,25 @@ class MainActivity : ComponentActivity() {
             var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
             var profileLoaded by remember { mutableStateOf(false) }
             var needsOnboarding by remember { mutableStateOf(false) }
+            // Owner 2026-12-28: shown once after an account with data was wiped (see ChatStorage.resetAndOpen).
+            var showResetNotice by remember { mutableStateOf(false) }
+            // Owner 2026-12-28 ("Transferir a teléfono nuevo"): this phone handed its account over / is receiving one.
+            var accountMovedHere by remember { mutableStateOf(ChatStorage.accountMoved(applicationContext)) }
+            var transferInActive by remember { mutableStateOf(false) }
+            var movedNotes by remember { mutableStateOf<Set<String>>(emptySet()) }
+            val unlockLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+            ) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) pendingUnlockAction?.invoke(); pendingUnlockAction = null }
+            /** Asks for the phone's own unlock (PIN/pattern/fingerprint) before [onOk]; a phone with no lock just continues. */
+            fun requireUnlock(onOk: () -> Unit) {
+                val km = getSystemService(android.app.KeyguardManager::class.java)
+                @Suppress("DEPRECATION")
+                val i = if (km?.isDeviceSecure == true) km.createConfirmDeviceCredentialIntent(
+                    if (lang == "es") "Confirma que eres tú" else "Confirm it's you",
+                    if (lang == "es") "Para transferir tu cuenta a otro teléfono" else "To transfer your account to another phone",
+                ) else null
+                if (i == null) onOk() else { pendingUnlockAction = onOk; unlockLauncher.launch(i) }
+            }
             var consentAccepted by remember { mutableStateOf(false) }
             var currentPeer by rememberSaveable { mutableStateOf<String?>(null) }
             // Audit 11: the contact whose changed key is being confirmed by scanning their QR ("rekey" screen).
@@ -578,6 +600,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun reloadContacts(s: ChatSession) {
+                movedNotes = runCatching { s.movedContactsToNote() }.getOrDefault(emptySet())
                 val direct = s.stores.contacts.all()
                     .filter { it.isContact }
                     .map { c ->
@@ -712,6 +735,7 @@ class MainActivity : ComponentActivity() {
                         needsOnboarding = true
                     }
                     profileLoaded = true
+                    showResetNotice = withContext(Dispatchers.IO) { ChatStorage.resetNoticePending(applicationContext) }
                     withContext(Dispatchers.IO) { reloadContacts(s) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // Not a failure: Compose cancelled this effect (screen left). Never shown.
@@ -808,6 +832,27 @@ class MainActivity : ComponentActivity() {
             // once, with no question asked -- and the fcyberchat:// form can be fired by any web page
             // or app, so a disguised link could make this phone introduce itself to a stranger. Now
             // the user confirms first (scanning in-app is already a deliberate act and is unchanged).
+            if (showResetNotice) {
+                // The profile (and its language) went with the wipe, so follow the phone's language.
+                val esNotice = java.util.Locale.getDefault().language == "es"
+                val closeNotice = {
+                    showResetNotice = false
+                    coroutineScope.launch(Dispatchers.IO) { ChatStorage.clearResetNotice(applicationContext) }
+                    Unit
+                }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = closeNotice,
+                    title = { Text(if (esNotice) "Tu cuenta se reinició" else "Your account was reset") },
+                    text = {
+                        Text(
+                            if (esNotice) "Este teléfono ya no podía abrir la caja fuerte cifrada de la app (pasa, por ejemplo, si se quitó o cambió el bloqueo de pantalla, o si los datos se dañaron). Para proteger tus mensajes nadie puede recuperarla, así que se borró y se creó una cuenta nueva.\n\nTus contactos y grupos anteriores ya no están. Pídeles que te agreguen otra vez con tu QR nuevo."
+                            else "This phone could no longer open the app's encrypted vault (this happens, for example, if the screen lock was removed or changed, or the data got damaged). To protect your messages nobody can recover it, so it was erased and a new account was created.\n\nYour previous contacts and groups are gone. Ask them to add you again with your new QR.",
+                        )
+                    },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = closeNotice) { Text(if (esNotice) "Entendido" else "OK") } },
+                )
+            }
+
             val deepLink = pendingDeepLink.value
             var confirmedLink by remember { mutableStateOf<String?>(null) }
             if (deepLink != null && confirmedLink != deepLink && session != null && !needsOnboarding) {
@@ -950,7 +995,14 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                    if (!profileLoaded) {
+                    if (accountMovedHere) {
+                        MovedAwayScreen(java.util.Locale.getDefault().language.let { if (it == "es") "es" else "en" }) {
+                            ChatStorage.startFreshAfterMove(applicationContext)
+                            android.widget.Toast.makeText(applicationContext, if (java.util.Locale.getDefault().language == "es") "Abre la app otra vez" else "Open the app again", android.widget.Toast.LENGTH_LONG).show()
+                            finishAndRemoveTask()
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }
+                    } else if (!profileLoaded) {
                         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                             Text("Cargando...")
                             // Real bug found 2026-11-09: a startup failure here used to set
@@ -961,6 +1013,27 @@ class MainActivity : ComponentActivity() {
                             // here too so a real failure is visible instead of silent.
                             startupError?.let { Text("Error al iniciar: $it") }
                         }
+                    } else if (needsOnboarding && transferInActive) {
+                        TransferInScreen(
+                            session = session, relayState = relayState, lang = lang,
+                            onCancel = { session?.cancelTransfer(); transferInActive = false },
+                            onFinished = {
+                                val s = session
+                                if (s != null) coroutineScope.launch {
+                                    val profile = withContext(Dispatchers.IO) { ProfileStore(s.stores.db).get() }
+                                    if (profile != null) {
+                                        alias = profile.ownAlias; lang = profile.lang; ttlSeconds = profile.ttlSeconds
+                                        themeModeStr = profile.themeMode; accentStr = profile.accent
+                                        s.disappear.setTtl(profile.ttlSeconds)
+                                    }
+                                    withContext(Dispatchers.IO) { reloadContacts(s) }
+                                    s.transfer.value = ChatSession.Transfer.Idle
+                                    transferInActive = false
+                                    // An account that came without a name still has to pick one on the normal screen.
+                                    needsOnboarding = profile == null
+                                }
+                            },
+                        )
                     } else if (needsOnboarding) {
                         OnboardingScreen(
                             lang = lang,
@@ -986,6 +1059,17 @@ class MainActivity : ComponentActivity() {
                             },
                             termsText = SettingsStrings.t(lang, SettingsKey.TERMS_BODY),
                             privacyText = SettingsStrings.t(lang, SettingsKey.PRIVACY_BODY),
+                            onTransferIn = { chosenLang, consentVersion, consentText ->
+                                val s = session
+                                if (s != null) {
+                                    val now = System.currentTimeMillis()
+                                    lang = chosenLang
+                                    coroutineScope.launch {
+                                        withContext(Dispatchers.IO) { ConsentStore(s.stores.db).record(consentVersion, consentText, now) }
+                                        transferInActive = true
+                                    }
+                                }
+                            },
                         )
                     } else {
                     if (needsReconsent) {
@@ -1057,6 +1141,7 @@ class MainActivity : ComponentActivity() {
                                             when (screen) {
                                                 "qr" -> "QR"
                                                 "settings" -> "Ajustes"
+                                                "transfer_out" -> if (lang == "es") "Teléfono nuevo" else "New phone"
                                                 "scan" -> "Agregar contacto"
                                                 "newgroup" -> if (lang == "es") "Nuevo grupo" else "New group"
                                                 "managegroup" -> if (lang == "es") "Administrar grupo" else "Manage group"
@@ -1303,6 +1388,17 @@ class MainActivity : ComponentActivity() {
                                 onAccentChange = { newAccent ->
                                     accentStr = newAccent
                                     session?.let { s -> coroutineScope.launch { withContext(Dispatchers.IO) { ProfileStore(s.stores.db).setAccent(newAccent) } } }
+                                },
+                                onTransferOut = { session?.cancelTransfer(); screen = "transfer_out" },
+                            )
+                            "transfer_out" -> TransferOutScreen(
+                                session = session,
+                                lang = lang,
+                                requireUnlock = { ok -> requireUnlock(ok) },
+                                onExit = { session?.cancelTransfer(); screen = "settings" },
+                                onAccountGone = {
+                                    finishAndRemoveTask()
+                                    android.os.Process.killProcess(android.os.Process.myPid())
                                 },
                             )
                             "qr" -> {
@@ -1667,6 +1763,11 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 onReact = { mid, emoji ->
                                                     ChatForegroundService.launchDurable { runCatching { s.sendReaction(peer, mid, emoji) } }
+                                                },
+                                                movedNoticeName = if (!isGroupThread(peer) && peer in movedNotes) contacts.firstOrNull { it.peerUuid == peer }?.alias else null,
+                                                onDismissMovedNotice = {
+                                                    movedNotes = movedNotes - peer
+                                                    coroutineScope.launch(Dispatchers.IO) { runCatching { s.dismissMovedNote(peer) } }
                                                 },
                                                 keyChangedName = if (!isGroupThread(peer) && contacts.firstOrNull { it.peerUuid == peer }?.keyChanged == true)
                                                     contacts.firstOrNull { it.peerUuid == peer }?.alias else null,

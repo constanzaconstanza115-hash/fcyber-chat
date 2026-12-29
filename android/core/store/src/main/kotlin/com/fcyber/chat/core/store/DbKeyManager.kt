@@ -83,6 +83,15 @@ class DbKeyManager(context: Context, private val wrappedKeyFile: File = File(con
     }
 
     /** Deletes the wrapped-key file and the wrapping key itself, then creates a fresh DB key. The caller must also delete the (now unopenable) SQLCipher DB file. */
+    /** Deletes the wrapped key and the Keystore entry for good (account handed to another phone). */
+    fun destroy() {
+        wrappedKeyFile.delete()
+        try {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEYSTORE_ALIAS)
+        } catch (_: Exception) {
+        }
+    }
+
     fun reset(): DbKeyResult.Ready {
         wrappedKeyFile.delete()
         try {

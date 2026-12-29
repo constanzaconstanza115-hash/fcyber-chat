@@ -122,6 +122,9 @@ fun ConversationScreen(
     keyChangedName: String? = null,
     onAcceptNewKey: () -> Unit = {},
     onBlockKeyChange: () -> Unit = {},
+    /** Non-null = this contact moved to a new phone with a signed, verified transfer (owner 2026-12-28). */
+    movedNoticeName: String? = null,
+    onDismissMovedNotice: () -> Unit = {},
 ) {
     fun t(key: ChatKey) = ChatStrings.t(lang, key)
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -234,6 +237,29 @@ fun ConversationScreen(
             }
         }
 
+        movedNoticeName?.let { name ->
+            androidx.compose.material3.Surface(
+                color = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        "📱 " + (if (lang == "es") "$name se cambió de teléfono" else "$name changed phones"),
+                        style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        if (lang == "es") "Lo confirmó su teléfono anterior con su firma de seguridad, así que puedes seguir escribiendo aquí. Los mensajes que no había abierto en el teléfono anterior no pasaron."
+                        else "Their previous phone confirmed it with its security signature, so you can keep writing here. Messages they had not opened on the previous phone did not move.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDismissMovedNotice) { Text(if (lang == "es") "Entendido" else "Got it") }
+                    }
+                }
+            }
+        }
         // Owner 2026-12-02: never accept a changed security key silently -- the owner decides.
         keyChangedName?.let { name ->
             androidx.compose.material3.Surface(

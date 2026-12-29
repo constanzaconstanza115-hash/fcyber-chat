@@ -25,6 +25,7 @@ class KeyResetTest {
 
     @Before
     fun cleanStart() {
+        ChatStorage.clearResetNotice(context(), dbName)
         context().getDatabasePath(dbName).delete()
         wrappedKeyFile().delete()
         deleteKeystoreAliasIfPresent()
@@ -83,5 +84,34 @@ class KeyResetTest {
         val opened2 = ChatStorage(context(), dbName).open() // must not throw
         assertTrue(opened2.wasReset)
         opened2.stores.db.close()
+    }
+
+    // Owner 2026-12-28: the "your account was reset" notice.
+    @Test
+    fun resetOfAnAccountWithDataLeavesTheNoticePendingUntilCleared() {
+        val opened1 = ChatStorage(context(), dbName).open()
+        opened1.stores.db.close()
+        assertFalse(ChatStorage.resetNoticePending(context(), dbName))
+        deleteKeystoreAliasIfPresent()
+        val opened2 = ChatStorage(context(), dbName).open()
+        assertTrue(opened2.wasReset)
+        opened2.stores.db.close()
+        assertTrue("the notice must survive the app being closed", ChatStorage.resetNoticePending(context(), dbName))
+        // Reopening normally afterwards does not clear it by itself: only the user seeing it does.
+        ChatStorage(context(), dbName).open().stores.db.close()
+        assertTrue(ChatStorage.resetNoticePending(context(), dbName))
+        ChatStorage.clearResetNotice(context(), dbName)
+        assertFalse(ChatStorage.resetNoticePending(context(), dbName))
+    }
+
+    @Test
+    fun firstInstallWithNothingToLoseShowsNoNotice() {
+        // No database file yet, but a stale wrapped-key file that cannot be unwrapped: the reset path
+        // runs, yet nothing was lost, so no notice and wasReset stays false.
+        wrappedKeyFile().writeBytes(ByteArray(64) { 7 })
+        val opened = ChatStorage(context(), dbName).open()
+        assertFalse(opened.wasReset)
+        assertFalse(ChatStorage.resetNoticePending(context(), dbName))
+        opened.stores.db.close()
     }
 }

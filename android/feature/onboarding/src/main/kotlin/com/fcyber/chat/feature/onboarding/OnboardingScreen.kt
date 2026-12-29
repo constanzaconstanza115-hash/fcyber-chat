@@ -47,6 +47,8 @@ fun OnboardingScreen(
     termsText: String,
     privacyText: String,
     testBuild: Boolean = true,
+    /** Owner 2026-12-28: "Transferir desde mi teléfono anterior" (same consent first). Null = not offered. */
+    onTransferIn: ((lang: String, consentVersion: String, consentText: String) -> Unit)? = null,
 ) {
     fun t(key: OnboardingKey) = OnboardingStrings.t(lang, key)
     val cleanAlias = Primitives.normalizeAlias(alias)
@@ -94,6 +96,18 @@ fun OnboardingScreen(
             onClick = { onContinue(cleanAlias, lang, CONSENT_VERSION, consentText) },
         ) {
             Text(t(OnboardingKey.CONTINUE_BUTTON))
+        }
+        if (onTransferIn != null) {
+            // Owner 2026-12-28: bring an existing account over from the previous phone (no alias needed:
+            // it comes with the account). The terms must still be accepted on this phone first.
+            androidx.compose.material3.HorizontalDivider()
+            Text(if (lang == "es") "¿Ya usabas FCyber Chat en otro teléfono?" else "Already using FCyber Chat on another phone?")
+            OutlinedButton(
+                enabled = consentAccepted,
+                onClick = { onTransferIn(lang, CONSENT_VERSION, consentText) },
+            ) {
+                Text(if (lang == "es") "Transferir desde mi teléfono anterior" else "Transfer from my previous phone")
+            }
         }
     }
 }

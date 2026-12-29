@@ -58,6 +58,8 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     accent: String,
     onAccentChange: (String) -> Unit,
+    /** Owner 2026-12-28: opens "Transferir a teléfono nuevo". Null = not offered. */
+    onTransferOut: (() -> Unit)? = null,
 ) {
     fun t(key: SettingsKey) = SettingsStrings.t(lang, key)
     val aliasValid = Primitives.isValidAlias(Primitives.normalizeAlias(alias))
@@ -143,6 +145,19 @@ fun SettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = ttlSeconds == 20, onClick = { onTtlChange(20) }, label = { Text(t(SettingsKey.TTL_20)) })
             FilterChip(selected = ttlSeconds == 30, onClick = { onTtlChange(30) }, label = { Text(t(SettingsKey.TTL_30)) })
+        }
+
+        if (onTransferOut != null) {
+            HorizontalDivider()
+            Text(if (lang == "es") "Teléfono nuevo" else "New phone")
+            Text(
+                if (lang == "es") "Pasa tu cuenta, contactos y grupos a otro teléfono. Este dejará de funcionar con la cuenta."
+                else "Move your account, contacts and groups to another phone. This one will stop working with the account.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            androidx.compose.material3.OutlinedButton(onClick = onTransferOut) {
+                Text(if (lang == "es") "Transferir a teléfono nuevo" else "Transfer to new phone")
+            }
         }
 
         HorizontalDivider()

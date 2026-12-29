@@ -1,4 +1,26 @@
-# Plan: "Pasar a teléfono nuevo" (solo diseño, NO construido)
+# "Transferir a teléfono nuevo" (CONSTRUIDO 2026-12-28, sin publicar)
+
+> Estado: construido en el código (v109, sin publicar). Pruebas automáticas: formato (`MoveWireTest`),
+> firmas y cifrado (`MoveCryptoTest`), almacén y borrado (`StoresContractTest`). Falta la prueba real
+> con teléfonos. El nombre en la app es **"Transferir a teléfono nuevo"** (teléfono viejo, en Ajustes)
+> y **"Transferir desde mi teléfono anterior"** (teléfono nuevo, en la bienvenida).
+>
+> Lo que se construyó difiere del diseño de abajo en estos puntos (decisiones de la auditoría):
+> - **Grupos:** los avisos van 1:1 solo a los **contactos**. Un miembro de un grupo que no tiene a la
+>   persona como contacto no la sigue. Si quien se muda es el admin, sus contactos lo aceptan como admin
+>   con el uuid nuevo y el nuevo teléfono vuelve a firmar la lista; los miembros que no eran sus contactos
+>   dejan de recibir la lista nueva (limitación conocida).
+> - Al confirmar el teléfono nuevo, el viejo queda **marcado como transferido antes de nada**: aunque se
+>   apague a mitad, al volver a abrir muestra "Esta cuenta se transfirió" y borra lo que quedó.
+> - El borrado del viejo destruye la llave del Android Keystore que abre la base: lo que quede en el
+>   disco ya no se puede leer.
+> - Confirmación final obligatoria en el viejo: "El teléfono viejo dejará de funcionar con esta cuenta".
+> - Un contacto con una app más vieja (v108 o anterior) vería el aviso como símbolos: por eso al publicar
+>   conviene subir `min_version` a 109. Desde v109 cualquier registro de control desconocido se descarta.
+> - Los avisos no se aceptan con fecha de más de 24 h en el futuro; el que entrega el aviso puede ser
+>   cualquiera (la firma es lo que cuenta), así funciona la cadena A → B → C.
+
+## Diseño original (2026-12-28)
 
 Fecha: 2026-12-28. Pedido del dueño: poder pasar la app y los contactos a otro teléfono. Al pasarla, la del teléfono viejo **deja de funcionar**: nunca dos teléfonos con la misma cuenta.
 

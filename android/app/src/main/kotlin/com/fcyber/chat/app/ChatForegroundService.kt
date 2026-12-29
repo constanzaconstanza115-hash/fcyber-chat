@@ -281,6 +281,12 @@ class ChatForegroundService : Service() {
         var backoff = 2_000L
         while (true) {
             while (km?.isDeviceLocked == true) delay(2_000L)
+            // Owner 2026-12-28: this phone handed its account to a new phone. Never create a new account
+            // behind the owner's back: wait until they choose "start a new account" on this phone.
+            if (com.fcyber.chat.core.store.ChatStorage.accountMoved(applicationContext)) {
+                runCatching { com.fcyber.chat.core.store.ChatStorage.wipeAfterMove(applicationContext) }
+                delay(3_000L); continue
+            }
             try {
                 return withContext(Dispatchers.IO) { ChatSession(applicationContext) }
             } catch (e: kotlinx.coroutines.CancellationException) {

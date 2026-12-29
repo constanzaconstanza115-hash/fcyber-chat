@@ -248,4 +248,44 @@ class StoresContractTest {
         aliceStores.db.close()
         bobStores.db.close()
     }
+
+    @Test
+    fun `move store keeps the last chain and tracks pending and moved contacts`() {
+        val m = freshStores("contract_moves.db").moves
+        assertTrue(m.chain().isEmpty())
+        m.setChain(listOf(byteArrayOf(1), byteArrayOf(2, 2)))
+        assertEquals(listOf(1, 2), m.chain().map { it.size })
+        m.setChain(listOf(byteArrayOf(3)))
+        assertEquals(1, m.chain().size)
+
+        m.addPending(listOf("a", "b"))
+        assertTrue(m.isPending("a"))
+        m.clearPending("a")
+        assertFalse(m.isPending("a"))
+        assertEquals(listOf("b"), m.pending())
+
+        assertFalse(m.isMovedAway("old"))
+        m.markMoved("old", "new", 5L)
+        assertTrue(m.isMovedAway("old"))
+        assertEquals(setOf("new"), m.unnoted())
+        m.markNoted("new")
+        assertTrue(m.unnoted().isEmpty())
+    }
+
+    @Test
+    fun `a transferred account stays closed until the owner starts a new one`() {
+        val name = "contract_moved.db"
+        val st = ChatStorage(context(), name)
+        st.open()
+        ChatStorage.startFreshAfterMove(context(), name)
+        assertFalse(ChatStorage.accountMoved(context()))
+        val st2 = ChatStorage(context(), name)
+        st2.open()
+        st2.destroyAfterTransfer()
+        assertTrue(ChatStorage.accountMoved(context()))
+        assertFalse("the database is gone", context().getDatabasePath(name).exists())
+        assertFalse("the wrapped key is gone", java.io.File(context().filesDir, "db_key.enc").exists())
+        ChatStorage.startFreshAfterMove(context(), name)
+        assertFalse(ChatStorage.accountMoved(context()))
+    }
 }

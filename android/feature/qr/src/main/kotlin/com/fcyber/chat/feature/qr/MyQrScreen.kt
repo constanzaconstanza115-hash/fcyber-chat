@@ -113,3 +113,6 @@ fun BitMatrix.toBitmap(): Bitmap {
     }
     return bmp
 }
+
+/** QR image for [text] (callers outside this module don't see ZXing's types). */
+fun qrBitmap(text: String): Bitmap = QrCodec.encode(text).toBitmap()

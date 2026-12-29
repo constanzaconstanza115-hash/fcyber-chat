@@ -34,6 +34,8 @@ import com.fcyber.chat.core.wire.BundleWire
 import com.fcyber.chat.core.wire.CallWire
 import com.fcyber.chat.core.wire.GroupWire
 import com.fcyber.chat.core.wire.IntroWire
+import com.fcyber.chat.core.wire.MoveWire
+import com.fcyber.chat.core.crypto.MoveCrypto
 import com.fcyber.chat.core.wire.BundleWire.HybridBundle
 import com.fcyber.chat.core.wire.InnerWire
 import com.fcyber.chat.core.wire.Primitives
@@ -161,6 +163,7 @@ private const val ACK_MAX_PER_MESSAGE = 32
  *    in the encrypted database (owner decision E2, max 1 hour) so a killed app doesn't lose them.
  */
 class ChatSession(context: Context) {
+    private val appContext: Context = context.applicationContext
     val opened: Opened = ChatStorage(context).open()
     val stores = opened.stores
     val uuid: String = opened.uuid
@@ -646,6 +649,9 @@ class ChatSession(context: Context) {
         // A pass still owed to this contact goes out FIRST (same destination queue, FIFO), so their
         // phone has accepted us before our first real message arrives.
         if (stores.invites.pendingIntro(toUuid) != null) sendIntro(toUuid)
+        // Transfer (owner 2026-12-28): a contact that has not confirmed our move yet gets the signed
+        // notice first (same queue, FIFO), or it would drop this message from an unknown uuid.
+        sendMoveNoticesIfPending(toUuid)
         return sendKindRaw(toUuid, kind, body, quote, lowPriority)
     }
 
@@ -653,6 +659,12 @@ class ChatSession(context: Context) {
 
     private suspend fun sendKindRaw(toUuid: String, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?, lowPriority: Boolean = false): String {
         val contact = stores.contacts.get(toUuid)?.takeIf { it.isContact } ?: throw ChatError("unknown_contact")
+        return sendKindToContact(contact, kind, body, quote, lowPriority)
+    }
+
+    /** [sendKindRaw] for a [contact] given directly (the transfer's other phone is not a stored contact). */
+    private suspend fun sendKindToContact(contact: Contact, kind: InnerWire.Meta.Kind, body: ByteArray, quote: ByteArray?, lowPriority: Boolean = false): String {
+        val toUuid = contact.uuid
         ensureSessionWith(contact)
         val mid = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val qmid = if (quote != null) ByteArray(16).also { SecureRandom().nextBytes(it) } else null
@@ -709,6 +721,7 @@ class ChatSession(context: Context) {
                     var peerPqik: ByteArray? = null
                     var peerPqikHash: ByteArray? = null
                     if (contact != null) {
+                        sendMoveNoticesIfPending(r)
                         ensureSessionWith(contact)
                         inboxIk = contact.pinnedIk!!
                         peerPqik = contact.pinnedPqik
@@ -1441,6 +1454,19 @@ class ChatSession(context: Context) {
         }
         val decoded = InnerWire.decodeInner(inner) ?: return true // malformed envelope -- permanent
 
+        // Transfer (owner 2026-12-28). All three are 1:1 control records, never shown, done with either way.
+        if (decoded.meta.group == null && decoded.meta.kind == InnerWire.Meta.Kind.TEXT) {
+            when {
+                MoveWire.isMoved(decoded.text) -> { handleMovedRecord(senderUuid, decoded.text); return true }
+                MoveWire.isChunk(decoded.text) -> { handleMoveChunk(senderUuid, decoded.text); return true }
+                MoveWire.isAck(decoded.text) -> { handleMoveAck(senderUuid, decoded.text); return true }
+            }
+        }
+        // A contact that moved to a new phone: its old uuid is dead here (the move was verified).
+        if (stores.moves.isMovedAway(senderUuid)) return true
+        // Anything from a contact at OUR new uuid means they follow the move: no more notices for them.
+        if (stores.contacts.get(senderUuid)?.isContact == true) stores.moves.clearPending(senderUuid)
+
         // Roster control (B.7 step 6): a 1:1 TEXT whose body is a signed roster record. Handled before
         // any chat routing -- it bootstraps/updates a group and is never shown as a chat bubble. Done
         // with either way (valid -> saved; invalid/forged -> dropped), so ack it.
@@ -1539,7 +1565,9 @@ class ChatSession(context: Context) {
             InnerWire.Meta.Kind.VOICE -> voiceMids.add(midB64)
             InnerWire.Meta.Kind.FILE -> fileMids.add(midB64)
             InnerWire.Meta.Kind.VIDEO -> videoMids.add(midB64)
-            InnerWire.Meta.Kind.TEXT -> Unit
+            // Every control record starts with 0x00 (typed text never does): one this version does not know
+            // (from a newer app) is dropped, never shown as a bubble of symbols. Owner 2026-12-28 audit.
+            InnerWire.Meta.Kind.TEXT -> if (decoded.text.isNotEmpty() && decoded.text[0] == 0.toByte()) return true
             InnerWire.Meta.Kind.RECEIPT -> {
                 // "Delivered" for our messages (1:1 only). Never shown as a bubble.
                 if (group == null) {
@@ -1771,6 +1799,390 @@ class ChatSession(context: Context) {
         return true
     }
 
+    // ---- "Transferir a teléfono nuevo" (owner 2026-12-28) -----------------------------------------
+    //
+    // Design: docs/PLAN_TRANSFERIR_A_TELEFONO_NUEVO.md. The new phone keeps its own fresh identity; the old
+    // phone signs a MOVED link with both of its identity keys, hands contacts/groups/profile over in an
+    // encrypted package, and once the new phone confirms, tells every contact and deletes itself.
+    // Contacts check the link against the keys they already pinned and from then on ignore the old uuid.
+
+    sealed class Transfer {
+        data object Idle : Transfer()
+        /** New phone: show [qrText] and the 6-digit [code]; waiting for the old phone. */
+        data class InWaiting(val qrText: String, val code: String) : Transfer()
+        data class InReceiving(val got: Int, val total: Int) : Transfer()
+        data class InDone(val contacts: Int, val groups: Int) : Transfer()
+        /** Old phone: the new phone's QR checked out; the owner must compare [code] with the new screen. */
+        data class OutConfirm(val code: String, val contacts: Int, val groups: Int) : Transfer()
+        data object OutSending : Transfer()
+        data object OutNotifying : Transfer()
+        /** Old phone: everything is done and the account is deleted here. */
+        data object OutDone : Transfer()
+        data class Failed(val reason: String) : Transfer()
+    }
+
+    val transfer = kotlinx.coroutines.flow.MutableStateFlow<Transfer>(Transfer.Idle)
+
+    private class InState(val transferId: ByteArray, val secret: ByteArray) {
+        var from: String? = null
+        var total = 0
+        val chunks = HashMap<Int, ByteArray>()
+        var importing = false
+    }
+    @Volatile private var inState: InState? = null
+
+    private class OutState(val qr: MoveWire.Qr, val bundle: HybridBundle) {
+        @Volatile var sent = false
+        @Volatile var acked = false
+    }
+    @Volatile private var outState: OutState? = null
+
+    /** Contacts already sent our move notices during this run (the rest are retried by housekeeping). */
+    private val noticesSentRun = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** New phone: only a fresh account (no contacts, no groups) may receive a transfer -- never merged into one in use. */
+    fun canReceiveTransfer(): Boolean = stores.contacts.all().none { it.isContact } && stores.groups.countAll() == 0
+
+    /** New phone: makes the QR the old phone scans. Its secret only ever exists on this screen and in memory. */
+    suspend fun startTransferIn(): Transfer.InWaiting {
+        if (!canReceiveTransfer()) throw ChatError("not_empty")
+        ensureBundlePublished() // the old phone fetches our keys from the relay by the QR's inbox id
+        val tid = ByteArray(MoveWire.TRANSFER_ID_LEN).also { SecureRandom().nextBytes(it) }
+        val secret = ByteArray(MoveWire.SECRET_LEN).also { SecureRandom().nextBytes(it) }
+        val ik = identity.classical.publicKey.serialize()
+        val pq = identity.pq.publicKey
+        val qr = MoveWire.encodeQr(MoveWire.Qr(uuid, sha256(ik), sha256(ik + pq), tid, secret))
+        inState = InState(tid, secret)
+        val w = Transfer.InWaiting(qr, MoveCrypto.sas(secret, ik))
+        transfer.value = w
+        return w
+    }
+
+    fun cancelTransfer() {
+        inState?.secret?.fill(0)
+        inState = null
+        // Once the package went out, the new phone may still confirm later: keep listening for that
+        // confirmation (this run), so this phone still hands over cleanly instead of living on beside it.
+        val o = outState
+        if (o == null || !o.sent || o.acked) {
+            o?.qr?.secret?.fill(0)
+            outState = null
+        }
+        transfer.value = Transfer.Idle
+    }
+
+    /** Old phone: checks the scanned QR against the new phone's signed keys on the relay; returns the code to compare. */
+    suspend fun prepareTransferOut(qrText: String): Transfer.OutConfirm {
+        val q = MoveWire.parseQr(qrText) ?: throw ChatError("bad_qr")
+        if (q.uuid == uuid) throw ChatError("same_phone")
+        val frame = try { relay.getBundle(q.inbox) } catch (_: Exception) { throw ChatError("network_error") }
+        val bundle = (frame as? ServerFrame.Bundle)?.bundle?.let { BundleWire.parseBundle(it) } ?: throw ChatError("not_found")
+        if (bundle.fields.uuid != q.uuid || !sha256(bundle.fields.ik).contentEquals(q.inbox) ||
+            !sha256(bundle.fields.ik + bundle.fields.pqik).contentEquals(q.keysHash)
+        ) throw ChatError("qr_mismatch")
+        if (verifyHybridBundle(bundle, pinned = null) !is VerifyResult.Ok) throw ChatError("bad_bundle")
+        outState = OutState(q, bundle)
+        val c = Transfer.OutConfirm(
+            MoveCrypto.sas(q.secret, bundle.fields.ik),
+            stores.contacts.all().count { it.isContact && it.pinnedIk != null && it.pinnedPqik != null },
+            stores.groups.countAll(),
+        )
+        transfer.value = c
+        return c
+    }
+
+    private fun newPhoneContact(o: OutState) = Contact(
+        uuid = o.qr.uuid, alias = null, pinnedIk = o.bundle.fields.ik, pinnedPqik = o.bundle.fields.pqik,
+        lastIat = o.bundle.fields.iat, isContact = false,
+    )
+
+    /** Old phone, after the owner confirmed the code AND the "this phone will stop working" warning: sends the package. */
+    suspend fun confirmTransferOut() {
+        val o = outState ?: throw ChatError("no_transfer")
+        transfer.value = Transfer.OutSending
+        try {
+            val newIk = o.bundle.fields.ik
+            val newPq = o.bundle.fields.pqik
+            val link = MoveCrypto.signLink(identity, uuid, o.qr.uuid, newIk, newPq, System.currentTimeMillis())
+            // Links this phone signed itself in an earlier attempt that never finished are left out (the chain
+            // must run old -> ... -> this account -> the new phone, each link continuing the previous one).
+            val earlier = stores.moves.chain().filter { MoveWire.decodeMoved(it)?.oldUuid != uuid }
+            val chain = (earlier + MoveWire.encodeMoved(link)).takeLast(MoveWire.MAX_CHAIN)
+            val profile = ProfileStore(stores.db).get()
+            // Anything malformed is left out rather than failing the whole transfer.
+            val contacts = stores.contacts.all().filter {
+                it.isContact && it.uuid != o.qr.uuid && MoveWire.validUuid(it.uuid) &&
+                    it.pinnedIk?.size == MoveWire.IK_LEN && it.pinnedPqik?.size == MoveWire.PQIK_LEN
+            }
+            val payload = MoveWire.Payload(
+                oldUuid = uuid, oldIk = identity.classical.publicKey.serialize(), oldPqik = identity.pq.publicKey,
+                alias = profile?.ownAlias.orEmpty(), lang = profile?.lang ?: "es", ttlSeconds = profile?.ttlSeconds ?: 30,
+                themeMode = profile?.themeMode ?: "auto", accent = profile?.accent ?: "teal",
+                chain = chain,
+                contacts = contacts.take(MoveWire.MAX_CONTACTS).map {
+                    MoveWire.PContact(it.uuid, it.alias?.take(64), it.nickname?.take(64), it.fullName?.take(64), it.pinnedIk!!, it.pinnedPqik!!, it.lastIat)
+                },
+                groups = stores.groups.list().take(MoveWire.MAX_GROUPS).mapNotNull { g ->
+                    val ms = stores.groups.members(g.groupId)
+                    val okMembers = ms.all { MoveWire.validUuid(it.uuid) && (it.ik == null || it.ik!!.size == MoveWire.IK_LEN) && (it.pqikHash == null || it.pqikHash!!.size == 32) }
+                    if (ms.isEmpty() || ms.size > MoveWire.MAX_MEMBERS || !okMembers || g.groupId.size != 16 ||
+                        !MoveWire.validUuid(g.adminUuid) || !MoveWire.validUuid(g.createdBy) ||
+                        g.adminSigC.size > MoveWire.MAX_SIG_C || g.adminSigPq.size > MoveWire.MAX_SIG_PQ) null
+                    else MoveWire.PGroup(g.groupId, g.name.take(64), g.createdBy, g.adminUuid, g.epoch, g.adminSigC, g.adminSigPq, g.createdAt,
+                        ms.map { MoveWire.PMember(it.uuid, it.joinedEpoch, it.ik, it.pqikHash, it.alias?.take(64)) })
+                },
+                blocked = stores.blocked.all().filter { MoveWire.validUuid(it) }.take(MoveWire.MAX_BLOCKED),
+                prefs = stores.chatPrefs.all().entries.filter { it.key.length <= 128 }.take(MoveWire.MAX_PREFS)
+                    .map { (k, p) -> MoveWire.PPref(k, p.pinned, p.muted, p.archived) },
+            )
+            val bytes = MoveWire.encodePayload(payload)
+            val total = (bytes.size + MoveWire.CHUNK_PLAIN - 1) / MoveWire.CHUNK_PLAIN
+            if (total > MoveWire.MAX_CHUNKS) throw ChatError("too_big")
+            val dest = newPhoneContact(o)
+            for (i in 0 until total) {
+                val part = bytes.copyOfRange(i * MoveWire.CHUNK_PLAIN, minOf(bytes.size, (i + 1) * MoveWire.CHUNK_PLAIN))
+                val ct = MoveCrypto.encryptChunk(o.qr.secret, o.qr.transferId, i, total, part)
+                sendKindToContact(dest, InnerWire.Meta.Kind.TEXT, MoveWire.encodeChunk(MoveWire.Chunk(o.qr.transferId, i, total, ct)), null)
+                part.fill(0)
+            }
+            bytes.fill(0)
+            // Kept so the notices go out even if the new phone's "received" is the last thing we hear.
+            stores.moves.setChain(chain)
+            o.sent = true
+            relay.keepWarm(180_000L)
+            // No confirmation in 3 minutes: tell the owner (nothing was deleted). A late one is still honoured.
+            bgScope.launch {
+                delay(180_000L)
+                if (!o.acked && outState === o && transfer.value is Transfer.OutSending) transfer.value = Transfer.Failed("no_answer")
+            }
+        } catch (e: Exception) {
+            transfer.value = Transfer.Failed((e as? ChatError)?.message ?: "send_failed")
+            throw e
+        }
+    }
+
+    /** Old phone: the new phone proved it holds the QR secret and got everything. Notify contacts, then delete this account. */
+    private suspend fun handleMoveAck(senderUuid: String, body: ByteArray) {
+        val o = outState ?: return
+        if (o.acked || senderUuid != o.qr.uuid) return
+        val ack = MoveWire.decodeAck(body) ?: return
+        if (!ack.transferId.contentEquals(o.qr.transferId) || !MoveCrypto.ackValid(o.qr.secret, ack)) return
+        o.acked = true
+        // From here the account belongs to the new phone: even if this phone dies mid-way, it never comes back up with it.
+        ChatStorage.markMoved(appContext)
+        bgScope.launch { finishTransferOut() }
+    }
+
+    private suspend fun finishTransferOut() {
+        transfer.value = Transfer.OutNotifying
+        val chain = stores.moves.chain()
+        for (c in stores.contacts.all().filter { it.isContact }) {
+            try {
+                for (l in chain) sendKindRaw(c.uuid, InnerWire.Meta.Kind.TEXT, l, null)
+            } catch (_: Exception) {
+                // unreachable now: the new phone sends the same notice too, and again before its first message
+            }
+        }
+        // Give the outbox up to 90 s to hand the notices to the relay (the new phone repeats them anyway).
+        val until = System.currentTimeMillis() + 90_000L
+        while (!stores.outbox.isEmpty() && System.currentTimeMillis() < until) {
+            runCatching { flushOutbox() }
+            delay(2_000L)
+        }
+        relay.stopWarm()
+        runCatching { relay.close() }
+        ChatStorage(appContext).destroyAfterTransfer()
+        outState?.qr?.secret?.fill(0)
+        transfer.value = Transfer.OutDone
+        // The account is gone: end this process (the service would otherwise keep running on it). The
+        // screen gets a few seconds to show "Listo"; the next start shows the "transferred" screen.
+        delay(10_000L)
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /** New phone: collects the encrypted pieces; only this transfer's QR secret opens them. */
+    private suspend fun handleMoveChunk(senderUuid: String, body: ByteArray) {
+        val st = inState ?: return
+        if (st.importing) return
+        val c = MoveWire.decodeChunk(body) ?: return
+        if (!c.transferId.contentEquals(st.transferId)) return
+        val from = st.from
+        if (from != null && from != senderUuid) return
+        if (st.total != 0 && st.total != c.total) return
+        val plain = MoveCrypto.decryptChunk(st.secret, st.transferId, c.index, c.total, c.ciphertext) ?: return
+        st.from = senderUuid
+        st.total = c.total
+        st.chunks[c.index] = plain
+        transfer.value = Transfer.InReceiving(st.chunks.size, st.total)
+        if (st.chunks.size < st.total) return
+        st.importing = true
+        val all = java.io.ByteArrayOutputStream().also { out -> for (i in 0 until st.total) out.write(st.chunks[i] ?: return) }.toByteArray()
+        st.chunks.values.forEach { it.fill(0) }
+        st.chunks.clear()
+        val p = MoveWire.decodePayload(all)
+        all.fill(0)
+        if (p == null) { transfer.value = Transfer.Failed("bad_package"); inState = null; return }
+        try {
+            importTransfer(senderUuid, p, st)
+        } catch (e: Exception) {
+            transfer.value = Transfer.Failed((e as? ChatError)?.message ?: "import_failed")
+            inState = null
+        }
+    }
+
+    private suspend fun importTransfer(senderUuid: String, p: MoveWire.Payload, st: InState) {
+        // The package must come from the account it describes, and end with a link to THIS phone.
+        if (p.oldUuid != senderUuid) throw ChatError("wrong_sender")
+        val seenIk = stores.identity.getIdentity(addressOf(senderUuid))?.serialize()
+        if (seenIk == null || !seenIk.contentEquals(p.oldIk)) throw ChatError("wrong_sender")
+        val links = p.chain.map { MoveWire.decodeMoved(it) ?: throw ChatError("bad_chain") }
+        val last = links.lastOrNull() ?: throw ChatError("bad_chain")
+        val myIk = identity.classical.publicKey.serialize()
+        if (last.oldUuid != p.oldUuid || !last.oldIk.contentEquals(p.oldIk) || !last.oldPqik.contentEquals(p.oldPqik) ||
+            last.newUuid != uuid || !last.newIk.contentEquals(myIk) || !last.newPqik.contentEquals(identity.pq.publicKey) ||
+            !MoveCrypto.verifyLink(last)
+        ) throw ChatError("bad_chain")
+        // Earlier links must chain into each other (each one's new account is the next one's old account).
+        for (i in 0 until links.size - 1) {
+            val a = links[i]; val b = links[i + 1]
+            if (a.newUuid != b.oldUuid || !a.newIk.contentEquals(b.oldIk) || !a.newPqik.contentEquals(b.oldPqik) || !MoveCrypto.verifyLink(a)) throw ChatError("bad_chain")
+        }
+        if (!canReceiveTransfer()) throw ChatError("not_empty")
+
+        val alias = normalizeAlias(p.alias).let { if (isValidAlias(it)) it else "" }
+        val lang = if (p.lang == "en") "en" else "es"
+        val ttl = if (p.ttlSeconds == 20 || p.ttlSeconds == 30) p.ttlSeconds else 30
+        val theme = p.themeMode.takeIf { it in setOf("auto", "light", "dark") } ?: "auto"
+        val accent = p.accent.takeIf { it.length <= 16 && it.all { ch -> ch.isLetterOrDigit() || ch == '_' } } ?: "teal"
+        stores.transaction {
+            if (alias.isNotEmpty()) ProfileStore(stores.db).save(alias, lang, ttl, theme, accent)
+            for (c in p.contacts) {
+                if (c.uuid == uuid || c.uuid == p.oldUuid) continue
+                stores.contacts.upsert(Contact(
+                    c.uuid, Primitives.cleanForeignAlias(c.alias.orEmpty()).ifBlank { null }, c.nickname?.take(64), c.ik, c.pqik, c.lastIat, true,
+                    c.fullName?.take(64),
+                ))
+                synchronized(cryptoLock) { stores.identity.pin(addressOf(c.uuid), IdentityKey(c.ik)) }
+            }
+            for (b in p.blocked) if (b != uuid) stores.blocked.block(b)
+            val myPqHash = sha256(identity.pq.publicKey)
+            for (g in p.groups) {
+                val members = g.members.map { m ->
+                    if (m.uuid == p.oldUuid) GroupMember(uuid, m.joinedEpoch, myIk, myPqHash, m.alias) else GroupMember(m.uuid, m.joinedEpoch, m.ik, m.pqikHash, m.alias)
+                }.distinctBy { it.uuid }
+                val admin = if (g.adminUuid == p.oldUuid) uuid else g.adminUuid
+                val createdBy = if (g.createdBy == p.oldUuid) uuid else g.createdBy
+                stores.groups.save(
+                    Group(g.groupId, Primitives.cleanGroupName(g.name).ifEmpty { "Grupo" }, createdBy, admin, g.epoch, g.sigC, g.sigPq, g.createdAt),
+                    members,
+                )
+            }
+            for (x in p.prefs) {
+                val key = if (x.threadKey == p.oldUuid) uuid else x.threadKey
+                stores.chatPrefs.set(key, stores.chatPrefs.get(key).copy(pinned = x.pinned, muted = x.muted, archived = x.archived))
+            }
+            stores.moves.setChain(p.chain.takeLast(MoveWire.MAX_CHAIN))
+            stores.moves.addPending(p.contacts.map { it.uuid }.filter { it != uuid && it != p.oldUuid })
+        }
+        val nContacts = stores.contacts.all().count { it.isContact }
+        val nGroups = stores.groups.countAll()
+        // Tell the old phone we have it all (only the QR secret can produce this), so it may delete itself.
+        runCatching {
+            sendKindToContact(
+                Contact(p.oldUuid, null, pinnedIk = p.oldIk, pinnedPqik = p.oldPqik, lastIat = null, isContact = false),
+                InnerWire.Meta.Kind.TEXT, MoveWire.encodeAck(MoveWire.Ack(st.transferId, MoveCrypto.ackTag(st.secret, st.transferId))), null,
+            )
+        }
+        st.secret.fill(0)
+        inState = null
+        transfer.value = Transfer.InDone(nContacts, nGroups)
+        onContactAdded(uuid)
+        onGroupsChanged()
+        // Our own notices (the old phone sends them too), then the groups we now administer, re-signed with our keys.
+        bgScope.launch {
+            for (c in stores.moves.pending()) runCatching { sendMoveNoticesIfPending(c) }
+            for (g in stores.groups.list().filter { it.adminUuid == uuid }) {
+                runCatching {
+                    val updated = resignRosterAtEpoch(g, stores.groups.members(g.groupId), g.epoch + 1)
+                    fanOutRoster(updated, stores.groups.members(g.groupId), extraRecipients = emptyList())
+                }
+            }
+        }
+    }
+
+    /** Sends our MOVED links (oldest first) to [peer] if it has not confirmed the move yet; once per run. */
+    private suspend fun sendMoveNoticesIfPending(peer: String) {
+        if (peer in noticesSentRun || !stores.moves.isPending(peer)) return
+        val chain = stores.moves.chain()
+        if (chain.isEmpty()) return
+        for (l in chain) sendKindRaw(peer, InnerWire.Meta.Kind.TEXT, l, null)
+        noticesSentRun.add(peer)
+    }
+
+    /**
+     * A contact changed phones. Accepted only if the link is signed by the keys WE pinned for that
+     * contact (both signatures), whoever delivered it (the old phone or the new one). Then the contact,
+     * its chat settings and its place in our groups move to the new uuid, and the old uuid is dead here.
+     */
+    private suspend fun handleMovedRecord(senderUuid: String, body: ByteArray) {
+        val l = MoveWire.decodeMoved(body) ?: return
+        // No check on who delivered it: a link is the old account's own signed statement, and a contact who
+        // missed an earlier move gets the whole chain from the LAST phone (A->B then B->C, sent by C).
+        if (l.newUuid == uuid || l.oldUuid == uuid) return
+        if (stores.moves.isMovedAway(l.oldUuid)) return // already followed
+        val old = stores.contacts.get(l.oldUuid)?.takeIf { it.isContact } ?: return // only contacts follow a move
+        if (old.pinnedIk == null || old.pinnedPqik == null || !old.pinnedIk.contentEquals(l.oldIk) || !old.pinnedPqik.contentEquals(l.oldPqik)) return
+        if (!MoveCrypto.verifyLink(l)) return
+        if (l.at > System.currentTimeMillis() + 24 * 3_600_000L) return // a link "from the future" is not trusted
+        val existing = stores.contacts.get(l.newUuid)
+        if (existing?.pinnedIk != null && !existing.pinnedIk.contentEquals(l.newIk)) return
+        if (stores.blocked.isBlocked(l.oldUuid)) { stores.blocked.block(l.newUuid); stores.moves.markMoved(l.oldUuid, l.newUuid, System.currentTimeMillis()); return }
+        synchronized(cryptoLock) {
+            val known = stores.identity.getIdentity(addressOf(l.newUuid))
+            if (known != null && !known.serialize().contentEquals(l.newIk)) return
+            stores.identity.pin(addressOf(l.newUuid), IdentityKey(l.newIk))
+        }
+        val now = System.currentTimeMillis()
+        val adminGroups = mutableListOf<ByteArray>()
+        stores.transaction {
+            stores.contacts.upsert(Contact(l.newUuid, old.alias, old.nickname, l.newIk, l.newPqik, null, true, old.fullName))
+            stores.contacts.remove(l.oldUuid)
+            stores.keyChanges.remove(l.oldUuid)
+            stores.chatPrefs.get(l.oldUuid).let { stores.chatPrefs.set(l.newUuid, it) }
+            stores.chatPrefs.remove(l.oldUuid)
+            stores.moves.markMoved(l.oldUuid, l.newUuid, now)
+            val newPqHash = sha256(l.newPqik)
+            for (g in stores.groups.list()) {
+                val ms = stores.groups.members(g.groupId)
+                if (ms.none { it.uuid == l.oldUuid } && g.adminUuid != l.oldUuid) continue
+                val replaced = ms.map { m ->
+                    if (m.uuid == l.oldUuid) GroupMember(l.newUuid, m.joinedEpoch, l.newIk, newPqHash, m.alias) else m
+                }.distinctBy { it.uuid }
+                val admin = if (g.adminUuid == l.oldUuid) l.newUuid else g.adminUuid
+                val createdBy = if (g.createdBy == l.oldUuid) l.newUuid else g.createdBy
+                stores.groups.save(Group(g.groupId, g.name, createdBy, admin, g.epoch, g.adminSigC, g.adminSigPq, g.createdAt), replaced)
+                if (g.adminUuid == uuid) adminGroups += g.groupId
+            }
+        }
+        runCatching { stores.session.deleteSession(addressOf(l.oldUuid)) }
+        stores.unopened.deletePeer(l.oldUuid)
+        disappear.wipePeer(l.oldUuid, byPeer = false)
+        onContactAdded(l.newUuid)
+        onGroupsChanged()
+        // Groups we administer: re-sign with the member's new keys so the others accept them right away.
+        if (adminGroups.isNotEmpty()) bgScope.launch {
+            for (gid in adminGroups) runCatching {
+                val g = stores.groups.get(gid) ?: return@runCatching
+                val updated = resignRosterAtEpoch(g, stores.groups.members(gid), g.epoch + 1)
+                fanOutRoster(updated, stores.groups.members(gid), extraRecipients = emptyList())
+            }
+        }
+    }
+
+    /** New uuids of contacts who changed phones, whose note the owner has not closed yet. */
+    fun movedContactsToNote(): Set<String> = stores.moves.unnoted()
+    fun dismissMovedNote(peer: String) = stores.moves.markNoted(peer)
+
     // ---- housekeeping -------------------------------------------------------------------------
 
     /**
@@ -1800,6 +2212,8 @@ class ChatSession(context: Context) {
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastSweep >= 60_000L) {
+                    // Transfer: contacts we could not notify yet (offline, no bundle) are retried here.
+                    if (relay.state == RelayState.Ready) for (p in stores.moves.pending()) runCatching { sendMoveNoticesIfPending(p) }
                     stores.unopened.deleteQueuedBefore(now - UNOPENED_TTL_MS)
                     lastSweep = now
                 }
