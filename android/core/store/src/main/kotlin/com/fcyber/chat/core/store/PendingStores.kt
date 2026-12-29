@@ -30,6 +30,8 @@ class UnopenedStore(private val db: SQLiteDatabase) {
     fun delete(mid: String) { db.execSQL("DELETE FROM unopened WHERE mid = ?", arrayOf<Any?>(mid)) }
     fun deletePeer(peer: String) { db.execSQL("DELETE FROM unopened WHERE peer = ?", arrayOf<Any?>(peer)) }
     fun deleteAll() { db.execSQL("DELETE FROM unopened") }
+    /** A contact moved to a new uuid ("Transferir a teléfono nuevo"): their unopened messages follow them. */
+    fun renamePeer(oldPeer: String, newPeer: String) { db.execSQL("UPDATE unopened SET peer = ? WHERE peer = ?", arrayOf<Any?>(newPeer, oldPeer)) }
     /** Audit 18 (2026-12-28): (rows, bytes) waiting unopened in [peer]'s thread. */
     fun usage(peer: String): Pair<Int, Long> =
         db.query("SELECT COUNT(*), IFNULL(SUM(LENGTH(payload) + IFNULL(LENGTH(quote_payload), 0)), 0) FROM unopened WHERE peer = ?", arrayOf<Any?>(peer))

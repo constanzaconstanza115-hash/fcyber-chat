@@ -99,6 +99,6 @@ object MoveCrypto {
             update("FCYBER-MOVE-SAS-v1".toByteArray(Charsets.US_ASCII)); update(secret); update(newIk)
         }.digest()
         val n = ((h[0].toLong() and 0xFF) shl 24) or ((h[1].toLong() and 0xFF) shl 16) or ((h[2].toLong() and 0xFF) shl 8) or (h[3].toLong() and 0xFF)
-        return "%06d".format(n % 1_000_000L)
+        return String.format(java.util.Locale.ROOT, "%06d", n % 1_000_000L)
     }
 }

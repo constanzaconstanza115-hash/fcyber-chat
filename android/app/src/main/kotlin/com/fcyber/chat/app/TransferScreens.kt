@@ -1,5 +1,6 @@
 package com.fcyber.chat.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,10 @@ import kotlinx.coroutines.withContext
  * says, in plain words, that this phone will stop working with the account.
  */
 
+/** "1 contacto" / "3 contactos" (and English), for the counts on these screens. */
+private fun countText(es: Boolean, n: Int, oneEs: String, manyEs: String, oneEn: String, manyEn: String): String =
+    "$n " + if (es) (if (n == 1) oneEs else manyEs) else (if (n == 1) oneEn else manyEn)
+
 private fun transferError(es: Boolean, reason: String): String = when (reason) {
     "bad_qr" -> if (es) "Ese no es un código de transferencia de FCyber Chat." else "That is not an FCyber Chat transfer code."
     "same_phone" -> if (es) "Ese código es de este mismo teléfono." else "That code is from this same phone."
@@ -56,6 +61,8 @@ private fun transferError(es: Boolean, reason: String): String = when (reason) {
     "network_error" -> if (es) "Sin conexión. Conéctate y vuelve a intentarlo." else "No connection. Connect and try again."
     "not_empty" -> if (es) "Este teléfono ya tiene contactos: la transferencia solo se puede recibir en una app recién instalada." else "This phone already has contacts: a transfer can only be received on a freshly installed app."
     "no_answer" -> if (es) "El teléfono nuevo no confirmó. En este teléfono no se borró nada. Revisa que el nuevo tenga la app abierta y conectada; si confirma ahora, la transferencia termina sola." else "The new phone did not confirm. Nothing was erased on this phone. Check the new phone has the app open and connected; if it confirms now, the transfer finishes on its own."
+    "wrong_sender", "bad_chain", "bad_package", "import_failed" -> if (es) "Lo recibido no es una transferencia válida de tu teléfono anterior. No se guardó nada. Cancela y vuelve a empezar en los dos teléfonos." else "What arrived is not a valid transfer from your previous phone. Nothing was saved. Cancel and start again on both phones."
+    "send_failed" -> if (es) "No se pudo enviar. En este teléfono no se borró nada. Revisa la conexión y vuelve a empezar." else "Could not send. Nothing was erased on this phone. Check the connection and start again."
     "too_big" -> if (es) "Hay demasiados datos para transferir." else "There is too much data to transfer."
     else -> (if (es) "No se pudo completar la transferencia" else "The transfer could not be completed") + " ($reason)."
 }
@@ -106,8 +113,8 @@ fun TransferInScreen(session: ChatSession?, relayState: RelayState, lang: String
             is ChatSession.Transfer.InDone -> {
                 Text("✅", fontSize = 48.sp)
                 Text(
-                    if (es) "Listo: ${st.contacts} contactos y ${st.groups} grupos. Tus contactos verán que te cambiaste de teléfono; tu teléfono anterior deja de funcionar con esta cuenta en unos segundos."
-                    else "Done: ${st.contacts} contacts and ${st.groups} groups. Your contacts will see you changed phones; your previous phone stops working with this account in a few seconds.",
+                    if (es) "Listo: ${countText(true, st.contacts, "contacto", "contactos", "", "")} y ${countText(true, st.groups, "grupo", "grupos", "", "")}. Tus contactos verán que te cambiaste de teléfono; tu teléfono anterior deja de funcionar con esta cuenta en unos segundos."
+                    else "Done: ${countText(false, st.contacts, "", "", "contact", "contacts")} and ${countText(false, st.groups, "", "", "group", "groups")}. Your contacts will see you changed phones; your previous phone stops working with this account in a few seconds.",
                     textAlign = TextAlign.Center,
                 )
                 Button(onClick = onFinished) { Text(if (es) "Empezar" else "Start") }
@@ -121,7 +128,8 @@ fun TransferInScreen(session: ChatSession?, relayState: RelayState, lang: String
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-        if (state !is ChatSession.Transfer.InDone && state !is ChatSession.Transfer.InReceiving) {
+        // Always offered until done: if the old phone stops half-way, this screen must not be a dead end.
+        if (state !is ChatSession.Transfer.InDone) {
             TextButton(onClick = onCancel) { Text(if (es) "Cancelar" else "Cancel") }
         }
     }
@@ -208,7 +216,7 @@ fun TransferOutScreen(
                     else "⚠️ When it finishes, this phone will stop working with this account and will be erased.",
                     color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { understood = !understood }) {
                     Checkbox(checked = understood, onCheckedChange = { understood = it })
                     Text(if (es) "Entiendo que este teléfono dejará de funcionar con esta cuenta" else "I understand this phone will stop working with this account")
                 }
@@ -268,8 +276,8 @@ fun TransferOutScreen(
                         title = { Text(if (es) "¿Transferir la cuenta?" else "Transfer the account?") },
                         text = {
                             Text(
-                                if (es) "El teléfono viejo dejará de funcionar con esta cuenta. Tus ${c.contacts} contactos y ${c.groups} grupos pasan al teléfono nuevo y todo se borra de este teléfono. Esto no se puede deshacer."
-                                else "The old phone will stop working with this account. Your ${c.contacts} contacts and ${c.groups} groups move to the new phone and everything is erased from this phone. This cannot be undone.",
+                                if (es) "El teléfono viejo dejará de funcionar con esta cuenta. Tus contactos (${c.contacts}) y grupos (${c.groups}) pasan al teléfono nuevo y todo se borra de este teléfono. Esto no se puede deshacer."
+                                else "The old phone will stop working with this account. Your contacts (${c.contacts}) and groups (${c.groups}) move to the new phone and everything is erased from this phone. This cannot be undone.",
                             )
                         },
                         confirmButton = {

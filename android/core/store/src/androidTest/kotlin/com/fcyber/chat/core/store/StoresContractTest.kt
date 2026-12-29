@@ -288,4 +288,24 @@ class StoresContractTest {
         ChatStorage.startFreshAfterMove(context(), name)
         assertFalse(ChatStorage.accountMoved(context()))
     }
+
+    @Test
+    fun `unopened messages of a contact that moved follow it to the new uuid`() {
+        val u = freshStores("contract_rename.db").unopened
+        u.put(UnopenedRow("m1", "old", "TEXT", byteArrayOf(1), null, 10L))
+        u.put(UnopenedRow("m2", "other", "TEXT", byteArrayOf(2), null, 11L))
+        u.renamePeer("old", "new")
+        assertEquals(listOf("new", "other"), u.all().map { it.peer })
+    }
+
+    @Test
+    fun `the moved screen remembers the account language and forgets it on a new account`() {
+        ChatStorage.startFreshAfterMove(context(), "contract_lang.db")
+        ChatStorage.markMoved(context(), "es")
+        assertTrue(ChatStorage.accountMoved(context()))
+        assertEquals("es", ChatStorage.movedLang(context()))
+        ChatStorage.startFreshAfterMove(context(), "contract_lang.db")
+        assertNull(ChatStorage.movedLang(context()))
+        assertFalse(ChatStorage.accountMoved(context()))
+    }
 }

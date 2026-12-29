@@ -101,9 +101,16 @@ class ChatStorage(private val context: Context, private val dbName: String = "ch
 
     companion object {
         private const val MOVED_KEY = "account_moved"
+        private const val MOVED_LANG_KEY = "account_moved_lang"
 
         /** The new phone confirmed it has the account: from now on this phone never opens it again. */
-        fun markMoved(context: Context) { notices(context).edit().putBoolean(MOVED_KEY, true).commit() }
+        fun markMoved(context: Context, lang: String? = null) {
+            // The account's language goes with it; kept (just "es"/"en") so the "transferred" screen speaks it.
+            notices(context).edit().putBoolean(MOVED_KEY, true).apply { if (lang == "es" || lang == "en") putString(MOVED_LANG_KEY, lang) }.commit()
+        }
+
+        /** The language the moved account used ("es"/"en"), or null if unknown. */
+        fun movedLang(context: Context): String? = notices(context).getString(MOVED_LANG_KEY, null)
 
         /** Deletes whatever is left of a moved account (a phone that died between the confirmation and the wipe). */
         fun wipeAfterMove(context: Context, dbName: String = "chat.db") {
@@ -119,7 +126,7 @@ class ChatStorage(private val context: Context, private val dbName: String = "ch
         fun startFreshAfterMove(context: Context, dbName: String = "chat.db") {
             android.database.sqlite.SQLiteDatabase.deleteDatabase(context.getDatabasePath(dbName))
             DbKeyManager(context).destroy()
-            notices(context).edit().remove(MOVED_KEY).commit()
+            notices(context).edit().remove(MOVED_KEY).remove(MOVED_LANG_KEY).commit()
         }
 
         private fun notices(context: Context) = context.getSharedPreferences("fcyber_notices", Context.MODE_PRIVATE)

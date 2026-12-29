@@ -205,4 +205,20 @@ class DisappearTest {
         c.advance(11)
         assertEquals(listOf(1, 2), order)
     }
+
+    @Test
+    fun `a contact that moved keeps its unopened messages under the new thread and they still expire`() {
+        val c = FakeClock()
+        val d = Disappear(c)
+        d.addIncoming("old", "m1", b("hola"), null, 0)
+        d.addIncoming("g", "m2", b("en grupo"), null, 0, sender = "old")
+        d.renamePeer("old", "new")
+        assertEquals(Preview.NONE, d.preview("old"))
+        assertEquals(Preview.NEW, d.preview("new"))
+        assertEquals("new", d.threadOf("m1"))
+        assertEquals("new", (d.view("g").single() as ViewItem.Msg).sender)
+        assertEquals("hola", String(d.open("m1")!!.text, Charsets.UTF_8))
+        c.advance(UNOPENED_TTL_MS)
+        assertFalse(d.has("m2"))
+    }
 }

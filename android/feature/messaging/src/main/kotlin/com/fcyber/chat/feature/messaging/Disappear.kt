@@ -15,14 +15,14 @@ enum class EntryState { UNOPENED, OPENED, SENT }
 
 private class Entry(
     val mid: String,
-    val peer: String, // the THREAD this message belongs to: a 1:1 peer uuid, or a group thread key
+    var peer: String, // the THREAD this message belongs to: a 1:1 peer uuid, or a group thread key
     val dir: Dir,
     val text: ByteArray,
     val quote: ByteArray?,
     var state: EntryState,
     var opened: Boolean, // text already handed to the UI by open()
     var timer: Any?,
-    val sender: String? = null, // group only: who actually sent an incoming message (for per-sender labels); null in a 1:1 thread, where the thread IS the sender
+    var sender: String? = null, // group only: who actually sent an incoming message (for per-sender labels); null in a 1:1 thread, where the thread IS the sender
 ) {
     /** Owner 2026-12-02: an OUTGOING message reached the other phone (a delivery receipt came back). */
     var delivered: Boolean = false
@@ -280,6 +280,22 @@ class Disappear(private val clock: Clock, ttlSeconds: Int = 30) {
         if (byPeer) logs[peer] = mutableListOf(LogItem.PeerWiped) else logs.remove(peer)
         onChange(peer)
         return n
+    }
+
+    /**
+     * Owner 2026-12-28 ("Transferir a teléfono nuevo"): a contact moved to a new uuid. Their messages here
+     * (unopened ones included) follow them to the new thread instead of being lost, and in group threads
+     * the sender label follows too. Timers keep running unchanged.
+     */
+    @Synchronized fun renamePeer(oldPeer: String, newPeer: String) {
+        if (oldPeer == newPeer) return
+        for (e in entries.values) {
+            if (e.peer == oldPeer) e.peer = newPeer
+            if (e.sender == oldPeer) e.sender = newPeer
+        }
+        val moved = logs.remove(oldPeer)
+        if (moved != null) logs[newPeer] = (logs[newPeer] ?: mutableListOf()).also { it.addAll(0, moved) }
+        onChange(newPeer)
     }
 
     /** Shutdown: zero everything. */

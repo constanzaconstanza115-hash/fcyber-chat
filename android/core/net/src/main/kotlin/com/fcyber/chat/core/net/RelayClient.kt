@@ -532,7 +532,10 @@ class RelayClient(
     private fun backoffMs(): Long {
         reconnectAttempt++
         val base = minOf(30_000L, 1_000L * (1L shl minOf(reconnectAttempt, 5)))
-        val jitter = SecureRandom().nextLong(base / 2 + 1)
+        // Audit 2026-12-28 (3-user emulator test): SecureRandom.nextLong(bound) is a Java 17
+        // RandomGenerator method that Android only has from API 35 -- on Android 12-14 every reconnect
+        // crashed the app (NoSuchMethodError). Jitter needs no crypto: ThreadLocalRandom exists on all.
+        val jitter = java.util.concurrent.ThreadLocalRandom.current().nextLong(base / 2 + 1)
         return base / 2 + jitter
     }
 }

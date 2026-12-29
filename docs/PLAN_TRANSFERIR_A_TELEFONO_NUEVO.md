@@ -20,6 +20,31 @@
 > - Los avisos no se aceptan con fecha de más de 24 h en el futuro; el que entrega el aviso puede ser
 >   cualquiera (la firma es lo que cuenta), así funciona la cadena A → B → C.
 
+## Auditoría completa (28-29 dic 2026)
+
+Prueba de punta a punta en un emulador con 3 usuarios de Android (contacto, teléfono viejo, teléfono
+nuevo), dos mudanzas seguidas (A → B → C): el contacto siguió las dos, los mensajes llegaron en las dos
+direcciones, el viejo quedó en "Esta cuenta se transfirió" con la base y la llave borradas.
+
+Arreglado en la auditoría:
+- Un contacto podía firmar una "mudanza" hacia la cuenta de OTRO contacto y hacer que ese otro apareciera
+  con su nombre. Ahora el uuid nuevo tiene que ser desconocido (ni contacto, ni miembro de un grupo, ni
+  visto antes salvo que el aviso lo mande el propio teléfono nuevo).
+- Los mensajes sin abrir del que se mudó se borraban en el teléfono del contacto: ahora pasan al chat nuevo.
+- El relay guarda los mensajes 1 hora: el nuevo reenvía el aviso cada hora (hasta 14 días) a quien no
+  confirmó; el contacto confirma devolviendo el aviso.
+- La confirmación del nuevo al viejo se reintenta hasta que sale; una confirmación tardía de un intento
+  anterior también termina bien (con la cadena de ESE intento).
+- El código de 6 dígitos ya no depende del idioma del teléfono.
+- La pantalla final del viejo usa el idioma de la cuenta; "1 contacto" bien escrito; "Cancelar" siempre
+  visible al recibir; toda la línea "Entiendo que…" marca la casilla.
+- El servicio del viejo se apaga tras la transferencia (sin aviso "conectado").
+
+Encontrado en la misma prueba, fuera de la transferencia (también arreglado):
+- `SecureRandom.nextLong(límite)` no existe en Android 12-14: cada reconexión al relay cerraba la app.
+- Si Android rechazaba reiniciar el servicio en segundo plano, la app se cerraba en bucle.
+- La pantalla de inicio se rendía a los 20 s con un error fijo aunque la conexión llegara después.
+
 ## Diseño original (2026-12-28)
 
 Fecha: 2026-12-28. Pedido del dueño: poder pasar la app y los contactos a otro teléfono. Al pasarla, la del teléfono viejo **deja de funcionar**: nunca dos teléfonos con la misma cuenta.

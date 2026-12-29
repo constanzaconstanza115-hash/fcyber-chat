@@ -1465,7 +1465,7 @@ class ChatSession(context: Context) {
         // A contact that moved to a new phone: its old uuid is dead here (the move was verified).
         if (stores.moves.isMovedAway(senderUuid)) return true
         // Anything from a contact at OUR new uuid means they follow the move: no more notices for them.
-        if (stores.contacts.get(senderUuid)?.isContact == true) stores.moves.clearPending(senderUuid)
+        if (stores.moves.isPending(senderUuid) && stores.contacts.get(senderUuid)?.isContact == true) stores.moves.clearPending(senderUuid)
 
         // Roster control (B.7 step 6): a 1:1 TEXT whose body is a signed roster record. Handled before
         // any chat routing -- it bootstraps/updates a group and is never shown as a chat bubble. Done
@@ -1834,11 +1834,19 @@ class ChatSession(context: Context) {
     private class OutState(val qr: MoveWire.Qr, val bundle: HybridBundle) {
         @Volatile var sent = false
         @Volatile var acked = false
+        /** The MOVED chain signed for THIS attempt (ends with old -> this new phone). */
+        @Volatile var chain: List<ByteArray> = emptyList()
     }
     @Volatile private var outState: OutState? = null
+    /** Every package this run already sent: a late confirmation from ANY of them still finishes the hand-over. */
+    private val sentOuts = java.util.concurrent.CopyOnWriteArrayList<OutState>()
 
-    /** Contacts already sent our move notices during this run (the rest are retried by housekeeping). */
-    private val noticesSentRun = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /**
+     * When each unconfirmed contact last got our move notices (this run). The relay keeps a message for
+     * 1 hour only, so a contact offline longer would miss them: they are re-sent hourly while the
+     * contact has not confirmed (its echo of the link, or any message to us), for 14 days at most.
+     */
+    private val noticesSentAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** New phone: only a fresh account (no contacts, no groups) may receive a transfer -- never merged into one in use. */
     fun canReceiveTransfer(): Boolean = stores.contacts.all().none { it.isContact } && stores.groups.countAll() == 0
@@ -1864,10 +1872,8 @@ class ChatSession(context: Context) {
         // Once the package went out, the new phone may still confirm later: keep listening for that
         // confirmation (this run), so this phone still hands over cleanly instead of living on beside it.
         val o = outState
-        if (o == null || !o.sent || o.acked) {
-            o?.qr?.secret?.fill(0)
-            outState = null
-        }
+        if (o != null && !o.sent) o.qr.secret.fill(0) // a sent one keeps its secret in sentOuts for a late confirmation
+        outState = null
         transfer.value = Transfer.Idle
     }
 
@@ -1946,14 +1952,14 @@ class ChatSession(context: Context) {
                 part.fill(0)
             }
             bytes.fill(0)
-            // Kept so the notices go out even if the new phone's "received" is the last thing we hear.
-            stores.moves.setChain(chain)
+            o.chain = chain
             o.sent = true
+            sentOuts.add(o)
             relay.keepWarm(180_000L)
             // No confirmation in 3 minutes: tell the owner (nothing was deleted). A late one is still honoured.
             bgScope.launch {
                 delay(180_000L)
-                if (!o.acked && outState === o && transfer.value is Transfer.OutSending) transfer.value = Transfer.Failed("no_answer")
+                if (!o.acked && transfer.value is Transfer.OutSending) transfer.value = Transfer.Failed("no_answer")
             }
         } catch (e: Exception) {
             transfer.value = Transfer.Failed((e as? ChatError)?.message ?: "send_failed")
@@ -1963,19 +1969,20 @@ class ChatSession(context: Context) {
 
     /** Old phone: the new phone proved it holds the QR secret and got everything. Notify contacts, then delete this account. */
     private suspend fun handleMoveAck(senderUuid: String, body: ByteArray) {
-        val o = outState ?: return
-        if (o.acked || senderUuid != o.qr.uuid) return
         val ack = MoveWire.decodeAck(body) ?: return
-        if (!ack.transferId.contentEquals(o.qr.transferId) || !MoveCrypto.ackValid(o.qr.secret, ack)) return
+        val o = sentOuts.firstOrNull { it.qr.uuid == senderUuid && it.qr.transferId.contentEquals(ack.transferId) } ?: return
+        if (sentOuts.any { it.acked } || !MoveCrypto.ackValid(o.qr.secret, ack)) return
         o.acked = true
+        outState = o
+        stores.moves.setChain(o.chain) // the chain of the attempt that was confirmed, not of a later one
         // From here the account belongs to the new phone: even if this phone dies mid-way, it never comes back up with it.
-        ChatStorage.markMoved(appContext)
+        ChatStorage.markMoved(appContext, runCatching { ProfileStore(stores.db).get()?.lang }.getOrNull())
         bgScope.launch { finishTransferOut() }
     }
 
     private suspend fun finishTransferOut() {
         transfer.value = Transfer.OutNotifying
-        val chain = stores.moves.chain()
+        val chain = outState?.chain ?: stores.moves.chain()
         for (c in stores.contacts.all().filter { it.isContact }) {
             try {
                 for (l in chain) sendKindRaw(c.uuid, InnerWire.Meta.Kind.TEXT, l, null)
@@ -1992,7 +1999,7 @@ class ChatSession(context: Context) {
         relay.stopWarm()
         runCatching { relay.close() }
         ChatStorage(appContext).destroyAfterTransfer()
-        outState?.qr?.secret?.fill(0)
+        for (x in sentOuts) x.qr.secret.fill(0)
         transfer.value = Transfer.OutDone
         // The account is gone: end this process (the service would otherwise keep running on it). The
         // screen gets a few seconds to show "Listo"; the next start shows the "transferred" screen.
@@ -2087,13 +2094,16 @@ class ChatSession(context: Context) {
         val nContacts = stores.contacts.all().count { it.isContact }
         val nGroups = stores.groups.countAll()
         // Tell the old phone we have it all (only the QR secret can produce this), so it may delete itself.
-        runCatching {
-            sendKindToContact(
-                Contact(p.oldUuid, null, pinnedIk = p.oldIk, pinnedPqik = p.oldPqik, lastIat = null, isContact = false),
-                InnerWire.Meta.Kind.TEXT, MoveWire.encodeAck(MoveWire.Ack(st.transferId, MoveCrypto.ackTag(st.secret, st.transferId))), null,
-            )
-        }
+        // Retried until it goes out: we already hold the account, so the old phone MUST learn it is done.
+        val ackBody = MoveWire.encodeAck(MoveWire.Ack(st.transferId, MoveCrypto.ackTag(st.secret, st.transferId)))
+        val oldPhone = Contact(p.oldUuid, null, pinnedIk = p.oldIk, pinnedPqik = p.oldPqik, lastIat = null, isContact = false)
         st.secret.fill(0)
+        bgScope.launch {
+            for (attempt in 0 until 40) {
+                if (runCatching { sendKindToContact(oldPhone, InnerWire.Meta.Kind.TEXT, ackBody, null) }.isSuccess) break
+                delay(15_000L)
+            }
+        }
         inState = null
         transfer.value = Transfer.InDone(nContacts, nGroups)
         onContactAdded(uuid)
@@ -2110,13 +2120,24 @@ class ChatSession(context: Context) {
         }
     }
 
-    /** Sends our MOVED links (oldest first) to [peer] if it has not confirmed the move yet; once per run. */
-    private suspend fun sendMoveNoticesIfPending(peer: String) {
-        if (peer in noticesSentRun || !stores.moves.isPending(peer)) return
+    /**
+     * Sends our MOVED links (oldest first) to [peer] if it has not confirmed the move yet and did not get
+     * them in the last 50 minutes. [periodic] (the hourly retry) also stops 14 days after the move; before
+     * a real message they always go first.
+     */
+    private suspend fun sendMoveNoticesIfPending(peer: String, periodic: Boolean = false) {
+        if (!stores.moves.isPending(peer)) return
+        val now = System.currentTimeMillis()
+        val last = noticesSentAt[peer]
+        if (last != null && now - last < 50 * 60_000L) return
         val chain = stores.moves.chain()
         if (chain.isEmpty()) return
+        if (periodic) {
+            val movedAt = MoveWire.decodeMoved(chain.last())?.at ?: return
+            if (now - movedAt > 14L * 24 * 3_600_000L) return
+        }
         for (l in chain) sendKindRaw(peer, InnerWire.Meta.Kind.TEXT, l, null)
-        noticesSentRun.add(peer)
+        noticesSentAt[peer] = now
     }
 
     /**
@@ -2128,14 +2149,23 @@ class ChatSession(context: Context) {
         val l = MoveWire.decodeMoved(body) ?: return
         // No check on who delivered it: a link is the old account's own signed statement, and a contact who
         // missed an earlier move gets the whole chain from the LAST phone (A->B then B->C, sent by C).
-        if (l.newUuid == uuid || l.oldUuid == uuid) return
+        // A contact echoing OUR link back: it has followed the move, so no more notices for it.
+        if (l.newUuid == uuid) {
+            if (stores.moves.isPending(senderUuid) && stores.contacts.get(senderUuid)?.isContact == true) stores.moves.clearPending(senderUuid)
+            return
+        }
+        if (l.oldUuid == uuid) return
         if (stores.moves.isMovedAway(l.oldUuid)) return // already followed
         val old = stores.contacts.get(l.oldUuid)?.takeIf { it.isContact } ?: return // only contacts follow a move
         if (old.pinnedIk == null || old.pinnedPqik == null || !old.pinnedIk.contentEquals(l.oldIk) || !old.pinnedPqik.contentEquals(l.oldPqik)) return
         if (!MoveCrypto.verifyLink(l)) return
         if (l.at > System.currentTimeMillis() + 24 * 3_600_000L) return // a link "from the future" is not trusted
+        // The new account must be a NEW one: never someone we already know. Otherwise a contact could sign a
+        // "move" onto another contact's (or group member's) account and have that person shown under its name.
         val existing = stores.contacts.get(l.newUuid)
-        if (existing?.pinnedIk != null && !existing.pinnedIk.contentEquals(l.newIk)) return
+        if (existing != null && (existing.isContact || (existing.pinnedIk != null && !existing.pinnedIk.contentEquals(l.newIk)))) return
+        if (stores.groups.list().any { g -> stores.groups.members(g.groupId).any { it.uuid == l.newUuid } }) return
+        if (senderUuid != l.newUuid && synchronized(cryptoLock) { stores.identity.getIdentity(addressOf(l.newUuid)) } != null) return
         if (stores.blocked.isBlocked(l.oldUuid)) { stores.blocked.block(l.newUuid); stores.moves.markMoved(l.oldUuid, l.newUuid, System.currentTimeMillis()); return }
         synchronized(cryptoLock) {
             val known = stores.identity.getIdentity(addressOf(l.newUuid))
@@ -2165,10 +2195,16 @@ class ChatSession(context: Context) {
             }
         }
         runCatching { stores.session.deleteSession(addressOf(l.oldUuid)) }
-        stores.unopened.deletePeer(l.oldUuid)
-        disappear.wipePeer(l.oldUuid, byPeer = false)
+        // Messages the old phone sent before moving are theirs too: they follow to the new chat, not lost.
+        stores.unopened.renamePeer(l.oldUuid, l.newUuid)
+        disappear.renamePeer(l.oldUuid, l.newUuid)
         onContactAdded(l.newUuid)
         onGroupsChanged()
+        // Confirm to the new phone (so it stops re-sending), once: when the new phone itself sent the link,
+        // or when the old phone sent its OWN link (the last of its chain). Earlier links of a chain get no echo.
+        if (senderUuid == l.newUuid || senderUuid == l.oldUuid) bgScope.launch {
+            runCatching { sendKindRaw(l.newUuid, InnerWire.Meta.Kind.TEXT, body, null) }
+        }
         // Groups we administer: re-sign with the member's new keys so the others accept them right away.
         if (adminGroups.isNotEmpty()) bgScope.launch {
             for (gid in adminGroups) runCatching {
@@ -2213,7 +2249,7 @@ class ChatSession(context: Context) {
                 val now = System.currentTimeMillis()
                 if (now - lastSweep >= 60_000L) {
                     // Transfer: contacts we could not notify yet (offline, no bundle) are retried here.
-                    if (relay.state == RelayState.Ready) for (p in stores.moves.pending()) runCatching { sendMoveNoticesIfPending(p) }
+                    if (relay.state == RelayState.Ready) for (p in stores.moves.pending()) runCatching { sendMoveNoticesIfPending(p, periodic = true) }
                     stores.unopened.deleteQueuedBefore(now - UNOPENED_TTL_MS)
                     lastSweep = now
                 }

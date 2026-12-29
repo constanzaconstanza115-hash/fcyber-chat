@@ -669,10 +669,14 @@ class MainActivity : ComponentActivity() {
                         got = try {
                             withTimeout(20_000) { ChatForegroundService.awaitSession() }
                         } catch (e: TimeoutCancellationException) {
-                            if (km?.isDeviceLocked == true) null
-                            else throw ChatError("No se pudo iniciar la conexión a tiempo (tarda demasiado). Cierra la app por completo y abrila de nuevo.")
+                            // Audit 2026-12-28 (slow emulator): this used to give up for good after 20 s,
+                            // leaving the error on screen even when the session came up seconds later.
+                            // Now the hint shows while it keeps waiting, and goes away once it is ready.
+                            if (km?.isDeviceLocked != true) startupError = "Está tardando más de lo normal en conectarse. Espera un momento; si no avanza, cierra la app por completo y ábrela de nuevo."
+                            null
                         }
                     }
+                    startupError = null
                     val s: ChatSession = got!!
                     // Real bug found 2026-11-09: the service connects independently of any
                     // Activity, so by the time this attaches, the relay may ALREADY be Ready --
@@ -996,9 +1000,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (accountMovedHere) {
-                        MovedAwayScreen(java.util.Locale.getDefault().language.let { if (it == "es") "es" else "en" }) {
+                        val movedLang = ChatStorage.movedLang(applicationContext) ?: java.util.Locale.getDefault().language.let { if (it == "es") "es" else "en" }
+                        MovedAwayScreen(movedLang) {
                             ChatStorage.startFreshAfterMove(applicationContext)
-                            android.widget.Toast.makeText(applicationContext, if (java.util.Locale.getDefault().language == "es") "Abre la app otra vez" else "Open the app again", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(applicationContext, if (movedLang == "es") "Abre la app otra vez" else "Open the app again", android.widget.Toast.LENGTH_LONG).show()
                             finishAndRemoveTask()
                             android.os.Process.killProcess(android.os.Process.myPid())
                         }

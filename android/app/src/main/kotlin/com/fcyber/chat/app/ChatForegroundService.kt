@@ -145,7 +145,16 @@ class ChatForegroundService : Service() {
         // slow first run (found 2026-11-09). It moves to serviceScope/IO below instead.
         // Explicit type: the manifest also lists microphone (for calls), and a bare startForeground
         // would ask for every listed type -- refused when the service starts in the background.
-        startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        // Audit 2026-12-28 (emulator log): when Android restarts this sticky service on its own while the
+        // app is in the background (e.g. after a crash), Android 12+ may refuse startForeground and the
+        // refusal crashed the app again in a loop. Now the service just stops; opening the app starts it.
+        try {
+            startForeground(CONNECTION_NOTIFICATION_ID, buildConnectionNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        } catch (e: android.app.ForegroundServiceStartNotAllowedException) {
+            if (runningInstance === this) runningInstance = null
+            stopSelf()
+            return
+        }
 
         // STAGE A (embedded Tor): start Tor and let it bootstrap in the background so we can confirm
         // on a real phone that the native lib loads and Tor reaches the network. Not yet wired to the
@@ -285,7 +294,13 @@ class ChatForegroundService : Service() {
             // behind the owner's back: wait until they choose "start a new account" on this phone.
             if (com.fcyber.chat.core.store.ChatStorage.accountMoved(applicationContext)) {
                 runCatching { com.fcyber.chat.core.store.ChatStorage.wipeAfterMove(applicationContext) }
-                delay(3_000L); continue
+                // Nothing to run here any more: no "connected" notification for an account that is gone.
+                // Starting a new account kills the process, and the next start brings the service back.
+                withContext(Dispatchers.Main) {
+                    runCatching { stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                }
+                kotlinx.coroutines.awaitCancellation()
             }
             try {
                 return withContext(Dispatchers.IO) { ChatSession(applicationContext) }
