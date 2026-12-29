@@ -45,13 +45,32 @@ const BLOCKED_BODY = 'This download is not available in your region (US sanction
   'Esta descarga no está disponible en tu región (sanciones de EE. UU.).\n';
 
 const server = http.createServer((req, res) => {
+  try {
+    handle(req, res);
+  } catch {
+    // Audit 26: whatever goes wrong with one request, the server keeps running.
+    try { if (!res.headersSent) res.writeHead(500); res.end(); } catch { /* socket already gone */ }
+  }
+});
+
+function handle(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   if (isBlockedRegion(clientIp(req))) {
     res.writeHead(451, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(BLOCKED_BODY);
     return;
   }
-  const reqPath = decodeURIComponent(req.url.split('?')[0]);
+  // Audit 26 (2026-12-28): a malformed escape ("/%E0%A4%A") made decodeURIComponent throw inside
+  // this handler, which crashed the whole process: one request took downloads and updates offline.
+  let reqPath;
+  try {
+    reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    res.writeHead(400);
+    res.end('bad request');
+    return;
+  }
+  if (reqPath.includes('\0')) { res.writeHead(400); res.end('bad request'); return; }
 
   // Owner 2026-11-28: Android App Links verification. The OS fetches this to confirm the app owns
   // the domain, so a tapped invite link opens the app instead of the browser. Must be real JSON
@@ -120,7 +139,8 @@ const server = http.createServer((req, res) => {
     'Content-Length': fs.statSync(filePath).size,
     'Content-Disposition': `attachment; filename="${path.basename(filePath)}"`,
   });
-  fs.createReadStream(filePath).pipe(res);
-});
+  // Audit 26: a read error must not become an unhandled 'error' event (that also crashes the process).
+  fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
+}
 
 server.listen(PORT, () => {});

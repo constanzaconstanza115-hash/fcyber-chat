@@ -18,7 +18,9 @@ temp files in the cache directory.
   WebRTC's internal log is set to `LS_NONE`.
 - Notifications: generic text only ("Tienes un mensaje nuevo", "Llamada grupal entrante"). No
   name and no content.
-- Clipboard: the app never copies anything.
+- Clipboard: the only thing copied is the invite link ("Copiar link"), marked sensitive so the
+  preview shows dots and keyboards do not keep it (2026-12-27). Corrected in round 28: this line
+  first said "never copies anything", because the search missed the `feature/qr` module.
 - Keyboard: `IME_FLAG_NO_PERSONALIZED_LEARNING` everywhere (the keyboard does not learn or sync).
 - Screen: `FLAG_SECURE` and hidden overlays (round 14).
 - Exported components: only the launcher and the invite links. The FileProvider is not exported
