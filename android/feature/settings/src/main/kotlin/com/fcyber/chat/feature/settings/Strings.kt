@@ -47,7 +47,7 @@ object SettingsStrings {
         SettingsKey.LEGAL_SECTION to "Legal & info",
         SettingsKey.TERMS_TITLE to "Terms of use",
         SettingsKey.TERMS_BODY to
-            "Last updated: December 27, 2026 (v4). FCyber Chat is provided by FCYBERSECURITY LLC, " +
+            "Last updated: December 29, 2026 (v5). FCyber Chat is provided by FCYBERSECURITY LLC, " +
                 "New York, USA (\"we\").\n\n" +
                 "1. Acceptance and age. By installing or using the app you accept these terms and " +
                 "the Privacy policy. You must be 18 or older.\n\n" +
@@ -87,7 +87,7 @@ object SettingsStrings {
 
         SettingsKey.PRIVACY_TITLE to "Privacy policy",
         SettingsKey.PRIVACY_BODY to
-            "Last updated: December 27, 2026 (v4). Responsible: FCYBERSECURITY LLC, New York, " +
+            "Last updated: December 29, 2026 (v5). Responsible: FCYBERSECURITY LLC, New York, " +
                 "USA. Contact: soporte@fcybersecurity.com\n\n" +
                 "1. What we never ask for. No phone number, email, real name, account or " +
                 "password. The app does not read your contacts or your location. No ads, no " +
@@ -97,7 +97,12 @@ object SettingsStrings {
                 "are kept only on your phone, in an encrypted database. Messages delete " +
                 "themselves after they are opened, on the timer you choose. There is no cloud " +
                 "backup: if you uninstall the app or lose your phone, everything is gone and " +
-                "cannot be recovered.\n\n" +
+                "cannot be recovered. If you still have your phone, you can move your account to " +
+                "a new one with \"Transfer to new phone\" (Settings): your contacts, groups, " +
+                "blocked contacts and settings travel end-to-end encrypted from one phone to the " +
+                "other through our server, which cannot read them; your contacts see that you " +
+                "changed phones; and everything is erased from the old phone. Unopened messages " +
+                "are not moved.\n\n" +
                 "3. Messages. Messages are end-to-end encrypted (Signal protocol plus a hybrid " +
                 "post-quantum key exchange). They reach our server only through the Tor network, " +
                 "so the server does not see your IP address and does not know who sent each " +
@@ -187,7 +192,7 @@ object SettingsStrings {
         SettingsKey.LEGAL_SECTION to "Legal e información",
         SettingsKey.TERMS_TITLE to "Términos de uso",
         SettingsKey.TERMS_BODY to
-            "Última actualización: 27 de diciembre de 2026 (v4). FCyber Chat lo ofrece " +
+            "Última actualización: 29 de diciembre de 2026 (v5). FCyber Chat lo ofrece " +
                 "FCYBERSECURITY LLC, Nueva York, EE. UU. (\"nosotros\").\n\n" +
                 "1. Aceptación y edad. Al instalar o usar la app aceptas estos términos y la " +
                 "Política de privacidad. Debes tener 18 años o más.\n\n" +
@@ -229,7 +234,7 @@ object SettingsStrings {
 
         SettingsKey.PRIVACY_TITLE to "Política de privacidad",
         SettingsKey.PRIVACY_BODY to
-            "Última actualización: 27 de diciembre de 2026 (v4). Responsable: FCYBERSECURITY " +
+            "Última actualización: 29 de diciembre de 2026 (v5). Responsable: FCYBERSECURITY " +
                 "LLC, Nueva York, EE. UU. Contacto: soporte@fcybersecurity.com\n\n" +
                 "1. Lo que nunca pedimos. Ni número de teléfono, ni correo, ni nombre real, ni " +
                 "cuenta, ni contraseña. La app no lee tu agenda ni tu ubicación. Sin publicidad, " +
@@ -239,7 +244,12 @@ object SettingsStrings {
                 "llaves de cifrado se guardan solo en tu teléfono, en una base de datos cifrada. " +
                 "Los mensajes se borran solos después de abrirlos, en el tiempo que elijas. No " +
                 "hay copia en la nube: si desinstalas la app o pierdes el teléfono, todo se " +
-                "pierde y no se puede recuperar.\n\n" +
+                "pierde y no se puede recuperar. Si todavía tienes el teléfono, puedes pasar tu " +
+                "cuenta a uno nuevo con «Transferir a teléfono nuevo» (Ajustes): tus contactos, " +
+                "grupos, contactos bloqueados y ajustes viajan cifrados de extremo a extremo de un " +
+                "teléfono al otro a través de nuestro servidor, que no puede leerlos; tus contactos " +
+                "ven que te cambiaste de teléfono, y todo se borra del teléfono anterior. Los " +
+                "mensajes sin abrir no pasan.\n\n" +
                 "3. Mensajes. Los mensajes van cifrados de extremo a extremo (protocolo Signal más " +
                 "un intercambio de llaves poscuántico híbrido). Llegan a nuestro servidor solo " +
                 "por la red Tor, así que el servidor no ve tu dirección IP ni sabe quién envió " +

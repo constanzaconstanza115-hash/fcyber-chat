@@ -116,8 +116,9 @@ fun OnboardingScreen(
  * Bump when CONSENT_BODY or the Terms/Privacy texts change, in either language: `:app` compares the
  * stored version with this one and shows [ReconsentDialog] to anyone who accepted an older one.
  * v4 (2026-12-27): first full Terms of use + Privacy policy, checked against the code and servers.
+ * v5 (2026-12-29): Privacy policy point 2 explains "Transfer to new phone" (owner approved).
  */
-const val CONSENT_VERSION = "v4"
+const val CONSENT_VERSION = "v5"
 
 /** The exact text a consent record stands for: summary + full Terms + full Privacy policy. */
 fun consentRecordText(lang: String, termsText: String, privacyText: String): String =
