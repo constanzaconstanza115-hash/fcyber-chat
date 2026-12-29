@@ -120,7 +120,7 @@ object ChatStrings {
         ChatKey.BLOCK_CONFIRM_PROMPT to "¿Bloquear a esta persona? No verás más sus mensajes.",
         ChatKey.BLOCK_CONFIRM_YES to "Bloquear",
         ChatKey.CHAT_MENU to "Opciones",
-        ChatKey.BLOCK_MEMBER_CONFIRM_PROMPT to "¿Bloquear a esta persona? Dejarás de ver lo que mande, acá y en todos lados. Sigue en el grupo.",
+        ChatKey.BLOCK_MEMBER_CONFIRM_PROMPT to "¿Bloquear a esta persona? Dejarás de ver lo que mande, aquí y en todos lados. Sigue en el grupo.",
         ChatKey.UNBLOCK_BUTTON to "Desbloquear",
         ChatKey.BLOCKED_BADGE to "bloqueado",
         ChatKey.REPLYING_TO to "Respondiendo",
