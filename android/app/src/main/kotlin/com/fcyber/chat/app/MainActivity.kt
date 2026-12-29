@@ -1203,7 +1203,7 @@ class MainActivity : ComponentActivity() {
                                         if (screen == "conversation" && currentPeer?.let { isGroupThread(it) } == false && callState == CallState.IDLE) {
                                             currentPeer?.let { p ->
                                                 // Owner 2026-12-02: same neon style as the call buttons.
-                                                NeonTopButton(NeonIcons.Videocam, "🎥", "Videollamada") { startCallWithPermission(p, video = true) }
+                                                NeonTopButton(NeonIcons.Videocam, "🎥", tr("Videollamada", "Video call")) { startCallWithPermission(p, video = true) }
                                                 NeonTopButton(NeonIcons.Call, "📞", tr("Llamar", "Call")) { startCallWithPermission(p) }
                                             }
                                         }
