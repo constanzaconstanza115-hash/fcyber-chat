@@ -6,14 +6,16 @@ package com.fcyber.chat.core.wire
  * (no hidden data), but videos and files went out as they were.
  *
  * Nothing is re-encoded, so quality and size stay the same:
- *  - MP4 / 3GP / MOV (ISO BMFF): every metadata box (udta, meta, uuid/XMP, unknown top-level boxes) is
- *    turned into a "free" box AND its bytes are zeroed (renaming alone would leave the text inside the
- *    file); creation/modification times in mvhd/tkhd/mdhd are zeroed. Sizes and offsets never change,
- *    so the sample tables still point at the right bytes.
- *  - JPEG: APP1 (Exif/XMP), APP3-APP13, APP15 and comments are dropped; only the Exif orientation is
- *    kept (in a tiny new Exif block) so the picture is not shown sideways.
- *  - PNG: text, time and Exif chunks are dropped; image and colour chunks are kept.
- * Anything malformed is refused (null), never sent half-cleaned.
+ *  - MP4 / 3GP / MOV / M4A (ISO BMFF): at every level only the boxes a player needs are kept; every other
+ *    box (udta, meta, uuid/XMP, vendor boxes...) becomes a "free" box AND its bytes are zeroed (renaming
+ *    alone would leave the text inside the file); creation/modification times in mvhd/tkhd/mdhd are
+ *    zeroed. Sizes and offsets never change, so the sample tables still point at the right bytes.
+ *  - JPEG: only the segments a decoder needs, each checked to be well formed; Exif/XMP/other APPn,
+ *    comments and anything after the end of the image are dropped; only the orientation is kept (in a
+ *    tiny new Exif block) so the picture is not shown sideways.
+ *  - PNG: only image and colour chunks, each with a valid CRC; text, time and Exif chunks are dropped.
+ * Anything malformed is refused (null), never sent half-cleaned. Fuzzed (MediaScrubTest) so that no
+ * damaged file can come out "clean" with the location still inside.
  */
 object MediaScrub {
 
@@ -39,7 +41,8 @@ object MediaScrub {
         when {
             isJpeg(bytes) -> jpeg(bytes)?.let { Result.Clean(it, "foto.jpg") } ?: Result.Unsupported
             isPng(bytes) -> png(bytes)?.let { Result.Clean(it, "imagen.png") } ?: Result.Unsupported
-            isBmff(bytes) -> if (isBmffImage(bytes)) Result.Unsupported else mp4(bytes)?.let { Result.Clean(it, "video.mp4") } ?: Result.Unsupported
+            isBmff(bytes) -> if (isBmffImage(bytes)) Result.Unsupported
+                else mp4(bytes)?.let { Result.Clean(it, if (ascii(bytes, 8, 3) == "M4A") "audio.m4a" else "video.mp4") } ?: Result.Unsupported
             isRiff(bytes, "WEBP") || isRiff(bytes, "AVI ") || isRiff(bytes, "WAVE") || isTiff(bytes) || isMatroska(bytes) -> Result.Unsupported
             else -> Result.NotMedia
         }
@@ -132,7 +135,7 @@ object MediaScrub {
                 }
                 Level.MINF -> when (type) {
                     "stbl" -> walk(b, body, boxEnd, Level.STBL)
-                    "vmhd", "smhd", "hmhd", "nmhd", "sthd", "gmhd", "dinf" -> true
+                    "vmhd", "smhd", "hmhd", "nmhd", "sthd", "gmhd", "dinf", "hdlr" -> true // hdlr: QuickTime data handler
                     else -> erase(b, p, header, boxEnd)
                 }
                 Level.STBL -> if (type in KEEP_STBL) true else erase(b, p, header, boxEnd)
