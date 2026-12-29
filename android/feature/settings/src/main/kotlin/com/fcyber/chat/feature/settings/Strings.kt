@@ -120,9 +120,11 @@ object SettingsStrings {
                 "Hetzner). While a call lasts, that server sees the IP address of each person on " +
                 "the call, so the people on the call do not see each other's IP. It never hears " +
                 "what is said and keeps no record of calls.\n\n" +
-                "5. Photos. Before sending, photos are compressed again, which removes hidden " +
-                "data such as the GPS location. Videos and other files are sent as they are and " +
-                "may contain hidden data such as the location.\n\n" +
+                "5. Photos, videos and files. Before sending, photos and videos are cleaned of " +
+                "hidden data such as the GPS location, the time they were taken and the phone " +
+                "model (pictures sent as files too). If a photo or video is in a format that " +
+                "cannot be cleaned, the app does not send it. Documents are sent as they are " +
+                "and may contain hidden data, such as the author's name.\n\n" +
                 "6. Updates. The app checks for and downloads updates only through Tor.\n\n" +
                 "7. Our web pages. The page where you download the app or open an invitation " +
                 "link is hosted by Railway, and our website by Cloudflare. Like any website, they " +
@@ -280,9 +282,12 @@ object SettingsStrings {
                 "Finlandia (alojado en Hetzner). Mientras dura la llamada, ese servidor ve la " +
                 "dirección IP de cada participante, para que los participantes no vean la IP del " +
                 "otro. Nunca escucha lo que se dice y no guarda registro de las llamadas.\n\n" +
-                "5. Fotos. Antes de enviarlas, las fotos se vuelven a comprimir, lo que borra " +
-                "datos ocultos como la ubicación GPS. Los videos y los demás archivos se envían " +
-                "tal cual y pueden llevar datos ocultos como la ubicación.\n\n" +
+                "5. Fotos, videos y archivos. Antes de enviarlos, a las fotos y los videos se les " +
+                "borran los datos ocultos, como la ubicación GPS, la hora en que se tomaron y el " +
+                "modelo del teléfono (también a las fotos enviadas como archivo). Si una foto o un " +
+                "video está en un formato que no se puede limpiar, la app no lo envía. Los " +
+                "documentos se envían tal cual y pueden llevar datos ocultos, como el nombre del " +
+                "autor.\n\n" +
                 "6. Actualizaciones. La app busca y descarga las actualizaciones solo por Tor.\n\n" +
                 "7. Nuestras páginas web. La página donde descargas la app o abres un enlace de " +
                 "invitación está alojada en Railway, y nuestra web en Cloudflare. Como cualquier " +

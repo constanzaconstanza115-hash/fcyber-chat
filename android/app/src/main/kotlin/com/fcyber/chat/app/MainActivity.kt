@@ -494,13 +494,24 @@ class MainActivity : ComponentActivity() {
                 if (s == null || peer == null) { mediaError = "No hay una conversación abierta"; return }
                 if (bytes == null || bytes.isEmpty()) { mediaError = "No se pudo leer el archivo"; return }
                 if (bytes.size > com.fcyber.chat.core.wire.InnerWire.MAX_FILE_BYTES) {
-                    mediaError = if (isVideo) "El video pesa más de 1,3 MB. Grabalo más corto (unos 20 segundos)." else "El documento pesa más de 1,3 MB, todavía no se puede enviar."
+                    mediaError = if (isVideo) "El video pesa más de 1,3 MB. Grábalo más corto (unos 20 segundos)." else "El documento pesa más de 1,3 MB, todavía no se puede enviar."
                     return
+                }
+                // Owner 2026-12-29: videos and pictures sent as files lose their hidden data (GPS location,
+                // recording time, phone model) before leaving; formats that cannot be cleaned are not sent.
+                val clean: ByteArray = when (val r = if (isVideo) com.fcyber.chat.core.wire.MediaScrub.video(bytes) else com.fcyber.chat.core.wire.MediaScrub.file(bytes)) {
+                    is com.fcyber.chat.core.wire.MediaScrub.Result.Clean -> r.bytes
+                    com.fcyber.chat.core.wire.MediaScrub.Result.NotMedia -> bytes
+                    com.fcyber.chat.core.wire.MediaScrub.Result.Unsupported -> {
+                        mediaError = if (isVideo) "Este video no se puede limpiar de datos ocultos (como la ubicación), así que no se envió. Grábalo con el botón de video de la app."
+                        else "Esta foto o video puede llevar datos ocultos (como tu ubicación) y ese formato no se puede limpiar, así que no se envió. Para fotos, usa el botón de foto."
+                        return
+                    }
                 }
                 mediaError = null
                 ChatForegroundService.launchDurable {
                     try {
-                        if (isVideo) s.sendVideo(peer, bytes) else s.sendFile(peer, name, mime, bytes)
+                        if (isVideo) s.sendVideo(peer, clean) else s.sendFile(peer, name, mime, clean)
                     } catch (e: Throwable) {
                         mediaError = friendlySendError(if (isVideo) "No se pudo enviar el video" else "No se pudo enviar el documento", e)
                     }
