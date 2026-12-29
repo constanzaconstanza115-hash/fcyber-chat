@@ -19,16 +19,17 @@ class MediaScrubTest {
         return byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(), (size ushr 8).toByte(), size.toByte()) +
             type.toByteArray(Charsets.ISO_8859_1) + content
     }
-    private fun times(v1: Boolean): ByteArray =
-        if (v1) byteArrayOf(1, 0, 0, 0) + ByteArray(8) { 0x11 } + ByteArray(8) { 0x22 } + ByteArray(12) { 7 }
-        else byteArrayOf(0, 0, 0, 0) + ByteArray(4) { 0x11 } + ByteArray(4) { 0x22 } + ByteArray(12) { 7 }
+    /** A header box body of its real standard size, with recognisable creation (0x11) / modification (0x22) times. */
+    private fun times(v1: Boolean, size0: Int, size1: Int): ByteArray =
+        if (v1) byteArrayOf(1, 0, 0, 0) + ByteArray(8) { 0x11 } + ByteArray(8) { 0x22 } + ByteArray(size1 - 20) { 7 }
+        else byteArrayOf(0, 0, 0, 0) + ByteArray(4) { 0x11 } + ByteArray(4) { 0x22 } + ByteArray(size0 - 12) { 7 }
     private fun has(hay: ByteArray, needle: ByteArray) = (0..hay.size - needle.size).any { i -> needle.indices.all { hay[i + it] == needle[it] } }
 
     private fun sampleMp4(): ByteArray {
         val udta = box("udta", box("©xyz", byteArrayOf(0, 18, 0x15, 0xC7.toByte()) + gps.toByteArray()))
-        val trak = box("trak", box("tkhd", times(false)), box("mdia", box("mdhd", times(true)), box("hdlr", ByteArray(20))), box("udta", box("name", "Pixel".toByteArray())))
+        val trak = box("trak", box("tkhd", times(false, 84, 96)), box("mdia", box("mdhd", times(true, 24, 36)), box("hdlr", ByteArray(20))), box("udta", box("name", "Pixel".toByteArray())))
         return box("ftyp", "mp42".toByteArray(), ByteArray(4), "isommp42".toByteArray()) +
-            box("moov", box("mvhd", times(false)), trak, udta, box("meta", "com.android.version".toByteArray())) +
+            box("moov", box("mvhd", times(false, 100, 112)), trak, udta, box("meta", "com.android.version".toByteArray())) +
             box("uuid", ByteArray(16) { 0x5A } + "<x:xmpmeta GPS>".toByteArray()) +
             box("mdat", ByteArray(64) { it.toByte() })
     }
@@ -91,15 +92,15 @@ class MediaScrubTest {
     }
     private fun sampleJpeg(o: Int, trailer: Boolean = true): ByteArray =
         byteArrayOf(0xFF.toByte(), 0xD8.toByte()) +
-            seg(0xE0, "JFIF\u0000".toByteArray() + ByteArray(9)) +
+            seg(0xE0, "JFIF\u0000".toByteArray() + ByteArray(9)) /* no thumbnail */ +
             seg(0xE1, exifWithOrientationAndGps(o)) +
             seg(0xE1, "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta GPS>".toByteArray()) +
             seg(0xE2, "MPF\u0000".toByteArray() + ByteArray(20)) +
-            seg(0xE2, "ICC_PROFILE\u0000".toByteArray() + ByteArray(20) { 3 }) +
+            seg(0xE2, "ICC_PROFILE\u0000".toByteArray() + byteArrayOf(1, 1, 0, 0, 0, 20) + ByteArray(16) { 3 }) +
             seg(0xFE, "taken at home".toByteArray()) +
             seg(0xDB, ByteArray(65) { 1 }) +
-            seg(0xC0, ByteArray(15) { 2 }) +
-            seg(0xDA, ByteArray(10) { 4 }) +
+            seg(0xC0, ByteArray(15) { 2 }.also { it[5] = 3 }) /* 3 components */ +
+            seg(0xDA, ByteArray(10) { 4 }.also { it[0] = 3 }) /* 3 components */ +
             byteArrayOf(0x55, 0xFF.toByte(), 0x00, 0x66, 0xFF.toByte(), 0xD0.toByte(), 0x77) + // data, stuffed FF, restart
             byteArrayOf(0xFF.toByte(), 0xD9.toByte()) +
             (if (trailer) box("ftyp", "mp42".toByteArray()) + "MotionPhoto $gps".toByteArray() else ByteArray(0))
@@ -135,12 +136,16 @@ class MediaScrubTest {
             byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte())
     }
 
-    @Test
-    fun `a png loses text time and Exif chunks but keeps the image`() {
+    private fun samplePng(): ByteArray {
         val sig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-        val p = sig + chunk("IHDR", ByteArray(13) { 1 }) + chunk("tEXt", "Location\u0000$gps".toByteArray()) +
+        return sig + chunk("IHDR", ByteArray(13) { 1 }) + chunk("tEXt", "Location\u0000$gps".toByteArray()) +
             chunk("eXIf", gps.toByteArray()) + chunk("tIME", ByteArray(7)) + chunk("iCCP", "icc\u0000\u0000x".toByteArray()) +
             chunk("IDAT", ByteArray(30) { 9 }) + chunk("IEND", ByteArray(0)) + "trailing $gps".toByteArray()
+    }
+
+    @Test
+    fun `a png loses text time and Exif chunks but keeps the image`() {
+        val p = samplePng()
         val out = (MediaScrub.file(p) as MediaScrub.Result.Clean).bytes
         assertFalse(has(out, gps.toByteArray()))
         assertFalse(has(out, "tIME".toByteArray()))
@@ -160,5 +165,34 @@ class MediaScrubTest {
                 else -> File(outDir, f.name + ".result.txt").writeText(r.javaClass.simpleName)
             }
         }
+    }
+
+    private fun diff(a: ByteArray, b: ByteArray): String =
+        (0 until minOf(a.size, b.size)).filter { a[it] != b[it] }.joinToString(",") { "@$it:${(a[it].toInt() and 0xFF).toString(16)}->${(b[it].toInt() and 0xFF).toString(16)}" } + " len ${a.size}->${b.size}"
+
+    @Test
+    fun `thousands of damaged files never crash and never come out with the location`() {
+        val rnd = java.util.Random((System.getenv("FUZZ_SEED") ?: "29122026").toLong())
+        val seeds = listOf(sampleMp4(), sampleJpeg(6), sampleJpeg(1, trailer = false), samplePng())
+        val fails = mutableListOf<String>()
+        repeat(100_000) { i ->
+            val f = seeds[i % seeds.size].copyOf()
+            repeat(1 + rnd.nextInt(4)) { f[rnd.nextInt(f.size)] = rnd.nextInt(256).toByte() }
+            val cut = if (rnd.nextInt(4) == 0) f.copyOf(rnd.nextInt(f.size + 1)) else f
+            for (r in listOf(MediaScrub.file(cut), MediaScrub.video(cut))) {
+                if (r is MediaScrub.Result.Clean && has(r.bytes, gps.toByteArray())) fails += "seed ${i % seeds.size}: " + diff(seeds[i % seeds.size], cut)
+            }
+        }
+        assertTrue(fails.isEmpty(), fails.size.toString() + " leaks, e.g. " + fails.take(8).joinToString(" | "))
+        // a box the cleaner does not know (a vendor's own) is erased too, with what it holds
+        val vendor = sampleMp4().let { v -> val i = String(v, Charsets.ISO_8859_1).indexOf("udta"); v.copyOf().also { it[i + 3] = 'X'.code.toByte() } }
+        assertFalse(has((MediaScrub.video(vendor) as MediaScrub.Result.Clean).bytes, gps.toByteArray()), "unknown box erased")
+        repeat(2_000) { val junk = ByteArray(rnd.nextInt(200)).also(rnd::nextBytes); MediaScrub.file(junk); MediaScrub.video(junk) }
+    }
+
+    @Test
+    fun `a cleaned picture or video gets a neutral name instead of its dated one`() {
+        assertEquals("foto.jpg", (MediaScrub.file(sampleJpeg(1)) as MediaScrub.Result.Clean).name)
+        assertEquals("video.mp4", (MediaScrub.file(sampleMp4()) as MediaScrub.Result.Clean).name)
     }
 }

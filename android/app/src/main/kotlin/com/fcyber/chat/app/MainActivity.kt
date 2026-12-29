@@ -499,8 +499,9 @@ class MainActivity : ComponentActivity() {
                 }
                 // Owner 2026-12-29: videos and pictures sent as files lose their hidden data (GPS location,
                 // recording time, phone model) before leaving; formats that cannot be cleaned are not sent.
+                var sendName = name // a cleaned picture/video also loses its original name (it often holds the date)
                 val clean: ByteArray = when (val r = if (isVideo) com.fcyber.chat.core.wire.MediaScrub.video(bytes) else com.fcyber.chat.core.wire.MediaScrub.file(bytes)) {
-                    is com.fcyber.chat.core.wire.MediaScrub.Result.Clean -> r.bytes
+                    is com.fcyber.chat.core.wire.MediaScrub.Result.Clean -> { sendName = r.name.ifEmpty { name }; r.bytes }
                     com.fcyber.chat.core.wire.MediaScrub.Result.NotMedia -> bytes
                     com.fcyber.chat.core.wire.MediaScrub.Result.Unsupported -> {
                         mediaError = if (isVideo) "Este video no se puede limpiar de datos ocultos (como la ubicación), así que no se envió. Grábalo con el botón de video de la app."
@@ -511,7 +512,7 @@ class MainActivity : ComponentActivity() {
                 mediaError = null
                 ChatForegroundService.launchDurable {
                     try {
-                        if (isVideo) s.sendVideo(peer, clean) else s.sendFile(peer, name, mime, clean)
+                        if (isVideo) s.sendVideo(peer, clean) else s.sendFile(peer, sendName, mime, clean)
                     } catch (e: Throwable) {
                         mediaError = friendlySendError(if (isVideo) "No se pudo enviar el video" else "No se pudo enviar el documento", e)
                     }
@@ -849,7 +850,7 @@ class MainActivity : ComponentActivity() {
             // the user confirms first (scanning in-app is already a deliberate act and is unchanged).
             if (showResetNotice) {
                 // The profile (and its language) went with the wipe, so follow the phone's language.
-                val esNotice = java.util.Locale.getDefault().language == "es"
+                val esNotice = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "es"
                 val closeNotice = {
                     showResetNotice = false
                     coroutineScope.launch(Dispatchers.IO) { ChatStorage.clearResetNotice(applicationContext) }
@@ -1011,7 +1012,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (accountMovedHere) {
-                        val movedLang = ChatStorage.movedLang(applicationContext) ?: java.util.Locale.getDefault().language.let { if (it == "es") "es" else "en" }
+                        val movedLang = ChatStorage.movedLang(applicationContext) ?: androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language.let { if (it == "es") "es" else "en" }
                         MovedAwayScreen(movedLang) {
                             ChatStorage.startFreshAfterMove(applicationContext)
                             android.widget.Toast.makeText(applicationContext, if (movedLang == "es") "Abre la app otra vez" else "Open the app again", android.widget.Toast.LENGTH_LONG).show()

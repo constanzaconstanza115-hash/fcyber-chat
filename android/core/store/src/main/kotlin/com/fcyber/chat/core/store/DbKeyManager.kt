@@ -118,6 +118,8 @@ class DbKeyManager(context: Context, private val wrappedKeyFile: File = File(con
         return ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
     }
 
+    // Lint NewApi: guarded by the catch (Throwable) below on purpose; marked so lint can check everything else.
+    @android.annotation.SuppressLint("NewApi")
     private fun isUnlockedDeviceRequired(key: SecretKey): Boolean = try {
         val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
         val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java) as android.security.keystore.KeyInfo
