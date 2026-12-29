@@ -381,7 +381,7 @@ class MainActivity : ComponentActivity() {
             // raw exception's own .message (technical, often long) -- ChatSession already
             // normalizes a connectivity failure to ChatError("network_error") before it gets here.
             fun friendlySendError(prefix: String, e: Throwable): String =
-                if (e.message == "network_error") "No hay conexión a internet. Conéctate y volvé a intentar."
+                if (e.message == "network_error") "No hay conexión a internet. Conéctate y vuelve a intentarlo."
                 else "$prefix: ${e::class.simpleName}: ${e.message ?: "(sin mensaje)"}"
 
             var imageError by remember { mutableStateOf<String?>(null) }
@@ -714,7 +714,7 @@ class MainActivity : ComponentActivity() {
                     }
                     ChatForegroundService.onCallError = { msg ->
                         sendError = when {
-                            msg == "no_relay" && lang == "es" -> "No se pudo preparar la llamada todavía. Esperá unos segundos a estar conectado y probá de nuevo."
+                            msg == "no_relay" && lang == "es" -> "No se pudo preparar la llamada todavía. Espera unos segundos a estar conectado y prueba de nuevo."
                             msg == "no_relay" -> "The call could not be set up yet. Wait a few seconds until connected and try again."
                             lang == "es" -> "Error en la llamada: $msg"
                             else -> "Call error: $msg"
@@ -759,7 +759,7 @@ class MainActivity : ComponentActivity() {
                         updating = true
                         val ok = withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                         updating = false
-                        if (!ok) updateError = "No se pudo descargar la actualización -- tocá Actualizar para intentar de nuevo"
+                        if (!ok) updateError = "No se pudo descargar la actualización -- toca Actualizar para intentar de nuevo"
                     }
                 }
             }
@@ -825,7 +825,7 @@ class MainActivity : ComponentActivity() {
                 "no_key_change" -> "Ya no hay ninguna llave nueva pendiente para este contacto"
                 "rollback", "expired", "not_yet_valid", "bad_signature" -> "No se pudo verificar la identidad de esa persona de forma segura"
                 "not_connected" -> "Todavía no estás conectado al servidor, espera un momento"
-                "network_error" -> "No hay conexión a internet. Conéctate y volvé a escanear el código."
+                "network_error" -> "No hay conexión a internet. Conéctate y vuelve a escanear el código."
                 else -> "No se pudo agregar el contacto ($reason)"
             }
 
@@ -927,7 +927,7 @@ class MainActivity : ComponentActivity() {
                                     val info = updateInfo ?: withContext(Dispatchers.IO) { UpdateCheck.fetch() }?.also { updateInfo = it }
                                     val ok = info != null && withContext(Dispatchers.IO) { UpdateInstaller.downloadAndInstall(context, info.url, info.sha256) }
                                     updating = false
-                                    if (!ok) updateError = "No se pudo descargar -- revisá tu conexión e intentá de nuevo"
+                                    if (!ok) updateError = "No se pudo descargar -- revisa tu conexión e intenta de nuevo"
                                 }
                             }) { Text(if (updating) "Descargando..." else "Actualizar") }
                             updateError?.let { Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp)) }

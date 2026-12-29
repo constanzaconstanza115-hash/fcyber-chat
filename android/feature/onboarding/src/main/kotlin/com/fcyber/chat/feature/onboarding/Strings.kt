@@ -49,7 +49,7 @@ object OnboardingStrings {
         OnboardingKey.LANG_ES to "Español",
         OnboardingKey.ALIAS_LABEL to "Tu alias",
         OnboardingKey.ALIAS_HINT to "1-32 caracteres, lo ve la gente con quien te conectas",
-        OnboardingKey.ALIAS_ERROR to "Escribí entre 1 y 32 caracteres (letras, números o emojis)",
+        OnboardingKey.ALIAS_ERROR to "Escribe entre 1 y 32 caracteres (letras, números o emojis)",
         OnboardingKey.CONSENT_TITLE to "Antes de continuar",
         OnboardingKey.CONSENT_BODY to
             "En resumen: los mensajes y las llamadas van cifrados de extremo a extremo y no " +
