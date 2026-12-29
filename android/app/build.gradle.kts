@@ -34,8 +34,8 @@ android {
         applicationId = "com.fcyber.chat.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 107
-        versionName = "0.107.0-dev"
+        versionCode = 108
+        versionName = "0.108.0-dev"
         // Keeps the distributed debug APK small (one real ABI, not all four). Deliberately NOT
         // `-Pandroid.injected.build.abi=...` on the command line -- that flag is Android Studio's
         // own "fast deploy to a connected device" switch, and it makes AGP mark the APK

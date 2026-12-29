@@ -12,7 +12,10 @@
     "0.7.1"
   ],
   "@signalapp/libsignal-client": [
-    "0.106.1"
+    "0.109.3"
+  ],
+  "@signalapp/libsignal-client-win32": [
+    "0.109.3"
   ],
   "@signalapp/types": [
     "0.3.0"

@@ -36,10 +36,10 @@ test('E1: changing one character of the recorded prebuild hash in a temp copy of
 test('E1: a different recorded libsignal version makes the check fail', () => {
   const d = tmp(); const pins = path.join(d, 'PINS.md');
   try {
-    fs.writeFileSync(pins, fs.readFileSync(path.join(ROOT, 'docs', 'PINS.md'), 'utf8').replace(/(\|\s*@signalapp\/libsignal-client\s*\|\s*)0\.106\.1/, '$10.106.2'));
+    fs.writeFileSync(pins, fs.readFileSync(path.join(ROOT, 'docs', 'PINS.md'), 'utf8').replace(/(\|\s*@signalapp\/libsignal-client\s*\|\s*)\d+\.\d+\.\d+/, '$10.0.1'));
     const r = run(['--pins', pins, '--skip-ls']);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /PINS\.md says 0\.106\.2/);
+    assert.match(r.stderr, /PINS\.md says 0\.0\.1/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 

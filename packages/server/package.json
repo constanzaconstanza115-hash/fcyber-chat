@@ -11,6 +11,6 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "@signalapp/libsignal-client": "0.106.1"
+    "@signalapp/libsignal-client": "0.109.3"
   }
 }

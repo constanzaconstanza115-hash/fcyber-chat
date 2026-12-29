@@ -827,6 +827,10 @@ class MainActivity : ComponentActivity() {
                 if (deepLink != null && confirmedLink == deepLink && s != null && relayState == RelayState.Ready && !needsOnboarding) {
                     pendingDeepLink.value = null
                     confirmedLink = null
+                    // Found 2026-12-28 on real phones: clearing the two keys above restarts THIS effect,
+                    // which cancelled the add half-way ("left the composition"), so a confirmed invite
+                    // link silently added nobody. The add now runs in the activity-wide scope instead.
+                    coroutineScope.launch {
                     val result = withContext(Dispatchers.IO) { s.addContactFromQr(deepLink) }
                     when (result) {
                         is AddContactResult.Ok -> {
@@ -842,6 +846,7 @@ class MainActivity : ComponentActivity() {
                             qrTab = 1
                             screen = "qr"
                         }
+                    }
                     }
                 }
             }

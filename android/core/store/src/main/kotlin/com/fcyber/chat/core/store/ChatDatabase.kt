@@ -23,7 +23,7 @@ class ChatDatabase(context: Context, name: String, password: ByteArray) :
     SQLiteOpenHelper(context, name, password, null, Schema.VERSION, MIN_SUPPORTED_VERSION, null, null, false) {
 
     companion object {
-        // net.zetetic:sqlcipher-android 4.19.1 does not auto-load its native library (verified:
+        // net.zetetic:sqlcipher-android (4.19.1, rechecked 4.21.0 on 2026-12-28) does not auto-load its native library (verified:
         // its bytecode has no System.loadLibrary call anywhere) -- the app must do it itself,
         // once, before the first database open. Loading it more than once is harmless.
         init {

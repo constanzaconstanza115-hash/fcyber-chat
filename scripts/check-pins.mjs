@@ -30,7 +30,12 @@ if (wantVer && haveVer && wantVer !== haveVer) fail(`libsignal installed ${haveV
 const plat = `${process.platform}-${process.arch}`;
 const rowRe = new RegExp('\\|\\s*' + plat.replace('-', '\\-') + '[^|]*\\|\\s*([0-9a-f]{64})\\s*\\|', 'i');
 const wantHash = pins.match(rowRe)?.[1]?.toLowerCase();
-const nativeDir = path.join(libDir, 'prebuilds', plat);
+// libsignal 0.108.2+ ships each platform's native binary in its own package
+// (@signalapp/libsignal-client-win32, -linux, -darwin); older versions had it under prebuilds/ here.
+const nativeDir = [
+  path.join(libDir, 'prebuilds', plat),
+  path.join(ROOT, 'node_modules', '@signalapp', `libsignal-client-${process.platform}`, 'prebuilds', plat),
+].find((d) => fs.existsSync(d)) ?? path.join(libDir, 'prebuilds', plat);
 if (haveVer) {
   if (!fs.existsSync(nativeDir)) fail('no native prebuild folder for ' + plat);
   else if (!wantHash) console.log(`note: PINS.md has no SHA-256 for ${plat}; native binary hash not checked on this platform`);

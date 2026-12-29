@@ -4,24 +4,30 @@ Rule: exact versions only (`save-exact=true`, `ignore-scripts=true` in each spik
 
 | Package | Version | License | Reason | Where |
 |---|---|---|---|---|
-| @signalapp/libsignal-client | 0.106.1 | AGPL-3.0-only | Signal protocol (PQXDH, ML-KEM-1024, sealed sender) | spike/libsignal_node |
+| @signalapp/libsignal-client | 0.109.3 | AGPL-3.0-only | Signal protocol (PQXDH, ML-KEM-1024, sealed sender) | spike/libsignal_node |
 | @noble/post-quantum | 0.7.1 | MIT | ML-DSA-65 signatures (E4), ML-KEM test (E3b). No independent security review yet (stated in its own README) | spike/libsignal_node, spike/browser_alt/noble_pq |
 | @noble/ciphers, @noble/curves, @noble/hashes | 2.4.0 | MIT | dependencies of @noble/post-quantum | transitive |
 | @matrix-org/matrix-sdk-crypto-wasm | 18.9.0 | Apache-2.0 | E3a only (classical Olm in browser/WASM); not for use in the product | spike/browser_alt/matrix_crypto |
 
 libsignal transitive deps (from lockfile): @signalapp/types 0.3.0, node-gyp-build 4.8.4, type-fest 5.10.0, buffer, base64-js, ieee754, semver 7.7.4, tagged-tag, uuid 13.0.0, zod 4.3.6 (see ALERTS.txt: advisories on uuid and zod).
 
-## Native binary checksums (SHA-256), libsignal-client 0.106.1, recorded 2026-10-28
+## Native binary checksums (SHA-256), libsignal-client 0.109.3, recorded 2026-12-28
 
-Tarball integrity (package-lock): sha512-RHbZPGOxky4z0Bh4dtK+G9lgQTY3rnWxeCk8cav061ajpfImupFyM44vm17Pn8R/BCZpFMTb2fVBuu1aEXjrKg==
+Bumped from 0.106.1 (2-week aging rule: 0.109.3 published 2026-12-10; 0.110.0 of 2026-12-18 too new).
+Since 0.108.2 each platform's binary ships in its own package (`@signalapp/libsignal-client-win32`,
+`-linux`, `-darwin`); `scripts/check-pins.mjs` looks in both places.
+
+Tarball integrity (package-lock): sha512-Cm8WA03ktLVCn33sjqxc6Cpb/9t+sqKgCTgWvppcalrKi7pfHWoCiHIk5qpiowZ34DKYl3faq1MDdBFSOnNBlg==
 
 | Prebuild | SHA-256 |
 |---|---|
-| win32-x64 (the one used on this PC) | a45321b2983194d0e2436dd503aa886e44894bc0c780fc23416a82a5b3350d17 |
-| win32-arm64 | e1b4c2ea34d1b2696d2df4f958db02ca3f460668926f7d51c863732ccecdf2f6 |
-| linux-x64 | b25060927607718f32cd99faf017e6f9fe2fbb63794de744a6d7d9d134cd7247 |
+| win32-x64 (the one used on this PC and on the relay host) | 312e618cbdbee983a25d63f8a19debf4b0aeee30ee221b22512fdeea273cd6c7 |
+| win32-arm64 | 76d68e3654b951619f20c3d796ffceabfe72bc0218ed1be483200aabfb8303df |
+| linux-x64 | b3320b229def9e9559938e413593865ed81d5c6184e0d20324e229615ca0951d |
 
-Path: `node_modules/@signalapp/libsignal-client/prebuilds/win32-x64/@signalapp+libsignal-client.node`.
+Previous (0.106.1, 2026-10-28): win32-x64 a45321b2983194d0e2436dd503aa886e44894bc0c780fc23416a82a5b3350d17.
+
+Path: `node_modules/@signalapp/libsignal-client-win32/prebuilds/win32-x64/@signalapp+libsignal-client.node`.
 The hash was identical after a fresh `npm install` and after `npm ci` (reproducible install). Note: this proves the file did not change between installs; it does NOT prove the binary matches Signal's source (no reproducible-build check was done).
 
 Other runtime facts: Node v24.15.0, npm 11.12.1, OpenSSL 3.5.5 (inside Node; used as independent cross-check for ML-DSA/ML-KEM).
@@ -30,7 +36,7 @@ Other runtime facts: Node v24.15.0, npm 11.12.1, OpenSSL 3.5.5 (inside Node; use
 
 | Package | Version | License | Reason | Where |
 |---|---|---|---|---|
-| @signalapp/libsignal-client | 0.106.1 | AGPL-3.0-only | unchanged pin, now used by packages/protocol only | packages/protocol |
+| @signalapp/libsignal-client | 0.109.3 | AGPL-3.0-only | unchanged pin, now used by packages/protocol only | packages/protocol |
 | @noble/post-quantum | 0.7.1 | MIT | ML-DSA-65 hybrid signature layer; no independent security review (stated in its README) | packages/protocol |
 | @noble/hashes | 2.4.0 | MIT | already a dependency of @noble/post-quantum; used directly by the NIST KAT test (SHA-2/SHA-3 for HashML-DSA vectors) | packages/protocol |
 | ws | 8.23.1 | MIT | WebSocket server for the local UI socket (127.0.0.1) | packages/client |
@@ -51,9 +57,9 @@ Rule: exact versions only in `gradle/libs.versions.toml` (no `+`, no ranges), `g
 
 | Package | Version | License | Reason | Where |
 |---|---|---|---|---|
-| org.signal:libsignal-android / libsignal-client | 0.106.1 | AGPL-3.0-only | Same exact version as the Node pin (interop requirement, PRODUCTION_PLAN.md A3) -- Signal's own repo already has 0.106.2, do NOT bump without bumping Node too | core:crypto |
-| org.bouncycastle:bcprov-jdk18on | 1.86 | MIT | ML-DSA-65, standardised FIPS 204 package | core:crypto |
-| net.zetetic:sqlcipher-android | 4.19.1 | BSD-3-Clause-style | PRODUCTION_PLAN.md C4: 4.20.0 exists (released 2026-10-27) but must age 2+ weeks before use; checked again 2026-11-07, not yet 2 weeks | core:store |
+| org.signal:libsignal-android / libsignal-client | 0.109.3 | AGPL-3.0-only | Same exact version as the Node pin (interop requirement, PRODUCTION_PLAN.md A3); bumped together 2026-12-28 | core:crypto |
+| org.bouncycastle:bcprov-jdk18on | 1.87 | MIT | ML-DSA-65, standardised FIPS 204 package | core:crypto |
+| net.zetetic:sqlcipher-android | 4.21.0 | BSD-3-Clause-style | PRODUCTION_PLAN.md C4 (2-week aging): 4.21.0 published 2026-12-01; 4.22.0 (2026-12-15) too new on 2026-12-28 | core:store |
 | androidx.sqlite:sqlite | 2.5.1 | Apache-2.0 | SQLCipher's AndroidX SQLite driver interface | core:store |
 | com.squareup.okhttp3:okhttp | 5.5.1 | Apache-2.0 | WSS client | core:net |
 | com.google.zxing:core | 3.5.4 | Apache-2.0 | QR encode/decode, not Google ML Kit (proprietary) | feature:qr |
