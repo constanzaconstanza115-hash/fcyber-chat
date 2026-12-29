@@ -177,7 +177,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var lang by remember { mutableStateOf("es") }
+            // Starts from the last saved language (not always "es"), so the screen and notifications never
+            // flip to Spanish for a moment while the profile loads.
+            var lang by remember { mutableStateOf(AppLang.stored(applicationContext) ?: "es") }
             // Audit 2026-12-29: ~75 screen texts here were Spanish only, even for people who chose English.
             fun tr(es: String, en: String): String = if (lang == "es") es else en
             androidx.compose.runtime.SideEffect { AppLang.set(applicationContext, lang) }

@@ -24,5 +24,9 @@ object AppLang {
         return (l ?: java.util.Locale.getDefault().language) == "es"
     }
 
+    /** The last language saved, or null on a fresh install. */
+    fun stored(ctx: Context): String? =
+        cached ?: ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)?.also { cached = it }
+
     fun t(ctx: Context, es: String, en: String): String = if (es(ctx)) es else en
 }
